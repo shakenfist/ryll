@@ -1,0 +1,509 @@
+# Phase 2: Collapse the duplication
+
+Master plan: [PLAN-bugreport-split.md](PLAN-bugreport-split.md).
+
+## Planning effort
+
+**High**, as the master plan asks. The judgement is in the
+shared core's signature, in proving that collapsing five writers
+onto it changes no zip a user receives, and in noticing that two
+of the five have no test at all -- which is what decides the step
+order below.
+
+**Review effort: medium.** Unlike phase 1 this is not a move:
+the diff rewrites five function bodies. What makes it reviewable
+is the characterisation tests landing first, so the collapse is
+checked against assertions written before it.
+
+## Scope
+
+In:
+
+* One zip-writing core plus five thin entry points, replacing
+  the five copy-pasted bodies in `ryll/src/bugreport.rs`.
+* One filename sanitiser helper, replacing the two identical
+  closures.
+* Characterisation tests for the two writers that have none, so
+  the collapse is provable for all five.
+* A `#[cfg(test)]` test-support module holding the `assemble`
+  fixture, a temporary-directory helper and a zip-entry-listing
+  helper, with every test in the file moved onto them.
+* Lower `ryll/src/bugreport.rs`'s entry in
+  `tools/source-size-baseline`.
+
+Out:
+
+* Splitting the file. Phase 2 leaves one file; phase 3 moves it.
+* `ReportSources` and the five
+  `#[allow(clippy::too_many_arguments)]`. Those are phase 4's,
+  and this phase must not pre-empt them: the five entry points'
+  public signatures are unchanged here, which is a
+  *Definition of done* item rather than a hope.
+* The `docs/diagnostics.md` `ChannelSnapshots` sentence, still
+  deferred to phase 3 by the operator's decision in phase 1.
+  Confirmed still wrong, and wrong twice: it names
+  `ryll/src/bugreport.rs` as the struct's home and calls it four
+  channel snapshots when `ChannelSnapshots` now holds more.
+* Issues #784 and #548, out of scope for the whole plan.
+
+## What the survey found
+
+The master plan's phase 2 section was written before phase 1
+ran. Every claim in it was checked against
+`ryll/src/bugreport.rs` at develop (4,455 lines). **Nine of its
+ten claims hold exactly; one line-count expectation is wrong by
+more than a factor of two, and the survey adds two findings the
+section does not mention.**
+
+**1. The five writers, and what they share.** Measured spans,
+doc comment and attribute included:
+
+| Writer | Lines | Assembles? | Extra entries |
+|---|---|---|---|
+| `write_zip` | 55 | no, `&self` | none |
+| `write_zip_named` | 63 | no, `&self` | none |
+| `write_pedantic` | 88 | yes, static | none |
+| `write_disconnect` | 98 | yes, static | `disconnect-cause.json` |
+| `write_notification` | 96 | yes, static | none |
+
+400 lines in total. `write_zip` and `write_zip_named` differ
+only in how the filename is derived: their zip bodies are
+line-for-line identical. The three automatic writers differ from
+each other only in the `BugReportType` they assemble, the
+filename, and `write_disconnect`'s one extra entry --
+confirming the master plan's claim that `disconnect-cause.json`
+is the only extra entry today.
+
+**2. The screenshot divergence is exactly as the master plan
+describes it, latent rather than live.** `assemble` gates both
+`screenshot_png` and `screenshot_region_png` on
+`report_type == BugReportType::Display`, and sets
+`window_screenshot_png: None` at construction; the only way to
+populate the last is `set_window_screenshot`, which takes
+`&mut self` and is called only on the GUI path. The three
+automatic writers hold their report in an immutable local and
+write it immediately, so all three PNG fields are necessarily
+`None` there. A core that always writes the three
+`if let Some(...)` blocks therefore produces byte-identical
+zips for all five callers today, and stops the next automatic
+report type that does carry a screenshot from silently dropping
+it. The documentation already agrees with the code:
+`docs/diagnostics.md` and `docs/troubleshooting.md` both mark
+`screenshot.png` as Display-only and `window-screenshot.png` as
+`Ui`-reports-only.
+
+That settles the question the master plan's phase 2 section
+leaves open -- whether the automatic paths *should* include the
+screenshots they omit. They should, because the core writing
+them is free today and correct tomorrow. No omission argument
+and no explanatory comment about not writing the code are
+needed, because there is no omission left to explain.
+
+**3. The filename sanitiser is duplicated verbatim.** The
+six-line `.chars().map(|c| match c { ... }).collect::<String>()`
+closure in `write_pedantic` and `write_disconnect` is identical
+under `diff`. `grep -c is_ascii_alphanumeric` over
+`ryll/src/bugreport.rs` is 2, and over the rest of `ryll/src/`
+is 0, so there is no third copy to find.
+
+**4. Two of the five writers have no test at all.** Call sites
+in the file's test module:
+
+| Writer | Test call sites | Production caller |
+|---|---|---|
+| `write_zip` | 11 | `app/bug_report.rs`, the GUI submit path |
+| `write_disconnect` | 2 | `app/`'s disconnect hook |
+| `write_pedantic` | 1 | `register_pedantic_observer` |
+| `write_zip_named` | **0** | `auto_snapshot.rs` |
+| `write_notification` | **0** | `app/bug_report.rs` |
+
+Both untested writers are live code with a production caller.
+This is the finding that shapes the phase: a refactor whose
+whole claim is "no zip changes" cannot be verified for two of
+five writers against the tests that exist, so the
+characterisation tests come first, as step 2a, before anything
+is collapsed.
+
+**5. No test asserts a complete entry list.** There are 29
+`names.contains(...)` assertions and zero `assert_eq!(names,
+...)`, so today's tests would not notice a core that wrote an
+extra entry, dropped an unasserted one, or reordered them. Zip
+entry order is observable, so the characterisation tests assert
+the whole list in order.
+
+**6. The test-side duplication is real and larger than the
+code's.** 21 copies of the four-line fixture preamble
+(`TrafficBuffers::new`, `ChannelSnapshots::new`,
+`Mutex::new(AppSnapshot::default())`,
+`Mutex::new(NotificationStore::new())`), 18 twelve-argument
+`BugReport::assemble` calls, 13 six-line
+`ZipArchive::new` + `by_index` name-collection blocks, and 12
+hand-rolled temporary directories.
+
+**7. The tests write to fixed paths in the shared system
+temporary directory.** All 12 are
+`std::env::temp_dir().join("ryll-test-bugreport-<name>")`
+followed by `remove_dir_all`. The names are unique, so there is
+no race within one run, but two concurrent `cargo test` runs on
+one machine share those paths and one run's `remove_dir_all`
+deletes the other's zip mid-test. `tempfile` is already in
+`ryll/Cargo.toml`'s `[dev-dependencies]`, so the temporary-
+directory helper this phase adds fixes that for free rather
+than needing a decision.
+
+**8. `stub_metrics()` already exists** as a test helper, and is
+the only fixture helper in the module besides `segments()`. The
+test-support module absorbs it rather than adding a second way
+to build a `RuntimeMetrics`.
+
+**9. The `#[allow(clippy::too_many_arguments)]` sites are phase
+4's, and the master plan says so.** Five sites, on `new` (11
+parameters), `assemble` (12), `write_pedantic` (9),
+`write_disconnect` (8) and `write_notification` (9). The master
+plan's "all for the same parameter list" means the six source
+handles that travel together, which is accurate; its phase 4
+section is where they are retired. Collapsing the zip bodies
+retires none of them, because the entry points keep the
+signatures their callers need.
+
+**10. The line-count expectation is wrong.** The section
+expects "roughly `-400` lines of code and `-200` of tests, so
+`bugreport.rs` around 3,855". But 400 lines is the *entire*
+span of the five writers, so `-400` would require replacing
+them with nothing. Working from the measured spans: the core is
+around 45 lines, the two `&self` entry points collapse to about
+17 lines together, the three automatic ones keep their
+`assemble` blocks and come to about 150, and the sanitiser
+helper is about 12 -- roughly 225 lines replacing 400, so
+**about `-175` of code**. The test-side `-200` is plausible
+against finding 6. Expect `bugreport.rs` near **4,080**, not
+3,855. Corrected in the master plan's phase 2 section as part of
+this planning commit; phase 3's "moves 2,400 lines rather than
+3,000" is left alone, since what phase 2 actually lands is what
+phase 3's own survey should measure.
+
+### Related open issues
+
+Phase 1's scan of the 114 open issues stands; nothing in it
+touches the zip writers. #784 (webdav traffic) and #548
+(`DisplaySnapshot` sharing) remain out of scope and are
+recorded in the master plan's *Bugs fixed during this work*.
+
+## Decisions
+
+**1. The core is a `&self` method on `BugReport`, not a free
+function.** Signature:
+
+```rust
+fn write_entries(
+    &self,
+    path: &std::path::Path,
+    extra: &[(&str, &[u8])],
+) -> anyhow::Result<()>
+```
+
+It takes the full destination path rather than a directory, so
+each entry point owns its own filename derivation -- which is
+the only thing four of the five actually differ by. The three
+automatic writers already hold an assembled `BugReport` in a
+local by the time they open the zip, so `&self` fits all five
+without any of them changing how they assemble. A free function
+taking `&BugReport` would read the same and buy nothing.
+
+**2. `create_dir_all` stays in the entry points.** All five call
+it today, but they call it at different points relative to
+assembling, and `write_pedantic` and friends do it *after*
+`assemble` has done two seconds of metrics sampling. Moving it
+into the core would change when a report fails on an unwritable
+directory, which is a behaviour change this phase has no reason
+to make.
+
+**3. Extra entries are written last, and the slice is ordered.**
+Today `disconnect-cause.json` is written after
+`runtime-metrics.json`, so appending the `extra` slice at the
+end preserves `write_disconnect`'s entry order exactly. The
+parameter is a slice rather than a single `Option` so the next
+report type that needs two extras does not reopen the question.
+
+**4. The core always writes the three PNG blocks.** Per survey
+finding 2 this is byte-identical today for all five callers and
+removes the latent bug, so the core carries no "should I include
+screenshots" argument. It carries one comment saying the three
+fields are `None` for every non-`Display` report type and why,
+so a reader does not mistake the blocks for dead code.
+
+**5. Characterisation tests land before the collapse, as their
+own step and their own commit.** Step 2a adds entry-list tests
+for `write_zip_named` and `write_notification` and upgrades the
+existing zip tests to assert complete, ordered entry lists. Step
+2b then collapses the five bodies, and the proof that it changed
+nothing is that 2a's assertions still pass unmodified. This is
+the decision most likely to be argued with, because it puts a
+test-only commit in front of the work and grows the phase by a
+step. The argument for it: two of five writers are untested
+today, both with live production callers, and the phase's entire
+claim is that no zip a user receives changes. Without 2a that
+claim is unfalsifiable for 40% of the writers, and a reviewer
+reading 2b's diff would have to verify it by reading rather than
+by running. It also means a regression introduced in 2b shows up
+as a red test in the same worktree rather than as a wrong zip in
+somebody's bug report.
+
+**6. The test-support module is a crate-level
+`#[cfg(test)] mod testsupport` in `ryll/src/testsupport.rs`**,
+declared in `ryll/src/main.rs`, rather than a module nested
+inside `bugreport.rs`'s `mod tests`. The master plan's phrasing
+implies a nested module, and nested would be the smaller change
+now. Crate-level is chosen because phase 3 splits this file into
+`ryll/src/traffic/`, `ryll/src/snapshot/` and
+`ryll/src/bugreport/`, and the tests that use the fixture end up
+spread across all three; a nested module would have to be moved
+and re-exported during a phase whose commits are meant to be
+pure moves. `ryll` is a binary crate, so a `#[cfg(test)]` module
+in `main.rs` is visible to every unit test in the binary and to
+nothing else -- it does not widen the crate's public surface and
+does not reach `ryll/tests/`, which needs none of it.
+
+**7. The fixture returns a struct, not a tuple.** Four handles
+with `&`-borrows passed positionally into a twelve-argument
+`assemble` is how the current duplication reads; a
+`TestSources { traffic, snapshots, app_snapshot, notifications }`
+with the tests naming fields keeps the call sites readable and
+gives phase 4's `ReportSources` an obvious shape to mirror. The
+fixture does not pre-empt phase 4: it is test-only and
+`assemble`'s signature is untouched.
+
+**8. `stub_metrics` moves into the test-support module**, and
+the 3 call sites follow it. No second metrics builder.
+
+## Step plan
+
+Four steps, strictly sequential: every one writes to
+`ryll/src/bugreport.rs` in the same worktree, so none of them
+can run in parallel with another. The order is load-bearing
+twice over -- 2a's assertions are what make 2b reviewable, and
+2c rewrites test bodies that 2a has just written, so running 2c
+earlier would churn them twice.
+
+| Step | Effort | Model | Isolation | Brief for sub-agent |
+|---|---|---|---|---|
+| 2a | medium | sonnet | none | Pin every writer's zip entry list with tests, including the two writers that have none |
+| 2b | high | opus | none | Collapse the five zip bodies onto one core and the two sanitiser closures onto one helper |
+| 2c | medium | sonnet | none | Add the crate-level test-support module and move every test in the file onto it |
+| 2d | low | haiku | none | Lower the ratchet baseline and run the full lint and slim-build lanes |
+
+### Step 2a: pin the behaviour
+
+Read this plan's *What the survey found* and *Decisions* first.
+
+Add tests to `ryll/src/bugreport.rs`'s `mod tests` so that each
+of the five writers has at least one test asserting the complete
+zip entry list, in order:
+
+```rust
+let names: Vec<String> = (0..archive.len())
+    .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
+    .collect();
+assert_eq!(names, vec![ /* every entry, in order */ ]);
+```
+
+* `write_zip_named` and `write_notification` have no test at all
+  today. Write one each. `write_zip_named`'s production caller
+  is `auto_snapshot.rs`, which passes a filename built by
+  `auto_snapshot_filename()`; the test should assert the file
+  lands at the name it was given, as well as the entry list.
+  `write_notification` is a static method taking a
+  `shakenfist_spice_renderer::NotificationEntry`, a
+  `NotificationSnapshotState` and the six source handles; cover
+  both `NotificationSnapshotState` variants if that costs one
+  extra assertion rather than a second fixture, and assert the
+  `ryll-notification-<id>-<atfire|postevent>-` filename shape.
+* Upgrade the existing `write_zip`, `write_pedantic` and
+  `write_disconnect` tests from `names.contains(...)` to one
+  `assert_eq!` on the whole ordered list each, keeping any
+  content assertions they already make. Do not delete content
+  assertions to make room.
+* Expect the automatic writers' lists to hold no PNG entries and
+  `write_disconnect`'s to end with `disconnect-cause.json`.
+  Survey finding 2 explains why; if any of them does produce a
+  PNG entry, stop and report rather than adjusting the
+  assertion, because that would mean the survey is wrong.
+* Do not touch any non-test code in this step. The five writers
+  are byte-identical at the end of it.
+
+Use the existing temporary-directory idiom in the file for now;
+step 2c replaces all of them at once. Run `make test` and
+`pre-commit run --all-files`. Report the new test count and each
+writer's asserted entry list.
+
+### Step 2b: one core, one sanitiser
+
+Read this plan in full first, especially decisions 1 to 4.
+
+In `ryll/src/bugreport.rs`:
+
+* Add the `write_entries` core from decision 1, with the entry
+  order `metadata.json`, `session.json`, `channel-state.json`,
+  then `traffic.pcap`, `screenshot.png`,
+  `screenshot-region.png` and `window-screenshot.png` each when
+  `Some`, then `notifications.json`, `runtime-metrics.json`,
+  then `extra` in slice order. That is today's order for all
+  five writers; do not reorder anything to make the code read
+  better.
+* Add one `fn sanitise_for_filename(s: &str) -> String` holding
+  the closure that `write_pedantic` and `write_disconnect`
+  currently each carry, and call it from both. It is a
+  crate-root-private free function next to `filename_timestamp`,
+  not a method.
+* Rewrite the five writers as thin entry points over the core.
+  Each keeps its current public signature, its doc comment, its
+  `create_dir_all` placement per decision 2, its filename
+  derivation, and for the three automatic ones its `assemble`
+  call exactly as it stands.
+* The three `use` lines (`std::io::Write`,
+  `zip::write::SimpleFileOptions`, `zip::ZipWriter`) that each
+  writer repeats collapse into the core. `ZipWriter::new` should
+  appear once in the file at the end of this step.
+
+Do not change any test. 2a's assertions passing unmodified is
+the step's own proof, and a changed assertion is the one thing
+that would hide a regression. If an assertion fails, the core is
+wrong; fix the core.
+
+Run `make test`, `make lint` and `pre-commit run --all-files`.
+Report the before and after line count of the five writers plus
+the core, and confirm which of 2a's entry-list assertions ran.
+
+### Step 2c: the test-support module
+
+Read decisions 6 to 8 first.
+
+* Create `ryll/src/testsupport.rs` and declare it in
+  `ryll/src/main.rs` as `#[cfg(test)] mod testsupport;`, placed
+  with the other module declarations. Match the file's existing
+  declaration style.
+* It holds: the `TestSources` fixture of decision 7 with a
+  constructor; a temporary-directory helper returning a
+  `tempfile::TempDir` (already a dev-dependency) so no test
+  names a path under `std::env::temp_dir()` or calls
+  `remove_dir_all`; an `entry_names(&std::path::Path) ->
+  Vec<String>` returning a zip's entries in order; an
+  `entry_text(&std::path::Path, &str) -> String` for the tests
+  that read one entry's contents; and `stub_metrics`, moved from
+  `mod tests`.
+* Move every test in `ryll/src/bugreport.rs` onto them: all 21
+  fixture preambles, all 12 temporary directories, all 13
+  archive-open blocks, and the 3 `stub_metrics` call sites.
+  `entry_names` is what 2a's `assert_eq!` lists should be
+  calling by the end of this step.
+* Assertions keep their meaning. This step may change how a test
+  obtains a value and must not change what it asserts about it.
+  The entry lists 2a pinned are the same lists after 2c.
+
+`ryll` is a binary crate, so `ryll/tests/` cannot see this
+module and needs no change. Run `make test` (the ryll crate's
+test count must not fall), `make lint` and
+`pre-commit run --all-files`. Report the line delta for
+`bugreport.rs` split into code and tests, and anything you chose
+to leave on the old idiom with the reason.
+
+### Step 2d: baseline and lanes
+
+* `tools/source-size-ratchet.py --update`, then confirm the diff
+  touches only `ryll/src/bugreport.rs`'s entry and that it
+  matches `wc -l` on the file. The tool lowers entries and never
+  raises them, so if the entry does not move, report that rather
+  than editing it by hand.
+* Run `make lint`, which includes
+  `tools/check-slim-renderer.sh`: clippy with
+  `--no-default-features --all-targets -- -D warnings`, then
+  each of the seven features in isolation, plus the banned
+  dependency-tree check. Report each stage's result.
+* `pre-commit run --all-files`.
+
+Nothing in this phase is feature-gated, so the slim lanes are
+expected to be uneventful; they are run because the test-support
+module is new code reached only under `cfg(test)`, which the
+`--all-targets` lanes are the only thing that compiles.
+
+## Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| The core silently changes a zip's entry list or order | Step 2a pins all five lists with `assert_eq!` before 2b runs; 2b may not edit a test. The management session re-runs `make test` itself rather than taking the report's word. |
+| The three automatic writers do carry a PNG after all, making decision 4 a behaviour change | Survey finding 2 traces all three fields to `None` through `assemble`'s `Display` gate and `set_window_screenshot`'s `&mut self`. 2a's brief says to stop and report rather than adjust an assertion if a PNG entry appears. |
+| 2c's migration quietly weakens an assertion | The brief forbids changing what a test asserts, and the entry lists 2a wrote are the same lists afterwards. The management session reads 2c's diff for assertion changes specifically, not just for compilation. |
+| The phase drifts into phase 4's `ReportSources` | The five entry points' public signatures being unchanged is a *Definition of done* item, checked with `git diff`. |
+| `#[cfg(test)] mod testsupport` in a binary crate does not compile, or trips a lint under `--no-default-features` | Step 2d runs the slim and per-feature lanes, which are the only lanes that compile `cfg(test)` code in that configuration. If it does not work, decision 6 falls back to a nested module and phase 3 moves it. |
+
+## Definition of done
+
+* `grep -c 'ZipWriter::new' ryll/src/bugreport.rs` is 1, down
+  from 5, and `grep -c 'use zip::ZipWriter;'` is 1, down from 5.
+* `grep -c 'is_ascii_alphanumeric' ryll/src/bugreport.rs` is 1,
+  down from 2.
+* `grep -c 'start_file(' ryll/src/bugreport.rs` is at most 12,
+  down from 37.
+* `grep -c 'env::temp_dir()' ryll/src/bugreport.rs` is 0, down
+  from 12.
+* Each of the five writers has at least one test asserting its
+  complete entry list with `assert_eq!`, so
+  `grep -c 'assert_eq!(names' ryll/src/bugreport.rs` is at least
+  5, up from 0.
+* The five entry points' signatures are unchanged. This prints
+  nothing:
+
+  ```
+  git diff origin/develop -- ryll/src/bugreport.rs |
+    grep -E '^[-+] *pub fn write_(zip|zip_named|pedantic|disconnect|notification)'
+  ```
+
+* `grep -c '#\[allow(clippy::too_many_arguments)\]'
+  ryll/src/bugreport.rs` is still 5: this phase retires none of
+  them, and a lower number means it took phase 4's work.
+* `ryll/src/testsupport.rs` exists, `ryll/src/main.rs` declares
+  it under `#[cfg(test)]`, and `grep -rn 'testsupport'
+  ryll/tests/` prints nothing.
+* The ryll crate's test count is at least 351, its count before
+  the phase, and `make test` reports no failures workspace-wide.
+* `tools/source-size-baseline`'s entry for
+  `ryll/src/bugreport.rs` matches `wc -l` on the file, and the
+  file is shorter than 4,200 lines.
+* `git diff --name-only origin/develop` lists only
+  `ryll/src/bugreport.rs`, `ryll/src/main.rs`,
+  `ryll/src/testsupport.rs`, `tools/source-size-baseline` and
+  files under `docs/plans/`. No `Cargo.toml`, no `Cargo.lock`,
+  nothing else under `src/`.
+* `pre-commit run --all-files` passes, and `make lint` passes
+  including all nine stages of `tools/check-slim-renderer.sh`.
+
+Both diff criteria name `origin/develop` rather than `develop`
+on purpose: the primary clone keeps `develop` checked out, so the
+local branch in a worktree is routinely several merges behind and
+diffing against it returns most of the repository.
+* The master plan's phase 2 line-count expectation is corrected
+  per survey finding 10, and its *Execution* table records
+  phase 1 as complete with its merge commit.
+
+## Back brief
+
+Two points need the operator's answer before step 2a runs, and
+one is a genuine fork:
+
+1. **Decision 5, the characterisation-test step.** It adds a
+   test-only commit in front of the work, for writers that have
+   lived untested since they were written. The alternative is to
+   fold the entry-list assertions into 2b, which makes the phase
+   one step shorter and the collapse's proof weaker, since the
+   same commit would then write both the assertions and the code
+   they check. The recommendation is to keep 2a separate.
+2. **Decision 6, where the test-support module lives.** The
+   master plan implies a module nested in `mod tests`;
+   crate-level `ryll/src/testsupport.rs` is proposed instead so
+   phase 3 does not have to move it mid-split. Nested is the
+   smaller change today, crate-level is the smaller change
+   across phases 2 and 3 together.
+
+Everything else is settled above. No step touches a live system,
+no secret or token is needed, and the phase needs no network
+beyond the existing offline cargo cache.

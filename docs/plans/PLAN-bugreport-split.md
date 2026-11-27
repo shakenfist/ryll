@@ -358,7 +358,7 @@ duplication" -- which is the symptom, not the fix.
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
 | 1. Relocate the renderer's tests | [PLAN-bugreport-split-phase-01-renderer-tests.md](PLAN-bugreport-split-phase-01-renderer-tests.md) | Complete | `297da90` |
-| 2. Collapse the duplication | PLAN-bugreport-split-phase-02-dedup.md | Not started | |
+| 2. Collapse the duplication | [PLAN-bugreport-split-phase-02-dedup.md](PLAN-bugreport-split-phase-02-dedup.md) | In progress | |
 | 3. Three modules | PLAN-bugreport-split-phase-03-modules.md | Not started | |
 | 4. `ReportSources` | PLAN-bugreport-split-phase-04-sources.md | Not started | |
 | 5. Crate-root helpers | PLAN-bugreport-split-phase-05-helpers.md | Not started | |
@@ -425,15 +425,24 @@ intentional, is the whole of the work.
   be including the screenshots they currently omit; if the
   answer is no, the core says so in a comment and the entry
   point passes the omission as an argument rather than by not
-  writing the code.
+  writing the code. **Answered** by phase 2's survey: they
+  should include them, because all three fields are necessarily
+  `None` for those report types today, so a core that always
+  writes them is byte-identical now and drops nothing later.
+  There is no omission to pass as an argument.
 * One filename sanitiser, called by both writers that need it.
 * A `#[cfg(test)] mod testsupport` with the `assemble` fixture,
   a temp-directory helper, and a "list the entries in this zip"
   helper, and every test moved onto them.
 
 Still one file at the end of this phase. Expected: roughly
-`-400` lines of code and `-200` of tests, so `bugreport.rs`
-around 3,855.
+`-175` lines of code and `-200` of tests, so `bugreport.rs`
+around 4,080. The earlier figure here was `-400` of code and
+3,855, which phase 2's survey found impossible: 400 lines is the
+whole span of the five writers, so saving that much would mean
+replacing them with nothing. The corrected figure works from
+their measured spans against a core of about 45 lines, five thin
+entry points, and the sanitiser helper.
 
 ### Phase 3: Three modules
 
