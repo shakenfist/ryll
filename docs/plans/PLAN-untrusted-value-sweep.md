@@ -204,7 +204,7 @@ rather than waiting for a reviewer.
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
 | 1. Audio geometry and notify text | This file, steps below | Complete | f452676 |
-| 2. Inventory | - | Not started | |
+| 2. Inventory | PLAN-untrusted-value-sweep-phase-02-inventory.md | In progress | |
 | 3. Close the gaps | - | Not started | |
 | 4. Gateway validation | - | Not started | |
 | 5. Regression guards | - | Not started | |
@@ -219,7 +219,7 @@ are measured against. One pull request, one commit per step.
 | Step | Effort | Model | Isolation | Status | Brief for sub-agent |
 |------|--------|-------|-----------|--------|---------------------|
 | 1a | medium | opus | none | Complete | `PlaybackStart::playable()` in `shakenfist-spice-protocol/src/messages/playback.rs` with `MIN_`/`MAX_CHANNELS` (1 to 8) and `MIN_`/`MAX_FREQUENCY` (4 kHz to 384 kHz) constants; refuse an unplayable START in the renderer's START arm with a `playback:start:unplayable` `warn_once!` and a `starts_refused` snapshot counter, leaving any running stream untouched. `format` is not validated here |
-| 1b | medium | opus | none | Complete | `shakenfist-spice-protocol/src/text.rs` with `sanitise_untrusted`, replacing C0, C1, `DEL` and bidi formatting characters with `U+FFFD` and borrowing when there is nothing to replace; applied inside `Notify::message_text()` so all seven channels inherit it |
+| 1b | medium | opus | none | Complete | `shakenfist-spice-protocol/src/text.rs` with `sanitise_untrusted`, replacing C0, C1, `DEL` and bidi formatting characters with `U+FFFD` and borrowing when there is nothing to replace; applied inside `Notify::message_text()` so all seven channels inherit it. Review round 1 widened the set with `U+061C` and the two mandatory line separators `U+2028`/`U+2029` (commit `b9dcd61`); `shakenfist-spice-protocol/src/text.rs` and `docs/spice-protocol.md` are the authority on what it refuses |
 | 1c | low | sonnet | none | Complete | `STYLEGUIDE.md` "Server-chosen values" and "Server-supplied text" sections, a one-line pointer from `AGENTS.md`'s protocol-handling list, a `docs/spice-protocol.md` "Values a server chooses" section, and the `starts_refused` counter in `docs/channel-diagnostics-audit.md` and `docs/troubleshooting.md` |
 | 1d | medium | opus | none | Complete | Mutation-check both fixes: break `playable()`'s bounds and `is_refused`'s character classes in turn and confirm a test fails each time (see the `mutation-check` skill). Result: 15 mutants, 15 killed by the expected tests — the two range checks and both `MIN_` constants, the renderer's refusal and its `continue`, both arms of the sanitising accessor, the borrow fast path, and each of the four refused character classes |
 
@@ -236,11 +236,18 @@ sizes, mouse mode, multimedia time), `display` (stream create and
 clip geometry, already largely bounded — confirm rather than
 assume), `cursor`, `inputs`, `playback` (the rest of it: `MODE`,
 `LATENCY`, `VOLUME`, `MUTE`), `vd_agent` (monitor config, clipboard
-types and sizes), `usbredir`, `webdav`, and the generic
-`port`/`spicevmc` paths. For each, the question is not "is it
+types and sizes), `usbredir` and `webdav`. For each, the question is not "is it
 parsed safely" — `BoundedReader` answers that — but "what does the
 value do after it is stored, and how far from here does that
 happen".
+
+There is no generic `port` or `spicevmc` channel to sweep, which
+this section used to imply: `session.rs:1310-1313` links
+`ChannelType::Port`, `Record`, `Tunnel` and `Smartcard` as
+`Skip("not supported")`, so SPICEVMC is only a transport verb and
+`spicevmc_server::DATA`/`COMPRESSED_DATA` and
+`port_server::INIT`/`EVENT` are arms of the two channels above.
+Phase 2's survey corrected that here.
 
 Two specific things to check, because they were noticed and not
 chased: `PlaybackStart::format` is ignored entirely (the data path
