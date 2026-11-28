@@ -113,6 +113,42 @@
       "sha": "aae995e6645b33813fb2570d0e0819a5be05c9e3",
       "date": "2026-11-23"
     },
+    "docs/channel-diagnostics-audit.md": {
+      "sha": "e8c4593128727350081deba6ac4d473121caad4c",
+      "date": "2026-11-29"
+    },
+    "docs/ci.md": {
+      "sha": "1f4fe969851f4278eb07dca4121d7f53a45acec7",
+      "date": "2026-11-29"
+    },
+    "docs/configuration.md": {
+      "sha": "4e00e47e5e71a2eebe9cd31e289a30714ad4c8dc",
+      "date": "2026-11-29"
+    },
+    "docs/control-socket-protocol.md": {
+      "sha": "b17b9d6743892e408ea679d620a51a2d8c6765ab",
+      "date": "2026-11-29"
+    },
+    "docs/design-decisions.md": {
+      "sha": "e1fcb2ce306811931cf7186d44c33f51be21a2be",
+      "date": "2026-11-29"
+    },
+    "docs/development-macos.md": {
+      "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
+      "date": "2026-11-29"
+    },
+    "docs/development.md": {
+      "sha": "a2e3c920a7bb7b003794ace5e6450e5f0ad274cc",
+      "date": "2026-11-29"
+    },
+    "docs/device-redirection.md": {
+      "sha": "94eb57a0addfc9a56fcb98c9d88678108295e3b3",
+      "date": "2026-11-29"
+    },
+    "docs/diagnostics.md": {
+      "sha": "3080854f4c666c63f1b0bad9de8d09442c439cfa",
+      "date": "2026-11-29"
+    },
     "docs/features.md": {
       "sha": "169359dcd7d5b54e0fd0b3dbcaff58499683e39f",
       "date": "2026-11-08"
@@ -120,6 +156,10 @@
     "docs/index.md": {
       "sha": "254f28acd18d9a81b0bf85b81c2c26df83b95040",
       "date": "2026-11-23"
+    },
+    "docs/installation.md": {
+      "sha": "7ffe87a5ee1d274c1e3dfe535dcdacbfcf2b0d37",
+      "date": "2026-11-29"
     },
     "docs/kasm-workspace.md": {
       "sha": "2f68fd05593d2bd39db194a8f1d1ec33954149a4",
@@ -132,6 +172,10 @@
     "docs/macos-metrics-verification.md": {
       "sha": "518de92ccf3999ad33e5104a4a519d0d1fb24b51",
       "date": "2026-08-18"
+    },
+    "docs/multi-mode-parity.md": {
+      "sha": "23ac0167d599d8d6d8a9218f3b26914d679b7b10",
+      "date": "2026-11-29"
     },
     "docs/portability.md": {
       "sha": "dc06c44e9d9a0e7fe4888d35adb50908ab37fc7d",
@@ -148,6 +192,30 @@
     "docs/releasing.md": {
       "sha": "06471f1a44d3558d41afe8bcd1965d2ce30174ad",
       "date": "2026-11-20"
+    },
+    "docs/rendering-pipeline.md": {
+      "sha": "3a933bcb1372a956ec7fb1be7c8bfa4fb1f6ff86",
+      "date": "2026-11-29"
+    },
+    "docs/session-lifecycle.md": {
+      "sha": "2ab301f60c4c08db3f25bdc9d1ef33528280f9e9",
+      "date": "2026-11-29"
+    },
+    "docs/spice-protocol.md": {
+      "sha": "19d43207734bfd2219c1e2af690789fa572b195c",
+      "date": "2026-11-29"
+    },
+    "docs/troubleshooting.md": {
+      "sha": "19b5d36b5137bceb03e6c8671f7aed9071f17ec8",
+      "date": "2026-11-29"
+    },
+    "docs/web-frontend.md": {
+      "sha": "80dad03e781c51dd81ec8ba1b6bc73f2af4a1a58",
+      "date": "2026-11-29"
+    },
+    "docs/web-mode-internals.md": {
+      "sha": "a202d6c14d7c89254d052559c6e22f7db042ef53",
+      "date": "2026-11-29"
     },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
