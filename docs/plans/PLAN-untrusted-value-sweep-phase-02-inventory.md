@@ -645,6 +645,55 @@ characters stay passed) both stand as planned. Steps run in
   refusal nowhere where webdav does (`webdav.rs:587`) -- a
   consistency gap worth a phase 3 row rather than a bound.
 
+* **Step 2e** (Opus 5, high effort) inventoried the text half in
+  21 rows: 5 `bounded`, 13 `narrow`, 3 `open`, no new held rows.
+  Both of the STYLEGUIDE claims it was sent to check hold: the
+  usbredir version string has exactly one production consumer and
+  says at it why it is not an accessor, and the bug report renders
+  only sanitised text, the verbatim bytes appearing solely in the
+  binary `traffic.pcap`.
+
+* **The structural result is the one to carry forward: no message
+  type in `shakenfist-spice-protocol/src/messages/` has a
+  `String`, `&str` or `Cow<str>` field at all, and neither does
+  `SpiceLinkMess` or `SpiceLinkReply`.** The management session
+  re-ran that grep: its only hit anywhere in `messages/` or
+  `link.rs` is a `&'static str` ryll chose itself. So ryll's whole
+  SPICE text surface is `Notify::message_text()` plus the usbredir
+  hello, both of which phase 1 closed. That is why phase 3 has no
+  text work, and it is a stronger statement than phase 1's
+  `from_utf8_lossy` sweep could make.
+
+* **And it is why the one text `open` row is not in ryll's code at
+  all.** A guest's WebDAV request target reaches ryll's own log
+  unsanitised through `dav-server` 0.12.0, which logs
+  `== START REQUEST {method:?} {path}`
+  (`davhandler.rs:605`) with `log::debug!` -- the crate does
+  `#[macro_use] extern crate log` at `lib.rs:211`. Its
+  `normalize_path` (`davpath.rs:101-150`) checks for printable
+  ASCII and *then* percent-decodes each segment, refusing only NUL
+  and `/`, so `%0A` arrives in the logged path as a newline. The
+  records reach ryll because `tracing-log` is one of
+  `tracing-subscriber`'s default features and `ryll/Cargo.toml`
+  does not disable defaults, so `init` installs a `LogTracer`, and
+  `--verbose`'s global `debug` directive applies to every target.
+  It needs an operator who shared a folder and ran `--verbose`,
+  which is what troubleshooting asks for.
+
+* **That row is the phase's lesson for phase 5.** "Sanitise in the
+  accessor" cannot cover text a dependency logs, because ryll
+  never holds the string. A guard that only drives ryll's own
+  parsers will not see it; the question phase 5 inherits is
+  whether the convention needs a second half about what reaches
+  the subscriber from crates ryll does not own.
+
+* **One brief correction from the step.** The usbredir device
+  strings are not server-supplied: `UsbDeviceInfo::name` comes
+  from the host's own USB descriptor through `nusb`
+  (`usb/real.rs:105-108`), and `RedirectedDevice`, the type that
+  reaches the snapshot, has no string field. A hostile physical
+  device is a different threat model and not this plan's.
+
 ## Back brief
 
 Before executing any step of this plan, back brief the operator on
@@ -1391,3 +1440,126 @@ live ryll path.
 | `MainInit::session_id` (handshake use) | `session_id` (`u32`) | Becomes the `connection_id` ryll writes into the link message of every channel it opens afterwards, where `serialize` copies it into four bytes. It indexes nothing and is compared with nothing on this side; step 2b owns the row for the field itself | narrow | emitted `main_channel.rs:1043`, consumed `shakenfist-spice-renderer/src/session.rs:424`, written `shakenfist-spice-protocol/src/link.rs:203` |
 | link message (inbound half, no production caller) | `size`, `caps_offset`, `num_common_caps`, `num_channel_caps` | The body sub-reader and the capability words, for the client-facing role this crate exports but ryll does not use. `size` is capped at 4096 before the body is allocated; `caps_offset` past the body is `BadOffset` via `checked_sub`; the sub-reader resolves through `slice_at`, whose `checked_add` is filtered against the buffer length, and `caps_offset + (size - caps_offset)` is exactly the body length, so the region is always in range and no input can panic. An offset inside the 18 fixed bytes is tolerated, not refused: the words are then read over the connection id, which only changes which bits the caller tests | bounded | `shakenfist-spice-protocol/src/link.rs:255-302`, `shakenfist-spice-protocol/src/reader.rs:339-349`, `:284-292` |
 | auth ticket (inbound half, no production caller) | the mechanism selector and the 128-byte blob | A `u32` compared against `AUTH_MECHANISM_SPICE` and refused otherwise, then a fixed-size `[u8; 128]` read and RSA-OAEP decrypted; a failed decrypt is `DecryptFailed` and a non-UTF-8 plaintext is `BadUtf8`. No length on the wire chooses anything | bounded | `shakenfist-spice-protocol/src/link.rs:1027-1033`, `:620-631` |
+
+### Server-supplied text
+
+Measured on `develop` at `cc7c7f6`, the base of this phase's branch;
+no code is changed by this step.
+
+**What was swept.** Phase 1's `from_utf8_lossy` sweep is confirmed,
+with one addition the four-crate framing hid: the grep across all
+six workspace crates and `examples/` finds eleven call sites, of
+which `ryll/src/web/signalling.rs:787` is the extra one and is
+inside `#[cfg(test)] mod tests` (the module opens at
+`signalling.rs:575`). The other ten are the eight the plan
+already names plus `shakenfist-spice-usbredir/src/messages.rs:85`,
+which is the hello version's own decode and so the far end of the
+row phase 1 closed in the renderer. The companion greps add
+nothing: `from_utf8_unchecked` and `char::from_u32` have no hits at
+all; `String::from_utf8` adds `ryll/build.rs:52` (a `git` child
+process's own output), `link.rs:633` (the inbound auth ticket) and
+`control/server.rs:488` (a line from the operator's own control
+socket), the rest being test code; `str::from_utf8` adds
+`ryll/src/web/inputs.rs:153`, plus a `dlsym` symbol name ryll
+chose itself in the compression crate's VA-API probe
+(`jpeg.rs:1257`); and
+`to_string_lossy` and `CStr` add only `metrics.rs` thread names,
+`usb/mod.rs:433` (a local file name) and `jpeg.rs:1336` (libva's
+own error string). `CString` has no hits.
+
+**The accessor rule has nothing else to cover in the protocol
+crate, and that is the sweep's main structural finding.** No
+message type in `shakenfist-spice-protocol/src/messages/` has a
+field of type `String`, `&str` or `Cow<'_, str>` -- the grep for
+one returns nothing across all nine modules -- and neither
+`SpiceLinkMess` nor `SpiceLinkReply` has one either
+(`shakenfist-spice-protocol/src/link.rs:151`, `:316`). The only
+text any of them exposes is `Notify::message_text()`
+(`messages/common.rs:255`), which sanitises, over a
+`message: Vec<u8>` that stays raw for a capture. So the whole of
+ryll's SPICE text surface is one accessor plus the usbredir hello,
+and the places text still reaches a human unsanitised are outside
+the protocol crate entirely.
+
+**Two conventions do the work the accessor does, in places the
+accessor cannot reach, and both are worth naming because rows below
+lean on them.** First, `{:?}` on a `str` escapes every character
+`is_refused` refuses: Rust's `escape_debug` escapes `\t`, `\r`,
+`\n`, the quote and backslash, and then every character that is not
+printable, which by general category is Cc, Cf, Cs, Co, Cn, Zl, Zp
+and Zs other than space. That covers C0, C1 and `DEL` (Cc),
+`U+2028` (Zl) and `U+2029` (Zp), and the whole `Bidi_Control` set
+(Cf) -- checked by running the 79 characters `is_refused` refuses
+through `format!("{:?}", ..)` and confirming none survives. Second,
+`logging::hex_dump`'s printable column admits only `0x20`-`0x7e`
+and writes `.` for everything else
+(`shakenfist-spice-protocol/src/logging.rs:294-300`), so the
+generic unknown-opcode dump that every channel falls back to cannot
+carry a control character into a log line.
+
+**Gateway rows (decision 6): none from this step.** The RDP
+clipboard bridge is step 2b's held row and is not re-reported here.
+Nothing else server-supplied crosses to a third party: the
+`shakenfist-spice-webrtc` crate holds no server-derived string at
+all (its only `String`s are the browser's own SDP at
+`bridge.rs:1064` and `:2126` and ryll's own gathering progress at
+`gathering.rs:56`), the browser control channel's whole vocabulary
+is two payloads with no text in either (`ryll/src/web/control.rs:
+58-72`), and the RDP frontend's client-facing paths carry pixels,
+PCM and cursor bitmaps. The RDP clipboard's other direction, the
+client's text going to the guest, logs only a byte count
+(`shakenfist-spice-rdp/src/clipboard.rs:404-407`). So zero rows
+are held.
+
+**The alarming row is webdav, and it is not in ryll's own code.**
+`dav-server` logs the guest's request target at `debug!`, which
+`--verbose` turns on -- and `--verbose` is what every
+troubleshooting instruction and every bug report asks for. The two
+rows below give the detail. The bridge that makes a dependency's
+`log` record reach ryll's own log is
+`tracing_subscriber`'s default `tracing-log` feature, which ryll
+does not disable (`ryll/Cargo.toml:115`) and whose
+`SubscriberInitExt::init` installs a `LogTracer`, so the
+`info`/`debug` directive `log_directive` builds
+(`ryll/src/main.rs:1237`) applies to every target rather than only
+to ryll's.
+
+**The two deprecated character ranges decision 3 names are
+recorded below as `narrow`, with that decision's reasoning.** They
+are not closed here, this phase changes no code, and they go to the
+master plan's *Future work* rather than to phase 3's worklist. The
+zero-width question is settled by the same decision and is not
+reopened.
+
+| Message | Field | What it reaches | Verdict | Evidence |
+|---------|-------|-----------------|---------|----------|
+| `NOTIFY` (all seven channels) | `message`, through `message_text()` | Four destinations, and the accessor is before all four: a `warn!` or `info!` per message in the channel, a `NotificationEntry` in the host store, the egui notifications panel, and `notifications.json` in every bug-report zip. Sanitised once in the protocol crate, so no channel can forget | bounded | accessor `shakenfist-spice-protocol/src/messages/common.rs:255-265`; the seven callers at `main_channel.rs:1230`, `display.rs:1657`, `cursor.rs:455`, `inputs.rs:638`, `playback.rs:1136`, `usbredir.rs:320`, `webdav.rs:355` |
+| `NOTIFY` (capture half) | `message`, the raw bytes | The verbatim wire bytes of the whole message in `traffic.pcap` inside every bug-report zip. A capture records bytes and renders nothing, which `STYLEGUIDE.md`'s "Server-supplied text" section exempts by name; the raw field is kept on the struct precisely so a reader can see what arrived | narrow | field `shakenfist-spice-protocol/src/messages/common.rs:224`, written as binary pcap records by `ryll/src/bugreport.rs:188` |
+| `NotificationEntry` (the store) | `message` | The only text field the type has, and every SPICE path fills it from the sanitising accessor's output; the non-SPICE paths fill it from ryll's own format strings (`app/events.rs:360`, `auto_snapshot.rs:314`, `session.rs:318`). It is rendered in the egui panel and serialised into `notifications.json` | bounded | type `shakenfist-spice-renderer/src/notification.rs:59`, rendered `ryll/src/app/ui/notifications_panel.rs:119`, serialised `ryll/src/bugreport.rs:1819` |
+| bug report `metadata.json` | `description`, for a notification-triggered report | The report's own summary line, which the `STYLEGUIDE.md` section calls a rendered destination. It is built as `format!("notification: [{}] {}", sev_label, notification.message)`, and that message is the sanitised accessor's output, so the report renders sanitised text -- the claim checks out | bounded | `ryll/src/bugreport.rs:2283`, into `metadata_json` at `:1930` and the zip entry at `:2320` |
+| usbredir hello | `version` (up to 64 server bytes) | One `info!` on the usbredir channel and nothing else: it is not stored on the channel, not put in `UsbredirSnapshot`, and not re-emitted. Sanitised at `hello_version_for_log`, whose doc comment says why it is not an accessor (the usbredir crate cannot depend on the protocol crate). Exactly one production consumer, so `STYLEGUIDE.md`'s stated exception still holds | bounded | sanitiser `shakenfist-spice-renderer/src/channels/usbredir.rs:1125-1127`, its single consumer at `:448`, decode at `shakenfist-spice-usbredir/src/messages.rs:85` |
+| `VD_AGENT_CLIPBOARD` | `data` | The host OS clipboard via `cb.set_text`, one `spawn_blocking` away, and in `--rdp` the RDP client's clipboard. Only the byte count is logged, deliberately, and nothing of it reaches a snapshot or a bug report. Unsanitised, which on decision 2's mechanical test is `open`; the master plan's open question 4 holds the design, and its count of this as content a human asked for is why no fix is proposed here | open | `shakenfist-spice-renderer/src/channels/main_channel.rs:2105`, set at `:2113`, byte-count log at `:2110` |
+| `webdav` guest HTTP (via `spicevmc_server::DATA`) | the request target's percent-decoded path | `dav-server`'s `debug!("== START REQUEST {method:?} {path}")`, which is ryll's stderr and `/tmp/ryll.log` under `--verbose`. `normalize_path` requires the raw target to be printable ASCII and *then* percent-decodes each segment, refusing only NUL and `/` in the result, so `%0A` is a newline and `%1B` is an ESC in the logged text; `DavPath`'s `Display` is `as_pathbuf().display()`, which writes those bytes through. Nothing between the mux and hyper sanitises | open | ryll's site `shakenfist-spice-renderer/src/webdav/server.rs:60`, reached from `channels/webdav.rs:478`; the decode is `dav-server-0.12.0` `src/davpath.rs:101-150` and the log line `src/davhandler.rs:605` |
+| `webdav` guest HTTP (via `spicevmc_server::DATA`) | the raw request URI | `dav-server`'s three method-refusal `debug!`s, which log `req.uri()` before any path normalisation. The `http` crate's path scanner admits every byte at or above `0x80` as long as the whole target is UTF-8, so the 8-bit CSI `U+009B` and the `Bidi_Control` characters reach the log line verbatim, where C0 and `DEL` do not. Same destinations and same `--verbose` condition as the row above | open | ryll's site `shakenfist-spice-renderer/src/webdav/server.rs:60`; the scanner is `http-1.5.0` `src/uri/path.rs:467-513` and the log lines `dav-server-0.12.0` `src/davhandler.rs:475`, `:496`, `:506` |
+| `webdav` hyper connection error | the `anyhow` message from `serve_client` | One `debug!` per client task. hyper's `Error` names which framing or parse rule failed and carries no request bytes, and neither does `httparse`'s, so no guest byte reaches this line | narrow | `shakenfist-spice-renderer/src/webdav/server.rs:67`, logged at `channels/webdav.rs:479` |
+| HTTP proxy CONNECT response | the status line, in all four error variants | `ConnectError`'s `Display`, which reaches the connection error, a log line and the GUI's error modal. Every one of the four variants carries `quote_status_line`'s output, which lossily decodes, passes `sanitise_untrusted` and truncates to a character cap, and the variants then quote it with `{0:?}` on top | bounded | `shakenfist-spice-protocol/src/proxy.rs:480-487`, applied at `:442` and carried by the variants at `:169`, `:175`, `:183`, `:187` |
+| TLS server certificate | a subject attribute's own value | `HostSubjectError::Mismatch`'s `reason`, which reaches a `warn!` and the connection error the GUI shows. The value is the certificate's, so the server chose it, and it is not sanitised -- but it is interpolated as `{got:?}`, and `str`'s `Debug` escapes every character `is_refused` refuses, as the prose above establishes by test | narrow | `shakenfist-spice-protocol/src/host_subject.rs:221-223`, rendered at `shakenfist-spice-protocol/src/client.rs:114` |
+| every channel's `_` unknown-opcode arm | the whole message payload | A `debug!` per 16 bytes, once per opcode per channel, with a hex column and a printable column. The printable column admits only `0x20`-`0x7e` and writes `.` for every other byte, so the one generic path that renders arbitrary server bytes as characters cannot carry a newline, an escape or a bidi override | narrow | `shakenfist-spice-protocol/src/logging.rs:294-300`, reached from `logging.rs:169` and the `_` arm of each channel |
+| any channel's failure | `ChannelEvent::Error`'s `message`, and `DisconnectCause::error_message` | An `error!`, a connection notification, and both `metadata.json`'s `description` and `channel-state.json` in an auto-disconnect bug-report zip -- a rendered destination three ways. Every channel error is a static `.context()` or `anyhow!` over a `LinkError` or an `io::Error`, and `LinkError`'s `Display` interpolates only integers, hex byte arrays and `&'static str`, so no server byte reaches it | narrow | built `shakenfist-spice-renderer/src/session.rs:583-590`, variants `shakenfist-spice-protocol/src/reader.rs:21-113`, consumed `ryll/src/bugreport.rs:2176-2179` |
+| auth ticket (inbound half) | the decrypted plaintext `String` | Returned to the caller of `read_auth_ticket` and nowhere else. This is the server-role half of the handshake that the crate exports and ryll does not use, so the string has no production consumer at all, let alone a rendered one; a non-UTF-8 plaintext is `BadUtf8` rather than a lossy decode | narrow | `shakenfist-spice-protocol/src/link.rs:633`, returned at `:1019` |
+| usbredir device strings | `UsbDeviceInfo::name`, and `backend.description()` | `label()` into the egui USB panel, an `info!` on connect, and a `UsbDeviceConnected` notification. Unsanitised -- and not server-supplied: `name` is the host's own USB descriptor read through `nusb`'s `product_string()`, or a local file name for a virtual disk, so the SPICE server has no influence over it. `RedirectedDevice`, the one that does reach the snapshot, carries no string at all. A hostile *physical* device is a different threat model and is not in this plan's scope | narrow | filled `shakenfist-spice-renderer/src/usb/real.rs:105-108` and `usb/mod.rs:430-437`, rendered `ryll/src/app/ui/usb_panel.rs:366`, snapshot type `shakenfist-spice-renderer/src/snapshots.rs:848` |
+| channel snapshots | `mjpeg_decoder_backend`, `video_decoder_backend`, `image_type`, `event_type`, `device`, `sample_format`, `output_error` | `channel-state.json` in every bug-report zip and parts of the egui stats bar. These are the only `String` fields in the whole snapshot tree, and not one is filled from a wire field: five are labels ryll chose for an enum it decoded, and `device` and `output_error` are `cpal`'s strings for the local audio device | narrow | `shakenfist-spice-renderer/src/snapshots.rs:116`, `:123`, `:130`, `:382`, `:681`, `:689`, `:790` |
+| `runtime-metrics.json` | per-thread names | The zip entry a bug report writes, and a rendered one. The names are ryll's own threads, read from `/proc/self/task/*/comm` or `pthread_getname_np`; no server value names a thread | narrow | `shakenfist-spice-renderer/src/metrics.rs:272`, `:702-703`, written `ryll/src/bugreport.rs:2338` |
+| visual digest (`digest-decode`, off by default) | `Event::Keypress::unicode`, a `char` | A `serde_json` value on the control socket's `digest_updated` event. One `char` per record, from a QR code in the guest's own framebuffer, and it reaches no log line and no UI label -- the `debug!` beside it logs counts and hashes only, and the control socket's consumer is an automation client reading JSON | narrow | `shakenfist-spice-renderer/src/digest.rs:98-112`, emitted `shakenfist-spice-renderer/src/control/server.rs:974`, field `shakenfist-visual-digest-0.1.1` `src/events.rs:79` |
+| browser control channel | an undecodable control payload | One `debug!` when the JSON does not parse. The payload is the browser's rather than the server's, so it is outside this sweep's threat model either way, and it is interpolated as `{:?}` on an `Option<&str>`, which escapes every refused character | narrow | `ryll/src/web/inputs.rs:147-155` |
+| `sanitise_untrusted` | `U+FFF9` to `U+FFFB`, the interlinear annotation marks | Every destination a sanitised string reaches, unchanged. Deprecated for interchange and absent from every living script, so refusing them would cost no legitimate text -- but they can only hide text from a reader, not forge a record, drive a terminal or reorder the rendering, which is what the function exists to stop. Recorded rather than closed, per decision 3, and deferred to the master plan's *Future work* | narrow | `shakenfist-spice-protocol/src/text.rs:64-84` |
+| `sanitise_untrusted` | `U+E0001` LANGUAGE TAG | As the row above: deprecated since Unicode 5.1, costs no legitimate text to refuse, and hides rather than forges. Same disposition under decision 3 | narrow | `shakenfist-spice-protocol/src/text.rs:64-84` |
+
+**Verdict count for this section: 21 rows -- 5 `bounded`, 13
+`narrow`, 3 `open`.** Two of the three `open` rows are the webdav
+request target, which is one problem with two log sites; the third
+is the guest clipboard, which the master plan holds. Nothing in
+ryll's own SPICE message handling reaches a log, a label or a
+report with unsanitised server text, which is the convention
+working -- the hole is in a dependency that ryll's log directive
+turns on and its accessor rule never touches.
