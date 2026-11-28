@@ -203,7 +203,7 @@ rather than waiting for a reviewer.
 
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
-| 1. Audio geometry and notify text | This file, steps below | In progress | |
+| 1. Audio geometry and notify text | This file, steps below | Complete | f452676 |
 | 2. Inventory | - | Not started | |
 | 3. Close the gaps | - | Not started | |
 | 4. Gateway validation | - | Not started | |
