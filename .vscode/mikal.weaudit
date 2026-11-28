@@ -1066,6 +1066,18 @@
     {
       "path": "ryll/src/app",
       "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/rdp-smoke.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

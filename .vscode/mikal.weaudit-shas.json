@@ -25,6 +25,10 @@
       "sha": "7a223bb8c7f0875f3ecee14f61b63dee6c1338b2",
       "date": "2026-08-24"
     },
+    ".github/workflows/ci.yml": {
+      "sha": "2f750afb3f64e74a313204fa66ea9298132c8b29",
+      "date": "2026-11-29"
+    },
     ".github/workflows/codeql-analysis.yml": {
       "sha": "975f656d8135aefe12ba2f2094d8671460ef1a8a",
       "date": "2026-10-05"
@@ -60,6 +64,10 @@
     ".github/workflows/prune-reviews.yml": {
       "sha": "e26503ce741b47a1e1fa6edceae8ab710619ac54",
       "date": "2026-11-24"
+    },
+    ".github/workflows/rdp-smoke.yml": {
+      "sha": "a188557990ec0ac7e85197bf73c2fe7b41ed31fe",
+      "date": "2026-11-29"
     },
     ".github/workflows/release.yml": {
       "sha": "acc257119b9664fbfcc95e583349dc949a6d65f5",
