@@ -594,6 +594,57 @@ characters stay passed) both stand as planned. Steps run in
   where a server-chosen value lands was wrong. And `CURSOR_INIT`'s
   trail fields are parsed and never read.
 
+* **Step 2d** (Opus 5, high effort) inventoried `usbredir`,
+  `webdav`, the shared arms and the link handshake in 57 rows: 26
+  `bounded`, 29 `narrow`, 2 `open`, no held rows. Both `open` rows
+  were reproduced against the tree before the commit. Michael's
+  answer on the gateway rows, given during this step, is that they
+  stay held for phase 4 as decision 6 planned.
+
+* **The virtual mass-storage write is the same bug as the
+  `STREAM_ACTIVATE_REPORT` row: the clamp guards the wrong
+  quantity.** `handle_data_out` writes `self.write_buf` whole
+  (`shakenfist-spice-renderer/src/usb/virtual_msc.rs:463-468`),
+  not the `remaining` bytes the SCSI command declared, so the
+  written length is whatever the server's bulk-OUT payload
+  delivered -- up to the parser's 16 MiB -- while
+  `MAX_TRANSFER_BLOCKS` and the `lba + transfer_blocks >
+  block_count` check bound only the declared length (`:627-636`).
+  `do_write` seeks to `lba * BLOCK_SIZE` and `write_all`s the
+  buffer (`:660-664`), so a one-block `WRITE(10)` at the last LBA
+  carrying a 16 MiB payload grows the image past its own block
+  count, repeatably. It needs an operator who shared a writable
+  image -- `read_only` is refused with `DATA_PROTECT` at `:620` --
+  and the row says so.
+
+* **webdav's channel task can deadlock, and nothing times it
+  out.** The channel's `select!` loop is the only drainer of a
+  256-slot response queue (`channels/webdav.rs:130`, drained at
+  `:262`), and one of its own branches `write_all`s request bytes
+  inline into a 64 KiB duplex (`:434`). Fill the response queue
+  and hyper stops reading, so `write_all` parks the loop, so the
+  queue is never drained. A cycle with no timeout anywhere in it.
+
+* **Three brief corrections from the step, all mine, all
+  checked.** `DISCONNECTING` is not a shared arm: `main_channel.rs`
+  is the only channel with one. The handshake lines I pointed at
+  (`link.rs:287-302`) are the *inbound*, client-facing parse with
+  no production caller in the repository; the server reply's
+  counts are read at `:396-404`, where `MAX_CAP_WORDS` bounds them
+  and `caps_offset` is explicitly advisory. And the usbredir
+  endpoint bound is applied before the index it governs, not after:
+  `find_interface_for_endpoint`'s `idx >= 32` check runs first.
+
+* **The LZ4 question the brief set is answered: no bomb, but a
+  cheap allocation.** Both channels cap the declared uncompressed
+  size at 64 MiB before calling `lz4_flex::decompress`
+  (`usbredir.rs:389,408`, `webdav.rs:582,605`), and ryll uses
+  `lz4_flex`'s default `safe-decode`, so a short declared size
+  errors rather than overruns. A six-byte message still buys a
+  64 MiB zeroed allocation, per message, and usbredir counts that
+  refusal nowhere where webdav does (`webdav.rs:587`) -- a
+  consistency gap worth a phase 3 row rather than a bound.
+
 ## Back brief
 
 Before executing any step of this plan, back brief the operator on
@@ -1047,3 +1098,296 @@ master plan says.
 | `MUTE` | `mute` | A `u8 != 0` at the parser, stored in `last_mute` and rendered in the snapshot, never applied: muting local output is `VolumeControl::set_muted`, which only the GUI calls | narrow | `shakenfist-spice-protocol/src/messages/playback.rs:292`, stored `channels/playback.rs:1366-1369`, snapshot `:1658`, only setter `ryll/src/app/ui/stats_bar.rs:182` |
 | `LATENCY` | `latency_ms` (`u32`) | Stored in `last_latency_ms` and copied into the snapshot as a number. Nothing buffers by it, sleeps on it or divides by it: ryll does not implement the latency hint, and spice-server has not sent the message since 0.16.0 | narrow | `channels/playback.rs:1372-1376`, `:1659`, field `shakenfist-spice-protocol/src/messages/playback.rs:306` |
 | unknown opcode, `_` arm (playback) | whole payload | As cursor's: a capped hex dump once per opcode, with unnamed opcodes folded together in the counters | bounded | `playback.rs:1378-1381`, `shakenfist-spice-protocol/src/logging.rs:169-184` |
+
+### usbredir, webdav, shared arms and the handshake
+
+Measured on `develop` at `cc7c7f6`, the base of this phase's branch;
+no code is changed by this step.
+
+**Arm count.** The command in this step's brief prints 5 for usbredir
+and 6 for webdav, and all 11 arms are accounted for below, along with
+each channel's `_` unknown-opcode arm. One webdav arm matches two
+verbs (`port_server::INIT` and `EVENT` at `webdav.rs:389`), so 11 arms
+cover 12 message verbs. usbredir's five are `DATA`,
+`COMPRESSED_DATA`, `SET_ACK`, `PING` and `NOTIFY`; webdav's six are
+those five plus the two-verb port arm. The brief's correction 1 holds
+exactly: `spicevmc_server` has no other verbs
+(`shakenfist-spice-protocol/src/constants.rs:522-528`), and
+`port_server` has only those two (`:544-550`).
+
+This section also carries the rows for the arms every channel shares,
+written once here as the brief directs, plus the link handshake. Step
+2f deduplicates them against the per-channel copies steps 2a-2c
+wrote: they are the same values with different `file:line`, and
+`SET_ACK`'s treatment genuinely differs between channels (display,
+cursor, playback and these two store the window; main and inputs do
+not), so the shared rows cite these two channels and name the
+variation rather than asserting one behaviour for seven channels.
+
+**One brief correction: `DISCONNECTING` is not a shared arm.** Only
+the main channel handles it (`main_channel.rs:1263`, step 2b's row).
+`spicevmc_server` does not name the opcode at all, so on usbredir and
+webdav -- and on display, cursor, inputs and playback -- a
+`DISCONNECTING` reaches the `_` arm and is counted and hex-dumped
+once. It is therefore not a row here.
+
+**Gateway rows (decision 6): none. Zero rows are held.** Nothing
+either channel parses crosses the RDP or WebRTC boundary. The RDP
+frontend and the web shell contain no reference to either channel
+(`shakenfist-spice-rdp/src`, `ryll/src/web` -- the single mention is
+`ryll/src/web/notifications.rs:4`, whose relay pushes
+`ChannelEvent::Notification` into the *host's* notification store and
+not to the browser, as its own module comment says). The link
+handshake's inbound half faces a client rather than a server, but its
+victim is the ryll process doing the parsing, which decision 6 says
+publishes in full. So the checking was worth doing and the answer is
+zero.
+
+**The LZ4 cap exists, in both channels, and it is applied before the
+allocation.** `uncompressed_size` is a `u32` taken from bytes 1..5 of
+the `COMPRESSED_DATA` body and refused above 64 MiB
+(`usbredir.rs:389`, `webdav.rs:582`) before it reaches
+`lz4_flex::decompress` (`usbredir.rs:408`, `webdav.rs:605`). That
+matters because `decompress`'s second argument is the output buffer's
+size, not a hint: ryll depends on lz4_flex with its default features
+(`ryll/Cargo.toml:131`, `shakenfist-spice-renderer/Cargo.toml:89`),
+which include `safe-decode`, so the call allocates
+`vec![0; min_uncompressed_size]` and writes through a bounds-checked
+`SliceSink` rather than a raw pointer sink. A declared size smaller
+than the block's real output therefore fails the decode instead of
+writing past the buffer, and a declared size larger than it costs a
+zeroed allocation of that size and a length-mismatch `warn!`. So: no
+decompression bomb, but a 64 MiB zeroed allocation and 64 MiB of
+memset for a six-byte message -- the shortest body the arm accepts --
+per message, on the channel's own task: an amplification of about ten
+million to one in work, for a bounded peak in memory. The rows record
+it as `bounded` because an explicit check caps the value before the
+allocation, which is what decision 2 asks; the amplification is a rate
+problem of the kind decision 5 sends to issue #436, not an unrefused
+value.
+
+Two asymmetries at those two sites are worth phase 3's attention
+without being verdict-changing. webdav counts the refusal in its
+snapshot (`decompressed_size_limit_exceeded_count`, `webdav.rs:587`,
+published at `:771`) and usbredir counts nothing. And both refuse with
+a bare `warn!` rather than a `warn_once!`, so the refusal path is
+itself a log line per message, which is the lever decision 5 names.
+
+**The first open row: a virtual-disk write is as long as the bulk
+packet, not as long as the SCSI transfer it belongs to.** `WRITE(10)`
+sets up a data-out phase whose `remaining` is the SCSI transfer
+length, bounded to 2048 blocks (1 MiB) by `MAX_TRANSFER_BLOCKS` and
+checked to lie inside the image by `lba + transfer_blocks >
+block_count` (`virtual_msc.rs:627-636`). The data then arrives on bulk
+OUT, and `handle_data_out` appends it and, as soon as the total
+reaches `remaining`, writes **the whole accumulated buffer**
+(`virtual_msc.rs:463-468`), not `remaining` bytes of it. The
+accumulated buffer is as long as the server made the bulk packet's
+payload, which the usbredir parser bounds at 16 MiB. `do_write` seeks
+to `lba * 512` and `write_all`s it (`virtual_msc.rs:660-664`) into a
+file opened read-write (`:259-267`), so the write runs up to 16 MiB
+past the image's end and `write_all` extends the file to fit. A
+`WRITE(10)` of one block at the last LBA, followed by a 16 MiB bulk
+OUT, therefore grows the operator's disk image by 16 MiB; repeating it
+fills the host filesystem. Both bounds beside it -- the transfer cap
+and the range check -- guard the declared length and not the length
+that is written, which is the shape review flagged in step 2a: the
+clamp does not cover the quantity it was written for. Reachable only
+when a virtual disk is attached read-write (`--usb-disk` or the GUI),
+which is the operator's own choice, and the victim is the operator's
+host rather than a third party.
+
+**The second open row: webdav's channel task awaits a guest-sized
+write with no timeout, behind a bounded response queue.** Request
+bytes for an existing mux client are written with
+`client.write_half.write_all(&frame.data).await` *inline on the
+channel's own task* (`webdav.rs:434`) into a `tokio::io::duplex`
+whose capacity is 65536 (`webdav.rs:471`). Nothing times that await
+out. While it is pending the `select!` is not re-entered, so the
+channel reads no further messages, answers no `PING`, and drains
+nothing from `response_rx` -- whose capacity is 256
+(`webdav.rs:130`). That closes a cycle a guest can drive: fill the
+response queue by pipelining requests for large files, which blocks
+each per-client reader task in `tx.send`, which stops that client's
+hyper task writing, which stops it reading its request duplex, which
+leaves the channel task blocked in `write_all` on a full duplex with
+nothing left to drain the queue. The channel then stops permanently
+rather than slowly. Even short of the full cycle, one client whose
+hyper is not reading stalls every other client on the channel. The
+blast radius is the webdav channel and the share, not the process.
+
+**usbredir's device and endpoint indices are bounded, and each bound
+is applied before the index.** There are four index sites and all four
+are guarded:
+
+* `StartInterruptReceiving::endpoint` (a `u8`) indexes
+  `ep_info.ep_max_packet_size`, a `[u16; 32]`, at `real.rs:400`. The
+  guard is `find_interface_for_endpoint`, which returns `None` for
+  `idx >= 32` (`real.rs:214-218`) and is called first, at
+  `real.rs:396`, with the `else` arm bailing out. So the index is
+  reached only for `endpoint < 32`. The bound is incidental -- it
+  lives in a lookup helper rather than beside the index -- but it is
+  real and it is first.
+* `SetAltSetting::interface` indexes `alt_settings`, a `[u8; 32]`,
+  behind an explicit `if (interface as usize) < 32`
+  (`real.rs:256-258`).
+* `GetAltSetting::interface` indexes the same array behind
+  `if idx < 32`, erroring otherwise (`real.rs:267-272`).
+* `StartInterruptReceiving::endpoint` is also a `HashMap<u8, _>` key,
+  and the map is capped at 32 live polls before an insert
+  (`usbredir.rs:907-911`).
+
+The virtual backend answers any endpoint other than its own two with
+a stall (`virtual_msc.rs:757`, `:764`), so no endpoint value selects
+anything there.
+
+**What webdav's HTTP framing is bounded by: hyper and dav-server, not
+ryll.** ryll hands each mux client's duplex to
+`http1::Builder::new().serve_connection(...)` with no options set
+(`webdav/server.rs:58-67`), so hyper's defaults apply: at most 100
+headers and a read buffer that stops at 8192 + 4096 * 100 bytes
+before the connection is failed as too large. A request line or header
+block bigger than that kills that one client's connection and nothing
+else; nothing in ryll sizes a buffer from a request or header length,
+because ryll never looks at the HTTP bytes. Paths are normalised by
+dav-server's `DavPath`, which refuses a non-printable-ASCII path, a
+`NUL` or `/` inside a decoded segment, and a `..` that would climb
+above the share. The one thing a hostile guest can unlock is a
+`Depth: infinity` PROPFIND, which dav-server answers 501 unless the
+request also carries an `X-Litmus` header -- a test-suite escape
+hatch, not a ryll decision, and it buys no more than a guest could get
+by walking the tree one `Depth: 1` request at a time.
+
+**The shared arms, and what they do here.** `PING`'s id and timestamp
+are echoed into the `PONG` and logged, and no channel does arithmetic
+on the timestamp: the `last_ping_recv_ts_secs` in every snapshot is
+ryll's own `traffic.elapsed()`, not the server's value
+(`usbredir.rs:302`, `webdav.rs:337`). The padding `Ping::read`
+consumes is skipped rather than copied, and no channel reads
+`padding_len`. `SET_ACK`'s generation is echoed in the `ACK_SYNC` and
+its window decides when an empty six-byte `ACK` goes out; a window of
+1 buys a 1:1 ACK ratio with no allocation behind it, which is the same
+answer the display and cursor channels gave. `NOTIFY` is one row,
+closed by phase 1: `message_len` is refused above
+`NOTIFY_MAX_MESSAGE_LEN` in the reader and the text is sanitised in
+`Notify::message_text`, so a channel cannot forget to, and the entry
+lands in the store step 2b found capped at 500 with a 30-second
+duplicate fold.
+
+Two shared transport values belong with them, because they are read
+in the same loop and are server-chosen in exactly the same way. The
+mini header's `message_size` is refused above `MAX_MESSAGE_BODY`
+before the body is buffered, but `MAX_MESSAGE_BODY` is
+`MAX_IMAGE_PIXELS * 4 + 1 MiB` = 257 MiB -- a cap sized for the
+display channel's largest uncompressed pixmap, applied unchanged to a
+channel whose largest legitimate message is a 16 MiB usbredir packet
+or a 65545-byte mux frame. And the header's `message_type` reaches two
+maps, both of which a hostile enumeration would otherwise grow: the
+opcode counters stop at 64 distinct keys and the unknown-opcode
+hex-dump log stops at 64 distinct opcodes per channel.
+
+A detail that is not a row because no server value drives it: both
+channels compare `message_count - last_ack` with the ack window on
+`u32`s, and `message_count` wraps after 2^32 messages, at which point
+the subtraction underflows -- a panic in a debug build, a spuriously
+large difference and one extra `ACK` in a release build. It needs
+about 25 GB of minimum-size messages to reach.
+
+**The link handshake is bounded everywhere the brief asks, and the
+offset arithmetic is panic-free by construction.** On the reply side
+-- the half a server drives -- the declared `size` is refused above
+`MAX_LINK_MESSAGE_SIZE` (4096) twice: once in the driver, before
+`vec![0u8; 16 + size]` is allocated (`link.rs:842-850`), and again in
+the parser (`link.rs:377-385`). `num_common_caps` and
+`num_channel_caps` are passed to `read_vec_u32` with `MAX_CAP_WORDS`,
+which refuses the count *before* `Vec::with_capacity`
+(`reader.rs:284-292`), so the fuzz finding its doc comment records
+stays closed. The reply's `caps_offset` is read and deliberately
+discarded (`link.rs:401`). The 162-byte `pub_key` is parsed by
+`parse_public_key`, which bounds the raw fallback's modulus at 256
+bytes and its exponent at 8 (`link.rs:529-540`) and then requires
+`key.size()` to be exactly 128 (`link.rs:501`), so no key width a
+server picks can change the ticket's cost. The reply's `error` goes
+through a total `from_u32` whose unmatched arm is `Error`
+(`constants.rs:79-93`). And the unbounded `read_exact` both drivers
+document is bounded by the caller: the link and the auth exchange each
+run inside `tokio::time::timeout(self.handshake_timeout, ...)`
+(`client.rs:515`, `client.rs:556`).
+
+On the inbound side -- `SpiceLinkMess::parse`, which faces a client --
+the `caps_offset` arithmetic cannot panic or address outside the body.
+`caps_len` is `size.checked_sub(caps_offset)`, so an offset past the
+declared body is `BadOffset` (`link.rs:295-299`); the `sub_reader`
+that follows resolves through `slice_at`, whose
+`offset.checked_add(len)` is filtered against the buffer length
+(`reader.rs:339-349`), and
+`caps_offset + (size - caps_offset)` is exactly the body length it was
+cut from, so it is always in range. An offset *inside* the 18 fixed
+bytes is tolerated rather than refused: the capability words are then
+read over the connection id and channel type, which is harmless
+because `read_vec_u32` still stops at 16 words and the parsed
+capability words feed nothing but bit tests. Worth knowing that this
+half has no production caller in this repository -- `read_link_mess`
+and `SpiceLinkMess::parse` appear only in tests and in external
+consumers -- so its rows describe a library contract rather than a
+live ryll path.
+
+| Message | Field | What it reaches | Verdict | Evidence |
+|---------|-------|-----------------|---------|----------|
+| any message, every channel (shared row) | `message_size` (mini header `u32`) | The channel's `ReceiveBuffer`, which accumulates until the whole body has arrived. Refused above `MAX_MESSAGE_BODY` when the six-byte header is read, so at most one 64 KiB read lands before the channel errors out. The cap is 257 MiB, sized for the display channel's largest pixmap, and the same number governs a channel whose largest real message is 16 MiB (usbredir) or 65545 bytes (webdav): a server can hold that much per channel by declaring a large body and dribbling it. Rate, not value: issue #436 | bounded | `shakenfist-spice-protocol/src/messages/common.rs:484-493`, cap `shakenfist-spice-renderer/src/channels/mod.rs:59`, used `usbredir.rs:243`, `webdav.rs:278` |
+| any message, every channel (shared row) | `message_type` (`u16`) | Two maps and a log. `OpcodeCounters::record_recv` folds an unnamed opcode into the unknown fields rather than adding a key, and stops at 64 distinct keys; `log_unknown_once` hex-dumps the first occurrence per `(channel, opcode)` and stops recording after 64 distinct opcodes per channel. Neither grows under enumeration | bounded | `shakenfist-spice-renderer/src/opcode_counters.rs:55`, `:145-150`; `shakenfist-spice-protocol/src/logging.rs:147`, `:178` |
+| `PING` (shared row) | `id`, `timestamp` | Copied straight into the `PONG` payload sent back to the same server, plus one verbose log line. Neither is stored and no arithmetic touches either; the snapshot's ping timestamp is ryll's own `traffic.elapsed()` | narrow | `usbredir.rs:300-315`, `webdav.rs:335-350`, `shakenfist-spice-protocol/src/messages/common.rs:75` |
+| `PING` (shared row) | trailing padding (body remainder) | `Ping::read` advances the reader over it and records only its length; no channel reads `padding_len`, and the bytes are never copied. Its size is bounded by the framing row above | narrow | `shakenfist-spice-protocol/src/messages/common.rs:84-92` |
+| `SET_ACK` (shared row) | `generation` | Stored on the channel and echoed verbatim in the `ACK_SYNC` reply to the same server. No arithmetic, and neither of these two channels publishes it in a snapshot | narrow | `usbredir.rs:283-298` (the assignment at `:291`), `webdav.rs:318-333` (at `:326`) |
+| `SET_ACK` (shared row) | `window` | Stored, then used only in `message_count - last_ack >= window`, which decides when an empty six-byte `ACK` is sent. A window of 1 is one ACK per inbound message, a 1:1 ratio with nothing allocated behind it; zero disables acking entirely. Main and inputs store neither field, so the variation is in what the channel keeps, not in what the value can do | narrow | `usbredir.rs:292`, applied `usbredir.rs:250`; `webdav.rs:327`, applied `webdav.rs:285` |
+| `NOTIFY` (shared row) | `message` (up to 64 KiB) | A `warn!`/`info!` and a `NotificationEntry` that outlives the message in the host's notification store. `message_len` is refused above `NOTIFY_MAX_MESSAGE_LEN` before the text is copied, the text is sanitised in the accessor so no channel can forget to, and the store is capped at 500 entries with a 30-second duplicate fold. This is phase 1's row | bounded | cap `shakenfist-spice-protocol/src/messages/common.rs:200`, `:280-286`; sanitiser `:255-265`; store `ryll/src/notifications.rs:34`; used `usbredir.rs:317`, `webdav.rs:352` |
+| `NOTIFY` (shared row) | `what`, `severity`, `visibility` | `what` is stored on the entry's `NotificationSource::Spice` and rendered as a number, and joins the store's dedup key; `severity_kind` maps every value with an Info default and only picks a log level; `visibility_kind` returns an `Option` that sets a UI flag | narrow | `usbredir.rs:317-351`, `webdav.rs:352-384`, `shakenfist-spice-protocol/src/messages/common.rs:234-245` |
+| `COMPRESSED_DATA` (usbredir) | `uncompressed_size` (`u32`) | The output buffer `lz4_flex::decompress` builds: with lz4_flex's default `safe-decode` feature this is `vec![0; n]` plus a bounds-checked sink, so a short declaration fails the decode rather than overrunning. Refused above 64 MiB nineteen lines before the call, and the decompressed bytes then go straight into the usbredir parser on this task. Bounded in peak memory; a 5-byte message still buys a 64 MiB zeroing, which is rate (#436) rather than value | bounded | refusal `usbredir.rs:389`, allocation `usbredir.rs:408` |
+| `COMPRESSED_DATA` (usbredir) | `compression_type` (`u8`) | A `match` with three arms: 1 decompresses, 0 treats the rest as raw, everything else is a `warn!` and a drop. No value selects an allocation of its own | narrow | `usbredir.rs:382`, `:406-421` |
+| `COMPRESSED_DATA` (webdav) | `uncompressed_size` (`u32`) | As usbredir's, into the mux demuxer instead of the usbredir parser, and with the refusal counted in the channel snapshot rather than only logged | bounded | refusal `webdav.rs:582`, counter `webdav.rs:587-589` published at `:771`, allocation `webdav.rs:605` |
+| `COMPRESSED_DATA` (webdav) | `compression_type` (`u8`) | As usbredir's: a three-arm `match` with a `warn!` default | narrow | `webdav.rs:576`, `:603-618` |
+| `DATA` (usbredir) | the payload bytes | Appended to `UsbredirParser::buf` and parsed into whole usbredir messages, which are drained off the front. The buffer therefore holds at most one incomplete message plus whatever one `DATA` or one decompression delivered, bounded by the 257 MiB framing cap and the 64 MiB LZ4 cap; `Vec::drain` keeps capacity, so the high-water mark is retained for the life of the channel | bounded | `usbredir.rs:365`, `shakenfist-spice-usbredir/src/parser.rs:36`, `:60-67` |
+| usbredir header (inside `DATA`) | `length` (`u32`) | The message boundary, and the `to_vec` of the payload. Refused above `MAX_PAYLOAD_SIZE` (16 MiB) with the header drained so the buffer cannot accumulate, before the copy | bounded | `shakenfist-spice-usbredir/src/parser.rs:13`, `:47-56` |
+| usbredir header (inside `DATA`) | `msg_type` (`u32`) | A `match` in `parse_payload` whose default arm copies the payload into `UsbredirPayload::Unknown`, and whose handler logs the length and discards it. Every arm's own `read` checks its fixed size first | narrow | `shakenfist-spice-usbredir/src/parser.rs:77-141`, handler `usbredir.rs:739-747` |
+| usbredir header (inside `DATA`) | `id` (`u32`) | Echoed as the id of the response this request gets, and logged. Never stored, never arithmetic | narrow | `usbredir.rs:482`, `:991-1001` |
+| `HELLO` (usbredir) | `version` (64 bytes, NUL-trimmed) | One `info!`, through `sanitise_untrusted`. This is the STYLEGUIDE's single accessor exception, because `shakenfist-spice-usbredir` cannot depend on the protocol crate; the consumer is single and says so, and a test proves a newline and an escape cannot forge a log line | bounded | `usbredir.rs:1126`, consumer `usbredir.rs:448`, `STYLEGUIDE.md:376` |
+| `HELLO` (usbredir) | `capabilities` (`u32`) | Stored as `server_caps`, published in the snapshot and logged as hex. ryll never tests a bit of it: the caps it honours are its own `RYLL_CAPS`, sent in its hello | narrow | `usbredir.rs:445`, `:1085` |
+| `SET_CONFIGURATION` (usbredir) | `configuration` (`u8`) | A real device gets a USB SET_CONFIGURATION with it, which the kernel validates and may refuse; the virtual disk answers Success and ignores it. Nothing in ryll is sized or indexed by it, and the status is echoed back | narrow | `usbredir.rs:469-495`, `shakenfist-spice-renderer/src/usb/real.rs:239-243`, `virtual_msc.rs:724-726` |
+| `SET_ALT_SETTING` (usbredir) | `interface`, `alt_setting` (`u8`) | `interface` selects a claimed interface by number through a linear `find`, then indexes `alt_settings`, a `[u8; 32]`, behind an explicit `< 32` test; `alt_setting` is handed to the device and echoed. The virtual disk ignores both | bounded | `shakenfist-spice-renderer/src/usb/real.rs:249-262`, arm `usbredir.rs:506-528` |
+| `GET_ALT_SETTING` (usbredir) | `interface` (`u8`) | Indexes the same `[u8; 32]` behind `if idx < 32`, with an error for anything else | bounded | `shakenfist-spice-renderer/src/usb/real.rs:266-273`, arm `usbredir.rs:529-556` |
+| `START_INTERRUPT_RECEIVING` (usbredir) | `endpoint` (`u8`) | Three uses, each bounded before it acts: a `HashMap<u8, JoinHandle>` key whose map is capped at 32 live polls before an insert; an interface lookup that returns `None` for any value at or above 32; and an index into `ep_max_packet_size`, a `[u16; 32]`, which is reached only after that lookup has already rejected the out-of-range values. The polling task it starts then allocates one buffer of that endpoint's max packet size per transfer, on a spawned task | bounded | cap `usbredir.rs:907-911`, guard `shakenfist-spice-renderer/src/usb/real.rs:214-218` applied at `:396`, index `:400` |
+| `STOP_INTERRUPT_RECEIVING` (usbredir) | `endpoint` (`u8`) | A `HashMap::remove` key and an `abort` on the handle if one is there; an unknown endpoint does nothing. The status is echoed | narrow | `usbredir.rs:943-949`, arm `usbredir.rs:723-737` |
+| `CONTROL_PACKET` (usbredir) | `endpoint`, `request`, `request_type`, `value`, `index` | A control transfer on the attached device. For a real device `request_type` goes through a total `decode_request_type` and the rest are passed to nusb, which hands them to the kernel on the first claimed interface -- arbitrary control access to the device the operator chose to redirect, which is what redirection is; ryll has no device filter and ignores `FILTER_REJECT`. The virtual disk matches them against its own small request set and stalls the rest. Nothing in ryll is sized, divided or indexed by any of them | narrow | `usbredir.rs:575-620`, `shakenfist-spice-renderer/src/usb/real.rs:66-80`, `:279-331`, `virtual_msc.rs:307-376` |
+| `CONTROL_PACKET` (usbredir) | `length` (`u16`) | For an IN transfer it is nusb's `ControlIn::length`, so at most 64 KiB is allocated for the response; for the virtual disk it only truncates a descriptor with `min`. The response's own length is ryll's, not the server's | narrow | `usbredir.rs:578-586`, `virtual_msc.rs:336-370` |
+| `CONTROL_PACKET` (usbredir) | the data after the header | Copied once by the parser, then sent to the device as the OUT payload, or ignored by the virtual disk. Bounded by the 16 MiB payload cap | bounded | `shakenfist-spice-usbredir/src/parser.rs:110-117`, use `usbredir.rs:585` |
+| `BULK_PACKET` (usbredir) | `endpoint` (`u8`) | `is_ep_in` splits the 0-31 numbering into directions by a single comparison, then the interface lookup rejects anything at or above 32 and nusb refuses an endpoint the device does not have. The virtual disk stalls anything that is not its own two endpoints | bounded | `shakenfist-spice-renderer/src/usb/mod.rs:406-408`, guard `usb/real.rs:214-218` applied at `:335` and `:363`, `virtual_msc.rs:757`, `:764` |
+| `BULK_PACKET` (usbredir) | `length` and `length_high` (`actual_length()`) | The IN transfer's buffer: `nusb::transfer::Buffer::new(actual_len)` for a real device, a `min` against the pending data for the virtual disk. Refused above 16 MiB before either, with a status reply rather than a silent clamp | bounded | refusal `usbredir.rs:629-645`, use `usb/real.rs:350`, `virtual_msc.rs:490-499` |
+| `BULK_PACKET` (usbredir) | `stream_id` (`u32`) | Echoed in the response header and nowhere else | narrow | `usbredir.rs:664-670` |
+| `BULK_PACKET` (usbredir) | the data after the header, during a `WRITE(10)` data-out phase | `handle_data_out` appends it and, once the total reaches the SCSI transfer length, writes *the whole accumulated buffer* to the disk image at `lba * 512`. The length written is the server's packet length, up to 16 MiB, not the `remaining` the SCSI command declared, so `MAX_TRANSFER_BLOCKS` (1 MiB) and the `lba + transfer_blocks > block_count` range check both bound a quantity that is not the one used. `write_all` past the end of a read-write image extends the file, so one `WRITE(10)` at the last LBA plus a 16 MiB bulk OUT grows it by 16 MiB, repeatably | open | `virtual_msc.rs:463-468`, write `:660-664`, bounds that miss it `:627-636`, file opened read-write `:259-267` |
+| `BULK_PACKET` (usbredir) | the data after the header, as a CBW | `Cbw::parse` refuses anything under 31 bytes and a wrong signature, and copies a fixed 16-byte command block, so every `cb[n]` read in the SCSI dispatch is in range. `cb_length` and `lun` are parsed and never read | bounded | `virtual_msc.rs:156-179`, dispatch `:514-531` |
+| CBW command block (usbredir) | `lba`, `transfer_blocks` of `READ(10)` | `do_read`'s `vec![0u8; byte_count]` and a seek. `transfer_blocks` is refused above 2048 (1 MiB) and the range is refused unless `lba + transfer_blocks` is inside the image, both before the allocation; `read_exact` then fails rather than returning short | bounded | `virtual_msc.rs:594-612`, allocation `:653-658` |
+| CBW command block (usbredir) | `data_transfer_length`, `tag` | The CSW's residue is a `saturating_sub` of the length against what was produced, and the tag is echoed. Neither sizes anything | narrow | `virtual_msc.rs:431-442` |
+| CBW command block (usbredir) | the allocation lengths of `REQUEST_SENSE` and `INQUIRY` | A `truncate` to `min(len, alloc_len)` of a fixed-size buffer ryll built. A short length only shortens the reply | narrow | `virtual_msc.rs:547`, `:568` |
+| `INTERRUPT_PACKET` (usbredir) | `endpoint`, the data after the header | An IN endpoint from a server is ignored with a `debug!`; an OUT endpoint writes the data to the device through the same bounded interface lookup. The reply's length field is zero | narrow | `usbredir.rs:681-706`, `usb/real.rs:214-218` |
+| `DEVICE_CONNECT`, `EP_INFO`, `INTERFACE_INFO`, `ALT_SETTING_STATUS`, `CONFIGURATION_STATUS`, `INTERRUPT_RECEIVING_STATUS`, `DEVICE_DISCONNECT`, `FILTER_REJECT`, `CANCEL_DATA_PACKET` (usbredir) | every field | Parsed into a typed payload by fixed-size readers and then dropped: these reach either the `_` arm's one `debug!` or an arm that only logs. `InterfaceInfo::interface_count` and the four `EpInfo` arrays are inbound-parsed and never read, since ryll is the side that sends them | narrow | arms `usbredir.rs:566-569`, `:749-751`; readers `shakenfist-spice-usbredir/src/messages.rs:165-250` |
+| `DEVICE_DISCONNECT_ACK` (usbredir) | the message itself | Drops the backend (`self.backend = None`) with no further bookkeeping, so a spurious one leaves `redirected_devices` claiming a device that is gone until the next connect or disconnect. A state-tracking wart, not a boundary: nothing is sized or indexed | narrow | `usbredir.rs:570-573` |
+| `DATA` (webdav) | the payload bytes | Appended to `MuxDemuxer::buf` and cut into whole mux frames, which are drained off the front. Bounded by the 257 MiB framing cap and the 64 MiB LZ4 cap, with the same retained high-water mark as the usbredir parser | bounded | `webdav.rs:406`, `shakenfist-spice-renderer/src/webdav/mux.rs:47`, `:54-72` |
+| `DATA` (webdav) | mux `client_id` (`i64`) | A `HashMap<i64, MuxClient>` key. New ids are refused once 64 clients are live, each existing entry owns a 64 KiB duplex and two spawned tasks, and both the guest's zero-length close frame and the reader task's completion remove the entry and abort its tasks. An id for a client that is not there is a `debug!` | bounded | cap `webdav.rs:456-463`, insert `:529-537`, removal `:419-428`, `:552-558` |
+| `DATA` (webdav) | mux `data_size` (`u16`) | The frame's `to_vec`, so at most 65535 bytes per frame, and a zero means "client closed" rather than a zero-length write. A frame straddling two `DATA` messages is held until complete | narrow | `shakenfist-spice-renderer/src/webdav/mux.rs:60-70` |
+| `DATA` (webdav) | mux frame data for a live client | `write_all` into a 65536-byte `tokio::io::duplex`, awaited inline on the channel task with no timeout, ahead of a 256-slot response queue the same task is the only drainer of. A guest that fills the queue while a client's request duplex is full deadlocks the channel permanently; short of that, one client whose hyper is not reading stalls every other client, the `PING` replies and the message loop | open | `webdav.rs:434`, duplex `:471`, queue `:130`, drain `:262` |
+| `DATA` (webdav) | mux frame data for an unknown client while no directory is shared | One unconditional `warn!` per frame, and a frame can be eleven bytes, so a 64 KiB read can emit about six thousand warn lines. No state and no allocation: a log-volume lever of exactly the kind decision 5 assigns to issue #436, and the default configuration is the one that has it | narrow | `webdav.rs:445-453` |
+| `DATA` (webdav) | the HTTP request bytes inside the frames | hyper's HTTP/1.1 parser, with every option left at its default: at most 100 headers and a read buffer that stops at 8192 + 4096 * 100 bytes before the connection is failed. ryll never reads the HTTP bytes itself, so no ryll buffer is sized by a request or header length, and an oversized request kills one client's connection | bounded | `shakenfist-spice-renderer/src/webdav/server.rs:58-67` |
+| `DATA` (webdav) | the HTTP request path | dav-server's `DavPath` normalisation, which refuses a path with any byte outside printable ASCII, a `NUL` or `/` in a decoded segment, and a `..` that would climb above the share, before `LocalFs` resolves it under the shared root | bounded | `shakenfist-spice-renderer/src/webdav/server.rs:35-46`, through dav-server's `DavPath::normalize_path` |
+| `DATA` (webdav) | the HTTP method and body of a write request | `LocalFs` under the shared directory: a `PUT` body of any length becomes a file there, and `DELETE`, `MOVE` and `MKCOL` act on it. The only gate is the share's `read_only` flag, which switches dav-server to its read-only method set and returns 403; the capability itself -- fill or empty the directory the operator shared read-write -- is the feature, and no wire value sizes a ryll buffer | narrow | `shakenfist-spice-renderer/src/webdav/server.rs:40-42`, tests `:204-241` |
+| `DATA` (webdav) | the `Depth` and `X-Litmus` request headers | dav-server answers a `Depth: infinity` PROPFIND with 501 unless the request also carries `X-Litmus`, in which case it walks the shared tree recursively on that client's own task and streams the result through the 64 KiB duplex. A hostile guest can take that path, but it yields no more than one `Depth: 1` request per directory would, and nothing in ryll is sized by either header | narrow | `shakenfist-spice-renderer/src/webdav/server.rs:58-67` (the handler ryll hands them to), channel path `webdav.rs:471-486` |
+| `port_server::INIT`/`EVENT` (webdav) | the whole body, including the port name | Nothing at all. The arm is empty by design so the two verbs are counted and logged as known traffic, and the protocol crate has no type for either message, so the port name string and the open flag are never parsed. There is no SPICE value here to validate | narrow | `webdav.rs:389-394`, absence of a reader `shakenfist-spice-protocol/src/constants.rs:544-550` |
+| link reply (handshake) | `size` (`u32`) | `vec![0u8; 16 + size]`, the body buffer. Refused above `MAX_LINK_MESSAGE_SIZE` (4096) in the driver before the allocation, and again in the parser before the body sub-reader | bounded | cap `shakenfist-spice-protocol/src/link.rs:24`, driver `:842-850` before the allocation at `:852`, parser `:377-385` |
+| link reply (handshake) | `error` (`u32`) | A total `SpiceError::from_u32` whose unmatched arm is `Error`, then a `match` that turns `NeedSecured` into one message and everything else into an `anyhow` string. No arithmetic, no state | narrow | `shakenfist-spice-protocol/src/constants.rs:79-93`, read at `shakenfist-spice-protocol/src/link.rs:391`, used `shakenfist-spice-protocol/src/client.rs:537-545` |
+| link reply (handshake) | `pub_key` (162 bytes) | The RSA key ryll encrypts the ticket to. Read as a fixed 162 bytes; DER is tried first, and the raw fallback refuses a modulus over 256 bytes or a zero one and an exponent over 8 bytes, before the `BigUint`s are built. The result is then refused unless its modulus is exactly 128 bytes, so no server-chosen key width can change the cost of the one encryption or the width of the ticket blob | bounded | `shakenfist-spice-protocol/src/link.rs:499-504`, `:529-540`, read at `:394` |
+| link reply (handshake) | `num_common_caps`, `num_channel_caps` (`u32`) | `read_vec_u32`, which refuses a count above `MAX_CAP_WORDS` (16) before `Vec::with_capacity` and then reads word by word, so a truncated body is `Truncated` rather than a 4 GiB reservation. This is the site the parser's fuzz target closed | bounded | `shakenfist-spice-protocol/src/reader.rs:284-297`, used `shakenfist-spice-protocol/src/link.rs:403-404`, cap `link.rs:29` |
+| link reply (handshake) | `caps_offset` (`u32`) | Read into `_caps_offset` and discarded: the reply's capability words are read sequentially from the current position, as the reference server writes them. Nothing addresses by it | narrow | `shakenfist-spice-protocol/src/link.rs:396-401` |
+| link reply (handshake) | the capability words | Bit tests only. `check_client_requirements` tests word 0 for three bits and names the missing ones in an error; the renderer then drops the whole reply (`let (stream, _reply) = ...`), so no server capability reaches channel state | narrow | `shakenfist-spice-protocol/src/link.rs:349-350`, `:656-676`, dropped at `shakenfist-spice-renderer/src/session.rs:391` |
+| link reply (handshake) | the reply's arrival, and the auth result's | Both `read_exact` loops wait indefinitely by design, and the caller is what bounds them: the link exchange and the auth exchange each run inside `tokio::time::timeout(self.handshake_timeout, ...)`, so a server that opens a socket and says nothing costs one timeout rather than a parked task | bounded | `shakenfist-spice-protocol/src/client.rs:515-534`, `:556-570` |
+| `MainInit::session_id` (handshake use) | `session_id` (`u32`) | Becomes the `connection_id` ryll writes into the link message of every channel it opens afterwards, where `serialize` copies it into four bytes. It indexes nothing and is compared with nothing on this side; step 2b owns the row for the field itself | narrow | emitted `main_channel.rs:1043`, consumed `shakenfist-spice-renderer/src/session.rs:424`, written `shakenfist-spice-protocol/src/link.rs:203` |
+| link message (inbound half, no production caller) | `size`, `caps_offset`, `num_common_caps`, `num_channel_caps` | The body sub-reader and the capability words, for the client-facing role this crate exports but ryll does not use. `size` is capped at 4096 before the body is allocated; `caps_offset` past the body is `BadOffset` via `checked_sub`; the sub-reader resolves through `slice_at`, whose `checked_add` is filtered against the buffer length, and `caps_offset + (size - caps_offset)` is exactly the body length, so the region is always in range and no input can panic. An offset inside the 18 fixed bytes is tolerated, not refused: the words are then read over the connection id, which only changes which bits the caller tests | bounded | `shakenfist-spice-protocol/src/link.rs:255-302`, `shakenfist-spice-protocol/src/reader.rs:339-349`, `:284-292` |
+| auth ticket (inbound half, no production caller) | the mechanism selector and the 128-byte blob | A `u32` compared against `AUTH_MECHANISM_SPICE` and refused otherwise, then a fixed-size `[u8; 128]` read and RSA-OAEP decrypted; a failed decrypt is `DecryptFailed` and a non-UTF-8 plaintext is `BadUtf8`. No length on the wire chooses anything | bounded | `shakenfist-spice-protocol/src/link.rs:1027-1033`, `:620-631` |
