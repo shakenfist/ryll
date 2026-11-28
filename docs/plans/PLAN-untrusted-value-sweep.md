@@ -116,9 +116,17 @@ inspection, and both are the pattern the rest of this plan extends:
 - `fits_pcm` (`shakenfist-spice-rdp/src/audio.rs`) drops any
   decoded stream that is not exactly 48 kHz stereo. Not
   transcoded, not best-effort: dropped.
-- The RDP clipboard bridge offers `CF_UNICODETEXT` only,
-  size-capped, with line endings normalised at the boundary. No
-  files, no HTML, no images, no `FileContents`.
+- The RDP clipboard bridge offers `CF_UNICODETEXT` only, with line
+  endings normalised at the boundary. No files, no HTML, no
+  images, no `FileContents`. That narrowness of *format* holds and
+  is the pattern; this section also claimed the bridge was
+  size-capped, which phase 2's inventory found to be true of only
+  one of its two directions. The row is held under that phase's
+  decision 6 and reported to the operator rather than described
+  here, and phase 4 settles it -- which is where this plan already
+  put "the RDP clipboard bridge (confirm it is already narrow
+  enough)". Treat the bridge as an open question in that
+  direction, not as a worked example of it.
 
 ### What is deliberately not in scope
 

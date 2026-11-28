@@ -499,6 +499,62 @@ characters stay passed) both stand as planned. Steps run in
   `STREAM_CREATE` and `STREAM_DATA_SIZED` fields are parsed and
   never read. Out of scope for this plan; candidates for issues.
 
+* **Step 2b** (Opus 5, high effort) inventoried `main` and the
+  `vd_agent` sub-messages in 43 rows: 9 `bounded`, 31 `narrow`, 3
+  `open`, with one of the three held under decision 6. The
+  management session reproduced the `CHANNELS_LIST` finding, the
+  two answers below and the held row against the tree.
+
+* **The second serious row is `CHANNELS_LIST`, and it is the
+  playback finding's shape exactly.** `check_count`
+  (`shakenfist-spice-protocol/src/reader.rs:310-325`) bounds the
+  channel count only by the bytes left in the body, two per entry
+  against a `MAX_MESSAGE_BODY` of `MAX_IMAGE_PIXELS * 4 + 1 MiB`,
+  and nothing refuses it afterwards: `plan_channel_links`
+  (`session.rs:1286-1288`) returns `ChannelLink::Open` for every
+  `Display` and `Cursor` entry unconditionally, with no
+  de-duplication, where `seen_single` holds `Inputs`, `Usbredir`
+  and `Webdav` to one each. A repeated entry therefore costs a TCP
+  connect, a link handshake, a spawned task and a channel with its
+  own receive buffer and image-cache budget, per repeat, a task
+  boundary and three functions from the arm that parsed the count.
+
+* **The two questions the brief set are answered, and one of them
+  closes a provision this plan made.** Agent tokens: no, a
+  server-chosen count's only use is `while agent_tokens > 0` in
+  `flush_agent_queue`, and the queue is capped at 32 by ryll's own
+  `MAX_QUEUED_AGENT_MESSAGES`. The notification store: capped, at
+  `NOTIFICATION_STORE_CAP` of 500 with a 30-second duplicate fold
+  (`ryll/src/notifications.rs:34,76-110`), so it is `bounded` and
+  the `open` row decision 5 provided for does not exist.
+
+* **The master plan said the RDP clipboard bridge was already
+  handled correctly, and it is not, in one direction.** Its
+  *Situation* section listed the bridge as one of two worked
+  examples of narrowness, "size-capped" among them. The cap guards
+  one direction only. The master plan's bullet is corrected in the
+  same commit as this step: the narrowness of *format* still holds
+  and is still the pattern, the size claim is withdrawn, and the
+  bridge is now named as an open question for phase 4 rather than
+  as an example. The detail stays held under decision 6.
+
+* **One row is `open` and held by the master plan's own scope**,
+  which step 2f's worklist has to handle: the guest clipboard's
+  content reaching the host clipboard unsanitised is `open` on
+  decision 2's mechanical test, but open question 4 holds the
+  design and the plan counts clipboard text as content a human
+  asked for. A held-open row does not go into the phase 3
+  worklist; it goes into a list of its own, with what holds it.
+
+* **Three brief corrections from the step, all mine.** There is no
+  `VD_AGENT_ERROR` message type -- it is value 2 of
+  `VdAgentReply::error`, recorded as a field. An inbound
+  `VD_AGENT_MONITORS_CONFIG` is never parsed in production, being
+  client-to-agent only, so it reaches the `_` debug arm and its
+  count bound governs only ryll's own encode. And
+  `VD_AGENT_MAX_DATA_SIZE` is not applied to anything a server
+  sends: its one production use is the outbound chunk size.
+
 ## Back brief
 
 Before executing any step of this plan, back brief the operator on
@@ -663,3 +719,135 @@ correctness gap, not a boundary one.
 | `STREAM_ACTIVATE_REPORT` | `unique_id` (`u32`) | Stored on the stream and echoed verbatim in each STREAM_REPORT to the same server. No arithmetic | narrow | `display.rs:2247`, `:3548` |
 | `STREAM_ACTIVATE_REPORT` | `max_window_size` (`u32`) | Stored, then compared against a frame counter to decide when to marshal a 32-byte STREAM_REPORT and flush the socket. The clamp substitutes 5 for zero, and its own comment says why: zero makes `num_frames >= max_window_size` unconditionally true, so a server forces a marshal and a flush per inbound 18-byte `STREAM_DATA`. A window of **1** does exactly the same thing, because `report_num_frames` is already at least 1 when the predicate runs — the clamp is off by one against the behaviour it was written to prevent. Allocates nothing, and the snapshot half is throttled to one publish per 50 ms, so what is left is a 1:1 uplink amplification | open | `display.rs:2231-2241`, clamp `:240-250`, predicate `:219-228`, the clamp's own reasoning `:135-141` |
 | `STREAM_ACTIVATE_REPORT` | `timeout_ms` (`u32`) | Stored, then cast to `i32` in the same predicate, where a value above `i32::MAX` would cast negative and fire every frame. Clamped to 100 ms to 60 s before it is stored | bounded | `display.rs:2231-2241`, `:250` |
+
+### Main and vd_agent
+
+Measured on `develop` at `cc7c7f6`, the base of this phase's branch;
+no code is changed by this step.
+
+**Arm count.** The command in this step's brief prints 13 for
+`main_channel.rs`, and all 13 are accounted for below, along with the
+`_` unknown-opcode arm. Inside `AGENT_DATA` the dispatch is a second
+`match`, on the vd_agent message type
+(`main_channel.rs:1944-2056`): it handles the four clipboard verbs,
+`ANNOUNCE_CAPABILITIES` and `REPLY`, and sends every other type to a
+`_` debug log, inbound `VD_AGENT_MONITORS_CONFIG` included. The
+brief's eighth sub-message does not exist as a message:
+`VD_AGENT_ERROR` is the value 2 of `VdAgentReply::error`
+(`shakenfist-spice-protocol/src/constants.rs:776`), so it is a field
+of `VD_AGENT_REPLY` and has a row as one. Seven sub-message types and
+that field are below.
+
+**Gateway rows (decision 6): one, held and reported.** It is
+`AGENT_DATA / VD_AGENT_CLIPBOARD`'s `data`, at the point where it
+crosses the RDP boundary. The field is named in the table and its
+detail went to the operator in this step's hand-back instead of here.
+It is the only main-channel value that reaches a third party: no
+clipboard path reaches the browser (nothing under `ryll/src/web`
+mentions one, and web mode's clipboard is the control socket's, read
+by the operator rather than pushed to a client), and a web-mode
+notification goes to the host's own store rather than to the browser
+(`ryll/src/web/notifications.rs:43`).
+
+**The named bounds are applied, except that one of the three does not
+govern anything a server sends.** `MAX_AGENT_MESSAGE_SIZE` (100 MiB
+plus 4 KiB) is applied in `AgentReassembler::start_body`
+(`shakenfist-spice-protocol/src/messages/agent_stream.rs:227`) before
+the `Body` state exists at all, and the body's buffer then grows with
+the bytes that arrive rather than from the declared size (`grow`,
+`agent_stream.rs:247-253`), so a header costs nothing until the data
+behind it does. The reassembler is built with that default at
+`main_channel.rs:589`. `MAX_CLIPBOARD_DATA_SIZE` (100 MiB) is the
+figure the other is derived from, and it is applied directly only on
+the *outbound* paths: the guest's answer to a paste
+(`main_channel.rs:2307`), the RDP client's copy
+(`shakenfist-spice-rdp/src/clipboard.rs:61`, applied at `:403`) and
+the control socket's `clipboard_set`
+(`shakenfist-spice-renderer/src/control/server.rs:1648`). Inbound
+guest clipboard data is bounded by `MAX_AGENT_MESSAGE_SIZE` instead,
+which is that cap plus room for the clipboard message's own header.
+
+`VD_AGENT_MAX_DATA_SIZE` (2048) is not applied to anything a server
+sends. Its one production use is `MAX_AGENT_CHUNK`
+(`shakenfist-spice-renderer/src/channels/agent_queue.rs:18`), the size
+ryll cuts *its own* `AGENT_DATA` bodies to because spice-server
+refuses more. An inbound `AGENT_DATA` is bounded at the framing by
+`MAX_MESSAGE_BODY`
+(`shakenfist-spice-renderer/src/channels/mod.rs:59`, about 269 MiB),
+and the reassembler deliberately treats the bodies as one byte
+stream, so a server may deliver a single 269 MiB `AGENT_DATA` where
+spice-server would have sent 131,000 of 2048.
+Nothing is sized by a chunk's own length, so that is a row below
+rather than a finding.
+
+**Question 1, agent token accounting: no, the queue is bounded by
+something ryll chose.** A token count is stored
+(`main_channel.rs:1014`, `:1310`, `:1383`) and its only use is the
+loop condition in `flush_agent_queue` (`main_channel.rs:1860-1868`),
+which sends one already-queued chunk per token and breaks the moment
+`next_chunk` returns `None`. Nothing is reserved, indexed or divided
+by the count, and the queue it drains is capped at
+`MAX_QUEUED_AGENT_MESSAGES` (32) by `AgentSendQueue::push`
+(`agent_queue.rs:26`, `:53`), which refuses the 33rd message and
+leaves the queue unchanged. `u32::MAX` tokens therefore buys a server
+nothing it does not already have: it drains at most 32 queued
+messages, all of them ryll's own.
+
+**Question 2, the notification store: it is capped.** All three
+frontends funnel `ChannelEvent::Notification` into one
+`NotificationStore::push` — the GUI through
+`app::events::handle_notification`, headless at `session.rs:1118`,
+web through the relay at `ryll/src/web/notifications.rs:43` — and that
+function evicts from the front until the ring is back at
+`NOTIFICATION_STORE_CAP`, 500 entries (`ryll/src/notifications.rs:34`,
+`:107-110`). A duplicate `(source, severity, message, visibility)`
+inside a 30-second window folds into the existing entry and bumps its
+count rather than adding one (`ryll/src/notifications.rs:76-103`), so
+a server repeating one `NOTIFY` adds no entries at all. The store is a
+`bounded` row rather than the `open` one decision 5 provided for.
+
+| Message | Field | What it reaches | Verdict | Evidence |
+|---------|-------|-----------------|---------|----------|
+| `INIT` | `session_id` | Stored, sent down the orchestrator's oneshot, emitted as `SessionInitialized`, and from there written into the link header of every secondary channel ryll opens — so it goes back to the server that chose it. No arithmetic, no indexing | narrow | `main_channel.rs:1012`, `:1020`, `:1043`; used at `shakenfist-spice-renderer/src/session.rs:393` |
+| `INIT` | `multi_media_time` | Seeds the shared `MmClock` base, which the display channel reads on another task to compute `last_frame_delay` for `STREAM_REPORT`, and which the snapshot renders. Every use is `wrapping_add` on a `u32` or a deliberately wrapping difference; nothing sizes or divides by it | narrow | `main_channel.rs:993-994`, `shakenfist-spice-renderer/src/mm_clock.rs:111-115` |
+| `INIT` | `agent_tokens` | The channel's starting token budget, consumed only by `flush_agent_queue`'s loop condition; see the `AGENT_TOKEN` row for why no count can drive an allocation | narrow | `main_channel.rs:1014`, used `main_channel.rs:1861-1867` |
+| `INIT` | `agent_connected` | Compared against zero into a `bool`, published on a watch and used to decide whether to greet the agent. Every value is one of two booleans | narrow | `main_channel.rs:1013`, `:1038`, `:1483` |
+| `INIT` | `current_mouse_mode`, `supported_mouse_modes` | Stored, published on a watch two crates from here, and re-emitted to a browser client as a JSON integer. Every consumer is an equality test: ryll's pointer logic asks whether the mode is `MOUSE_MODE_SERVER`, the browser asks whether it is `MOUSE_MODE_CLIENT`, and both treat anything else as absolute. Nothing indexes, sizes or divides | narrow | stored `main_channel.rs:1056`, `:1061`; `shakenfist-spice-renderer/src/session_state.rs:147`; `shakenfist-spice-renderer/src/pointer.rs:58`; re-emitted `ryll/src/web/inputs.rs:267`, consumed `ryll/src/web/assets/app.js:406` |
+| `INIT` | `display_channels_hint`, `ram_hint` | One verbose `log_detail` line each and nothing else. Neither is stored, and ryll's channel set comes from `CHANNELS_LIST`, not from the hint | narrow | `main_channel.rs:996-1010` |
+| `CHANNELS_LIST` | `num_of_channels`, with the per-entry `channel_type` | **Open.** The count is bounded at parse time only by the body — two bytes an entry, against a `MAX_MESSAGE_BODY` of about 269 MiB — and nothing refuses it afterwards. The list is cloned onto the orchestrator's oneshot and onto the event bus, and `run_connection` then walks it one entry at a time, a task boundary and three functions from the arm. Every `Display`, `Cursor` and `Playback` entry is linked unconditionally, with no de-duplication and no cap: a list repeating `(Display, 0)` *n* times costs *n* TCP connections, *n* link handshakes, *n* `tokio::spawn`ed tasks and *n* `DisplayChannel`s, each with its own `ReceiveBuffer` and its own `--image-cache-cap-mib` budget, 256 MiB by default. Only `Inputs`, `Usbredir` and `Webdav` are held to one apiece, by `seen_single`. A 20 KiB list is 10,000 channels | open | parse bound `shakenfist-spice-protocol/src/messages/main.rs:90`; arm `main_channel.rs:1139-1173`; link loop `shakenfist-spice-renderer/src/session.rs:374`, `:388-438`; `seen_single` `shakenfist-spice-renderer/src/session.rs:1301-1308`; per-channel cache `ryll/src/config.rs:345` |
+| `CHANNELS_LIST` | per-entry `channel_type` (as a value) | `ChannelType::from_u8` maps eleven values and `filter_map` drops every other, so an unknown type cannot reach the link plan at all | bounded | `shakenfist-spice-protocol/src/constants.rs:28-43`, applied `main_channel.rs:1149` |
+| `CHANNELS_LIST` | per-entry `channel_id` (`u8`) | Carried into the channel's link header, stored on the handler and logged. The display channel's only test of it is `== 0`, which decides whether that channel publishes `PrimarySurfaceSize`. Not an index | narrow | `main_channel.rs:1149`, `shakenfist-spice-renderer/src/channels/display.rs:1471` |
+| `MOUSE_MODE` | `supported_modes`, `current_mode` (`u16` each) | As `INIT`'s pair, plus one outbound `MOUSE_MODE_REQUEST`: `mouse_mode_request_pending` is cleared only when the mode actually becomes CLIENT, so a server flapping `current_mode` below CLIENT gets exactly one request for the session. A short payload is warned about and skipped rather than read as a `u32` | narrow | `main_channel.rs:1085-1113`, request guard `:1543-1565` |
+| `MULTI_MEDIA_TIME` | `time` | The `MmClock` base again, on the same wrapping arithmetic. One `debug!` per message, which is the log-volume lever of decision 5 in another place and belongs with issue #436 | narrow | `main_channel.rs:1127-1130`, `shakenfist-spice-renderer/src/mm_clock.rs:111-115` |
+| `AGENT_CONNECTED` | (empty body) | Stores nothing from the wire. Resets the reassembler, sets a bool, and sends `AGENT_START` plus any pending announce: one message out per message in, no allocation sized by anything | narrow | `main_channel.rs:1292-1298`, `:1611-1625` |
+| `AGENT_CONNECTED_TOKENS` | `num_tokens` | Replaces the token budget outright, as spice-server resets its own accounting (#452), then flushes the queue. Same single use as `AGENT_TOKEN`'s. A short payload keeps the old count | narrow | `main_channel.rs:1306-1323`, used `:1861-1867` |
+| `AGENT_DISCONNECTED` | `error_code` | One `info!`. `error_code_kind` exists but the arm does not call it, and nothing is stored | narrow | `main_channel.rs:1329-1332` |
+| `AGENT_TOKEN` | `num_tokens` | `saturating_add` into the budget, whose only use is `while self.agent_tokens > 0` in `flush_agent_queue`; the loop breaks as soon as the queue has no chunk left, so a huge grant drains at most the 32 messages ryll itself queued. A short payload counts as one token, deliberately. Each token spent also triggers `maybe_send_announce_capabilities`, which is idempotent on `agent_caps_announced` | narrow | `main_channel.rs:1380-1397`, loop `:1860-1868`, queue cap `shakenfist-spice-renderer/src/channels/agent_queue.rs:26`, `:53` |
+| `AGENT_DATA` | body bytes | Pushed into the reassembler as one byte stream, borrowed rather than copied. Bounded at the framing by `MAX_MESSAGE_BODY`, which is the display channel's pixmap cap and so very loose here: a server may send one 269 MiB `AGENT_DATA` where spice-server sends 2048 bytes. Nothing is sized by a chunk's length | bounded | `shakenfist-spice-renderer/src/channels/mod.rs:59`, applied `main_channel.rs:941`; stream `main_channel.rs:1375-1377` |
+| `AGENT_DATA` | agent header `size` | The length of the buffer the reassembler accumulates, which is the one place a server's number becomes a long-lived allocation on this channel. Refused above 100 MiB plus 4 KiB before the `Body` state is entered, and counted off and dropped rather than buffered when it is refused, so the message after it is still found. The buffer doubles as bytes arrive and never past the declared total | bounded | `shakenfist-spice-protocol/src/messages/agent_stream.rs:227`, `:229`, `grow` at `:247-253`; built with the default at `main_channel.rs:589` |
+| `AGENT_DATA` | agent header `protocol` | Refused unless it equals `VD_AGENT_PROTOCOL`; the rest of that `AGENT_DATA` is dropped and reassembly restarts at the next one, with a `warn_once!` | bounded | `shakenfist-spice-protocol/src/messages/agent_stream.rs:223`, reported `main_channel.rs:1928-1934` |
+| `AGENT_DATA` | agent header `message_type` | The selector of the inner `match`, which has a `_` arm that only `debug!`s. Six types are handled and every other value falls through | narrow | `main_channel.rs:1944`, `:2054-2056` |
+| `AGENT_DATA` | agent header `opaque` (`u64`) | Parsed and never read: no consumer touches the field | narrow | `shakenfist-spice-protocol/src/messages/vd_agent.rs:35`, consumers at `main_channel.rs:1911-1917` |
+| `DISCONNECTING` | `reason` | One `info!`, and a `bool` on the channel that changes how the end of the read loop is reported. A short body still announces | narrow | `main_channel.rs:1266-1273` |
+| `NOTIFY` | `message` (up to 64 KiB) | A `warn!`/`info!` and a `NotificationEntry` that outlives the message. Sanitised in the accessor, as phase 1 established, so this channel cannot forget to; `message_len` is refused above `NOTIFY_MAX_MESSAGE_LEN` before the text is copied | bounded | `shakenfist-spice-protocol/src/messages/common.rs:200`, `:280-287`, `:255-265`; used `main_channel.rs:1230` |
+| `NOTIFY` | the entry pushed per message (the store, decision 5) | One `NotificationEntry` is pushed per `NOTIFY` with no limit at the push site, but every frontend's push lands in the same ring, which evicts from the front at 500 entries and folds a duplicate within 30 seconds into the existing entry instead of adding one. With the 64 KiB text cap, the store's worst case is bounded in bytes as well as in entries | bounded | cap `ryll/src/notifications.rs:34`, eviction `:107-110`, dedup `:76-103`; pushes at `main_channel.rs:1249-1260`, `shakenfist-spice-renderer/src/session.rs:1118`, `ryll/src/web/notifications.rs:43` |
+| `NOTIFY` | `what` (`u32`) | Stored on the entry's `NotificationSource::Spice` and rendered as a number. It also joins the dedup key, so a server varying it defeats the fold — which costs entries up to the 500 cap and nothing beyond it | narrow | `main_channel.rs:1251-1254`, key at `ryll/src/notifications.rs:86-89` |
+| `NOTIFY` | `severity`, `visibility` | `severity_kind` maps every value with an Info default and only picks a log level; `visibility_kind` returns an `Option` that sets a UI flag | narrow | `shakenfist-spice-protocol/src/messages/common.rs:234-245`, used `main_channel.rs:1229`, `:1257` |
+| `PING` | `id`, `timestamp` | Copied straight into the PONG payload sent back to the same server, plus one verbose log line. Never stored, never arithmetic | narrow | `main_channel.rs:1183-1197`, `shakenfist-spice-protocol/src/messages/common.rs:75` |
+| `SET_ACK` | `generation`, `window` | Main stores neither. The arm logs them verbosely and replies ACK_SYNC with the generation echoed back; unlike the display channel, main keeps no ack window and counts no messages against one, so nothing is sized or compared | narrow | `main_channel.rs:1209-1225` |
+| `AGENT_DATA / VD_AGENT_MONITORS_CONFIG` | `num_of_monitors`, and each head's `width`, `height`, `depth`, `x`, `y` | Nothing: in ryll this type travels client-to-agent only, so an inbound one reaches the `_` arm and is debug-logged unparsed. The parser's own count bound is real and is applied — `check_count` against the body, counting the physical-size table when the flag asks for it, before the `Vec::with_capacity` — but on this channel it governs only ryll's own encode and the tests | narrow | arm `main_channel.rs:2054-2056`; bound `shakenfist-spice-protocol/src/messages/vd_agent.rs:186` before `:188`; no production decode (`MonitorsConfig::decode` appears only inside `main_channel.rs:2378`'s test module) |
+| `AGENT_DATA / VD_AGENT_ANNOUNCE_CAPABILITIES` | capability word count | A `Vec<u32>` sized by the body's remaining bytes divided by four, so a 100 MiB agent message buys about 25 million words. The count comes from the body rather than from a field, the enclosing message is already refused above `MAX_AGENT_MESSAGE_SIZE`, and the vector is read only by `has_capability`'s `get`-then-bit-test and dropped with the message — the channel keeps two `bool`s, not the bitmap | bounded | `shakenfist-spice-protocol/src/messages/vd_agent.rs:282-283`, `has_capability` `:248-252`; enclosing cap `shakenfist-spice-protocol/src/messages/agent_stream.rs:227`; consumed `main_channel.rs:1988-1995` |
+| `AGENT_DATA / VD_AGENT_ANNOUNCE_CAPABILITIES` | `request` | Compared against 1; when set, clears `agent_caps_announced` so ryll announces once more. The re-announce is one queued message, against the 32-message cap, so a server asking repeatedly gets one reply each and no growth | narrow | `main_channel.rs:2001-2004`, `:1627-1643`, cap `shakenfist-spice-renderer/src/channels/agent_queue.rs:53` |
+| `AGENT_DATA / VD_AGENT_ANNOUNCE_CAPABILITIES` | the `CLIPBOARD_SELECTION` and `GUEST_LINEEND_CRLF` bits | Two `bool`s on the channel that outlive the message. The first decides whether every later clipboard body is read with its four-byte selection header, the second whether guest text gets a CRLF-to-LF pass. Both are bit tests with a two-way outcome | narrow | `main_channel.rs:1991-1995`, read at `shakenfist-spice-protocol/src/messages/vd_agent.rs:358-364` and `main_channel.rs:2106` |
+| `AGENT_DATA / VD_AGENT_CLIPBOARD` | `data` length | The one large allocation chain on this channel, and every link of it is behind the 100 MiB refusal: the reassembled body, then a `to_vec` copy in the parser, then a lossy UTF-8 `String`, which for wholly invalid bytes is three times the input, then a `to_string` and a CRLF pass that each copy again. So one capped 100 MiB message can cost several hundred MiB transiently before `set_text` stores it, and the figure is a product of ryll's own conversions rather than of anything the server declares twice | bounded | refusal `shakenfist-spice-protocol/src/messages/agent_stream.rs:227`; copies `shakenfist-spice-protocol/src/messages/vd_agent.rs:455` and `main_channel.rs:2105-2111` |
+| `AGENT_DATA / VD_AGENT_CLIPBOARD` | `data` content (host clipboard) | Decoded lossily and put into the host clipboard unsanitised, where a later paste into a shell runs whatever newlines or escapes it carries. Deliberately so: the master plan's *What is deliberately not in scope* counts clipboard text the user copied as content, and its open question 4 holds the decision, so this row names the field and nothing in this plan closes it. Phase 3 must not treat it as a worklist item until that question is answered | open | `main_channel.rs:2105`, stored `:2112-2119`; held by open question 4 of `PLAN-untrusted-value-sweep.md` |
+| `AGENT_DATA / VD_AGENT_CLIPBOARD` | `data` across the RDP gateway | Held under decision 6: reported to the operator in this step's hand-back and not described here | open | `main_channel.rs:2105` |
+| `AGENT_DATA / VD_AGENT_CLIPBOARD` | `clipboard_type` | Compared against `VD_AGENT_CLIPBOARD_UTF8_TEXT`; anything else is a `debug!` and a return before the data is looked at | narrow | `main_channel.rs:2098-2101` |
+| `AGENT_DATA / VD_AGENT_CLIPBOARD`, `_GRAB`, `_REQUEST`, `_RELEASE` | `selection` (`u8`) | Read only when the guest announced the selection capability, and then compared against `VD_AGENT_CLIPBOARD_SELECTION_CLIPBOARD`. Any other value is logged and ignored, except that a REQUEST for it is answered NONE with the byte echoed back to the guest that sent it. Not an index | narrow | `shakenfist-spice-protocol/src/messages/vd_agent.rs:358-364`, applied `main_channel.rs:2074-2086` |
+| `AGENT_DATA / VD_AGENT_CLIPBOARD_GRAB` | offered-type count | A `Vec<u32>` sized by the body's remaining bytes over four, like the capability bitmap and bounded by the same enclosing refusal. Its only use is one `contains` scan for `UTF8_TEXT`, which is linear in the count but does no allocation and is dropped with the message | bounded | `shakenfist-spice-protocol/src/messages/vd_agent.rs:401-402`, `offers` `:392-394`; enclosing cap `shakenfist-spice-protocol/src/messages/agent_stream.rs:227`; used `main_channel.rs:2090` |
+| `AGENT_DATA / VD_AGENT_CLIPBOARD_GRAB` | the grab itself | A grab offering UTF-8 text makes ryll queue one CLIPBOARD_REQUEST, against the 32-message queue cap. One message out per message in | narrow | `main_channel.rs:2089-2095`, `:2283-2291`, cap `shakenfist-spice-renderer/src/channels/agent_queue.rs:53` |
+| `AGENT_DATA / VD_AGENT_CLIPBOARD_REQUEST` | `clipboard_type` | Compared against `UTF8_TEXT`; a request for anything else is answered NONE without reading the host clipboard. A matching request costs one `spawn_blocking` host-clipboard read under a one-second timeout and one queued reply, so a request storm is bounded by the queue cap rather than by the requests | narrow | `main_channel.rs:2126-2146`, read `:2160-2178`, cap `shakenfist-spice-renderer/src/channels/agent_queue.rs:53` |
+| `AGENT_DATA / VD_AGENT_CLIPBOARD_RELEASE` | (selection only) | Stores nothing: one `debug!`. A body too short for the negotiated layout is malformed and skipped | narrow | `main_channel.rs:2148-2150` |
+| `AGENT_DATA / VD_AGENT_REPLY` | `reply_type` | A `HashMap::remove` key in `agent_request_send_ts`, never an insert key — the inserts are keyed by the types ryll itself sends — so no server value can grow that map. A hit also pushes one lag sample into a ring trimmed to 16 | narrow | `main_channel.rs:2030-2036`, insert at `:1848`, ring cap `:284` |
+| `AGENT_DATA / VD_AGENT_REPLY` | `error` (`VD_AGENT_SUCCESS` / `VD_AGENT_ERROR`) | `is_success` tests it against 1; the only consequence is which of two `saturating_add` counters moves and what the snapshot shows | narrow | `shakenfist-spice-protocol/src/messages/vd_agent.rs:313-315`, used `main_channel.rs:2019-2022` |
+| unknown opcode (`_` arm) | whole payload | Stores nothing: a hex dump once per opcode per session and a counter that folds unnamed opcodes together rather than growing a map per value | narrow | `main_channel.rs:1400-1404`, `shakenfist-spice-protocol/src/logging.rs:196` |
