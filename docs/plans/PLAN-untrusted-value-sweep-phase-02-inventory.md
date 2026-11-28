@@ -555,6 +555,45 @@ characters stay passed) both stand as planned. Steps run in
   `VD_AGENT_MAX_DATA_SIZE` is not applied to anything a server
   sends: its one production use is the outbound chunk size.
 
+* **Step 2c** (Opus 5, **high** effort, where its row says
+  medium) inventoried `cursor`, `inputs` and the rest of
+  `playback` in 53 rows: 14 `bounded`, 36 `narrow`, 3 `open`, all
+  three of the `open` rows held under decision 6. The effort was
+  raised because both earlier steps found a reachable availability
+  problem in a place a lighter pass would have written off as
+  narrow; on the evidence of what this step found, the raise paid
+  for itself. Later steps keep the effort their rows give them
+  unless the same argument applies.
+
+* **Playback is where the gateway rows are, and this is the
+  evidence that phase 4 is the serious phase, not phase 3.** All
+  three of this step's `open` rows cross the RDP or WebRTC
+  boundary and are therefore held and reported rather than
+  described. Nothing in cursor, inputs or playback is `open`
+  against ryll itself. The master plan's framing -- that the
+  gateway position is what makes this plan worth doing now -- is
+  what the inventory is finding.
+
+* **`MAX_MESSAGE_BODY` is 257 MiB, not 269.** It is
+  `MAX_IMAGE_PIXELS * 4 + 1 MiB` with `MAX_IMAGE_PIXELS` at 64 Mi
+  (`shakenfist-spice-compression/src/limits.rs:32`), which is
+  exactly 257 MiB. Step 2b's rows said "about 269 MiB", a decimal
+  conversion of the same number; corrected everywhere it appeared.
+
+* **The `PLAYBACK_VOLUME` assertion checks out, both halves.** The
+  arm stores `volume.volumes` and clones it into the snapshot and
+  does nothing else (`channels/playback.rs:1360-1363`, `:1657`);
+  `VolumeControl` is never touched from the playback dispatch, its
+  only non-test callers being the GUI stats bar, and `set_volume`
+  stores `v.min(100)` (`channels/volume.rs:32`). `MUTE` is the
+  same shape. The master plan is right, and now checked.
+
+* **Two brief corrections from the step.** `cursor_server::TRAIL`
+  has an arm but no message type: it logs one `debug!` and parses
+  nothing (`channels/cursor.rs:391-393`), so listing it as a place
+  where a server-chosen value lands was wrong. And `CURSOR_INIT`'s
+  trail fields are parsed and never read.
+
 ## Back brief
 
 Before executing any step of this plan, back brief the operator on
@@ -773,9 +812,9 @@ sends. Its one production use is `MAX_AGENT_CHUNK`
 ryll cuts *its own* `AGENT_DATA` bodies to because spice-server
 refuses more. An inbound `AGENT_DATA` is bounded at the framing by
 `MAX_MESSAGE_BODY`
-(`shakenfist-spice-renderer/src/channels/mod.rs:59`, about 269 MiB),
+(`shakenfist-spice-renderer/src/channels/mod.rs:59`, 257 MiB),
 and the reassembler deliberately treats the bodies as one byte
-stream, so a server may deliver a single 269 MiB `AGENT_DATA` where
+stream, so a server may deliver a single 257 MiB `AGENT_DATA` where
 spice-server would have sent 131,000 of 2048.
 Nothing is sized by a chunk's own length, so that is a row below
 rather than a finding.
@@ -814,7 +853,7 @@ a server repeating one `NOTIFY` adds no entries at all. The store is a
 | `INIT` | `agent_connected` | Compared against zero into a `bool`, published on a watch and used to decide whether to greet the agent. Every value is one of two booleans | narrow | `main_channel.rs:1013`, `:1038`, `:1483` |
 | `INIT` | `current_mouse_mode`, `supported_mouse_modes` | Stored, published on a watch two crates from here, and re-emitted to a browser client as a JSON integer. Every consumer is an equality test: ryll's pointer logic asks whether the mode is `MOUSE_MODE_SERVER`, the browser asks whether it is `MOUSE_MODE_CLIENT`, and both treat anything else as absolute. Nothing indexes, sizes or divides | narrow | stored `main_channel.rs:1056`, `:1061`; `shakenfist-spice-renderer/src/session_state.rs:147`; `shakenfist-spice-renderer/src/pointer.rs:58`; re-emitted `ryll/src/web/inputs.rs:267`, consumed `ryll/src/web/assets/app.js:406` |
 | `INIT` | `display_channels_hint`, `ram_hint` | One verbose `log_detail` line each and nothing else. Neither is stored, and ryll's channel set comes from `CHANNELS_LIST`, not from the hint | narrow | `main_channel.rs:996-1010` |
-| `CHANNELS_LIST` | `num_of_channels`, with the per-entry `channel_type` | **Open.** The count is bounded at parse time only by the body — two bytes an entry, against a `MAX_MESSAGE_BODY` of about 269 MiB — and nothing refuses it afterwards. The list is cloned onto the orchestrator's oneshot and onto the event bus, and `run_connection` then walks it one entry at a time, a task boundary and three functions from the arm. Every `Display`, `Cursor` and `Playback` entry is linked unconditionally, with no de-duplication and no cap: a list repeating `(Display, 0)` *n* times costs *n* TCP connections, *n* link handshakes, *n* `tokio::spawn`ed tasks and *n* `DisplayChannel`s, each with its own `ReceiveBuffer` and its own `--image-cache-cap-mib` budget, 256 MiB by default. Only `Inputs`, `Usbredir` and `Webdav` are held to one apiece, by `seen_single`. A 20 KiB list is 10,000 channels | open | parse bound `shakenfist-spice-protocol/src/messages/main.rs:90`; arm `main_channel.rs:1139-1173`; link loop `shakenfist-spice-renderer/src/session.rs:374`, `:388-438`; `seen_single` `shakenfist-spice-renderer/src/session.rs:1301-1308`; per-channel cache `ryll/src/config.rs:345` |
+| `CHANNELS_LIST` | `num_of_channels`, with the per-entry `channel_type` | **Open.** The count is bounded at parse time only by the body — two bytes an entry, against a `MAX_MESSAGE_BODY` of 257 MiB — and nothing refuses it afterwards. The list is cloned onto the orchestrator's oneshot and onto the event bus, and `run_connection` then walks it one entry at a time, a task boundary and three functions from the arm. Every `Display`, `Cursor` and `Playback` entry is linked unconditionally, with no de-duplication and no cap: a list repeating `(Display, 0)` *n* times costs *n* TCP connections, *n* link handshakes, *n* `tokio::spawn`ed tasks and *n* `DisplayChannel`s, each with its own `ReceiveBuffer` and its own `--image-cache-cap-mib` budget, 256 MiB by default. Only `Inputs`, `Usbredir` and `Webdav` are held to one apiece, by `seen_single`. A 20 KiB list is 10,000 channels | open | parse bound `shakenfist-spice-protocol/src/messages/main.rs:90`; arm `main_channel.rs:1139-1173`; link loop `shakenfist-spice-renderer/src/session.rs:374`, `:388-438`; `seen_single` `shakenfist-spice-renderer/src/session.rs:1301-1308`; per-channel cache `ryll/src/config.rs:345` |
 | `CHANNELS_LIST` | per-entry `channel_type` (as a value) | `ChannelType::from_u8` maps eleven values and `filter_map` drops every other, so an unknown type cannot reach the link plan at all | bounded | `shakenfist-spice-protocol/src/constants.rs:28-43`, applied `main_channel.rs:1149` |
 | `CHANNELS_LIST` | per-entry `channel_id` (`u8`) | Carried into the channel's link header, stored on the handler and logged. The display channel's only test of it is `== 0`, which decides whether that channel publishes `PrimarySurfaceSize`. Not an index | narrow | `main_channel.rs:1149`, `shakenfist-spice-renderer/src/channels/display.rs:1471` |
 | `MOUSE_MODE` | `supported_modes`, `current_mode` (`u16` each) | As `INIT`'s pair, plus one outbound `MOUSE_MODE_REQUEST`: `mouse_mode_request_pending` is cleared only when the mode actually becomes CLIENT, so a server flapping `current_mode` below CLIENT gets exactly one request for the session. A short payload is warned about and skipped rather than read as a `u32` | narrow | `main_channel.rs:1085-1113`, request guard `:1543-1565` |
@@ -823,7 +862,7 @@ a server repeating one `NOTIFY` adds no entries at all. The store is a
 | `AGENT_CONNECTED_TOKENS` | `num_tokens` | Replaces the token budget outright, as spice-server resets its own accounting (#452), then flushes the queue. Same single use as `AGENT_TOKEN`'s. A short payload keeps the old count | narrow | `main_channel.rs:1306-1323`, used `:1861-1867` |
 | `AGENT_DISCONNECTED` | `error_code` | One `info!`. `error_code_kind` exists but the arm does not call it, and nothing is stored | narrow | `main_channel.rs:1329-1332` |
 | `AGENT_TOKEN` | `num_tokens` | `saturating_add` into the budget, whose only use is `while self.agent_tokens > 0` in `flush_agent_queue`; the loop breaks as soon as the queue has no chunk left, so a huge grant drains at most the 32 messages ryll itself queued. A short payload counts as one token, deliberately. Each token spent also triggers `maybe_send_announce_capabilities`, which is idempotent on `agent_caps_announced` | narrow | `main_channel.rs:1380-1397`, loop `:1860-1868`, queue cap `shakenfist-spice-renderer/src/channels/agent_queue.rs:26`, `:53` |
-| `AGENT_DATA` | body bytes | Pushed into the reassembler as one byte stream, borrowed rather than copied. Bounded at the framing by `MAX_MESSAGE_BODY`, which is the display channel's pixmap cap and so very loose here: a server may send one 269 MiB `AGENT_DATA` where spice-server sends 2048 bytes. Nothing is sized by a chunk's length | bounded | `shakenfist-spice-renderer/src/channels/mod.rs:59`, applied `main_channel.rs:941`; stream `main_channel.rs:1375-1377` |
+| `AGENT_DATA` | body bytes | Pushed into the reassembler as one byte stream, borrowed rather than copied. Bounded at the framing by `MAX_MESSAGE_BODY`, which is the display channel's pixmap cap and so very loose here: a server may send one 257 MiB `AGENT_DATA` where spice-server sends 2048 bytes. Nothing is sized by a chunk's length | bounded | `shakenfist-spice-renderer/src/channels/mod.rs:59`, applied `main_channel.rs:941`; stream `main_channel.rs:1375-1377` |
 | `AGENT_DATA` | agent header `size` | The length of the buffer the reassembler accumulates, which is the one place a server's number becomes a long-lived allocation on this channel. Refused above 100 MiB plus 4 KiB before the `Body` state is entered, and counted off and dropped rather than buffered when it is refused, so the message after it is still found. The buffer doubles as bytes arrive and never past the declared total | bounded | `shakenfist-spice-protocol/src/messages/agent_stream.rs:227`, `:229`, `grow` at `:247-253`; built with the default at `main_channel.rs:589` |
 | `AGENT_DATA` | agent header `protocol` | Refused unless it equals `VD_AGENT_PROTOCOL`; the rest of that `AGENT_DATA` is dropped and reassembly restarts at the next one, with a `warn_once!` | bounded | `shakenfist-spice-protocol/src/messages/agent_stream.rs:223`, reported `main_channel.rs:1928-1934` |
 | `AGENT_DATA` | agent header `message_type` | The selector of the inner `match`, which has a `_` arm that only `debug!`s. Six types are handled and every other value falls through | narrow | `main_channel.rs:1944`, `:2054-2056` |
@@ -851,3 +890,160 @@ a server repeating one `NOTIFY` adds no entries at all. The store is a
 | `AGENT_DATA / VD_AGENT_REPLY` | `reply_type` | A `HashMap::remove` key in `agent_request_send_ts`, never an insert key — the inserts are keyed by the types ryll itself sends — so no server value can grow that map. A hit also pushes one lag sample into a ring trimmed to 16 | narrow | `main_channel.rs:2030-2036`, insert at `:1848`, ring cap `:284` |
 | `AGENT_DATA / VD_AGENT_REPLY` | `error` (`VD_AGENT_SUCCESS` / `VD_AGENT_ERROR`) | `is_success` tests it against 1; the only consequence is which of two `saturating_add` counters moves and what the snapshot shows | narrow | `shakenfist-spice-protocol/src/messages/vd_agent.rs:313-315`, used `main_channel.rs:2019-2022` |
 | unknown opcode (`_` arm) | whole payload | Stores nothing: a hex dump once per opcode per session and a counter that folds unnamed opcodes together rather than growing a map per value | narrow | `main_channel.rs:1400-1404`, `shakenfist-spice-protocol/src/logging.rs:196` |
+
+### Cursor, inputs and playback
+
+Measured on `develop` at `cc7c7f6`, the base of this phase's branch;
+no code is changed by this step.
+
+**Arm count.** The command in this step's brief prints 11, 6 and 10,
+and all 27 arms are accounted for below, along with each channel's
+`_` unknown-opcode arm. No arm in these three channels matches two
+verbs, so 27 arms cover 27 message verbs. Cursor's eleven are
+`INIT`, `SET`, `MOVE`, `HIDE`, `RESET`, `TRAIL`, `INVALIDATE_ONE`,
+`INVALIDATE_ALL`, `SET_ACK`, `PING` and `NOTIFY`; inputs' six are
+`INIT`, `KEY_MODIFIERS`, `MOUSE_MOTION_ACK`, `SET_ACK`, `PING` and
+`NOTIFY`; playback's ten are `SET_ACK`, `PING`, `NOTIFY`, `START`,
+`MODE`, `DATA`, `STOP`, `VOLUME`, `MUTE` and `LATENCY`. The three
+channels contribute 53 rows: 14 `bounded`, 36 `narrow`, 3 `open`.
+
+**Gateway rows (decision 6): three, held and reported.** Two are
+playback's `DATA`, at the pre-decode sink tap: the packet's own
+bytes, and the frame count `opus_packet_samples_48k` reads out of
+its TOC byte. The third is the cursor shape's `width` and `height`
+where they cross into web mode's browser relay. Each is named in
+the table by its message and field and nothing more; the detail
+went to the operator in this step's hand-back. Issue #692 is the
+already-filed half of the first and belongs to phase 4, so nothing
+here designs its gate. The RDP cursor path is *not* among them:
+`rdp_pointer` scales any cursor down to `MAX_POINTER_SIDE` (96) and
+clamps the hot spot inside the result before the pointer is built
+(`shakenfist-spice-rdp/src/cursor.rs:28`, `:147-167`), which is at
+the boundary and is the same narrowness `fits_pcm` gives audio.
+
+**What bounds a cursor.** Two separate caps, each applied before the
+allocation it governs, and neither in the shape `STYLEGUIDE.md`'s
+"Server-chosen values" section asks for.
+
+One cursor's pixel buffer is bounded by `limits::rgba_len`
+(`shakenfist-spice-compression/src/limits.rs:50-56`): a zero side, a
+side above 16384, or a pixel count above 64 Mi is refused, and the
+refusal is at `channels/cursor.rs:732`, twenty lines before the
+`vec![0u8; rgba_size]` at `:752`. `CursorFormat::data_len`
+(`cursor.rs:687-702`) then refuses a message whose data is shorter
+than the chosen format needs, which is what keeps every `split_at`,
+`indices[i / 2]` and `mask_bit` in the six decoders in range. So a
+cap defined in the compression crate covers an allocation in the
+renderer, which decision 2 still calls `bounded` -- but the check is
+in the decoder rather than on `CursorHeader` in the protocol crate,
+there is no `CursorHeader::decodable` for another consumer to share,
+and the refusal fires a `warn_once!` with no counter in
+`CursorSnapshot`. The ceiling is also generous for a cursor: 64 Mi
+pixels is 256 MiB of RGBA, and because MONO needs only
+`ceil(w / 8) * h * 2` bytes for a `w * h * 4` buffer, a 17 MiB mono
+`SET` of 8192x8191 buys a 268 MiB allocation, per message, and an
+egui texture upload of the same size one task later.
+
+The cursor cache is bounded by both of its own caps,
+`MAX_CURSOR_CACHE_ENTRIES` (256) and `MAX_CURSOR_CACHE_BYTES`
+(32 MiB), applied in `CursorCache::insert` (`cursor.rs:85`,
+`:94-106`) before the entry is added: an image larger than the whole
+byte cap is not cached at all, and otherwise entries are evicted
+least-recently-used until both caps hold. Those two are defined and
+applied in the same module. The cache is keyed by the server's
+`unique_id`, but only `CACHE_ME` inserts, so neither
+`INVALIDATE_ONE` nor `FROM_CACHE` can grow it.
+
+**What the inputs modifier bits reach: a log line, and nothing
+else.** `INIT` and `KEY_MODIFIERS` each decode one `u16` and either
+`log_detail` or `debug!` it (`inputs.rs:561-582`). The guest's
+lock-key state is not stored on the channel, not folded into ryll's
+own modifier state, not put in the snapshot -- `recent_events` is
+pushed only from `handle_input_event`, so it holds ryll's outbound
+events -- and not re-emitted to an RDP or browser client. The
+channel also stores neither half of `SET_ACK`: it has no
+`ack_window` field and counts no messages against one, so it
+replies ACK_SYNC and forgets.
+
+**The playback distance, which is what decision 8 is for.** `START`'s
+`channels` is stored on the channel at `playback.rs:1210`, read
+again by `spawn_audio_thread` at `:1498`, handed to
+`AudioThread::spawn`, and crosses onto a dedicated OS thread named
+"audio" at `:487-500`. There it becomes `cpal::StreamConfig.channels`
+(`:619`) and `Resampler.channels` (`:631`, `:641`), and the
+resampler's `vec![0i16; ch]` is built on *every* device callback, on
+the platform's real-time audio thread (`:276`, `:295`). `frequency`
+travels the same route into the numerator of the resampler's ratio
+(`:224`). Three functions, one thread boundary and one real-time
+callback from the message that supplied it: that is the distance the
+plan exists for, and `PlaybackStart::playable` is the refusal that
+now covers it.
+
+**The `PLAYBACK_VOLUME` assertion holds, both halves.** The arm
+stores `volume.volumes` in `last_volume_per_channel` and clones it
+into the snapshot (`playback.rs:1360-1363`, `:1657`), and does
+nothing else: `VolumeControl` is never touched from the playback
+dispatch, and the only `set_volume` and `set_muted` callers outside
+test code are the GUI's stats bar
+(`ryll/src/app/ui/stats_bar.rs:182`, `:190`). `set_volume` stores
+`v.min(100)` (`channels/volume.rs:32`), so `effective_volume` is
+0.0 to 1.0 by construction (`volume.rs:44-49`). `MUTE` has the same
+shape, and the wire's count is a `u8`, so the stored vector is at
+most 255 entries. A server has no influence on output level, as the
+master plan says.
+
+| Message | Field | What it reaches | Verdict | Evidence |
+|---------|-------|-----------------|---------|----------|
+| `INIT` (cursor) | `x`, `y`, `visible` | A `CursorPosition` event on the bus. The GUI stores it and places the overlay on the GUI thread; the RDP relay reads only `visible`, so the position never crosses that boundary; the web relay divides x and y by the mirror's already-clamped primary surface size, with a `max(1)` on each, into an f32 for the browser. spice.proto's signed Point16 is read and handed on as `u16`. No index, no allocation | narrow | `cursor.rs:312-332`; consumed `ryll/src/app/events.rs:49-52`, `shakenfist-spice-rdp/src/cursor.rs:114`, `ryll/src/web/cursor.rs:161-168` |
+| `INIT` (cursor) | `trail_length`, `trail_frequency` | Nothing. `CursorInitHead` parses both and the arm destructures only `x`, `y` and `visible`, so neither field reaches any code | narrow | parsed `shakenfist-spice-protocol/src/messages/cursor.rs:182-183`, arm `cursor.rs:313-331` |
+| `SET` | `x`, `y`, `visible` | As `INIT`'s position: the same event, the same three consumers | narrow | `cursor.rs:334-354` |
+| `INIT`, `SET` (shared `SpiceCursor`) | `flags` (`u16`) | Three bit tests with two-way outcomes: `NONE` decides whether a header is read at all, `CACHE_ME` whether the decoded image is cached, `FROM_CACHE` whether it is looked up instead of decoded. Every other bit is only logged | narrow | `shakenfist-spice-protocol/src/messages/cursor.rs:122`, `cursor.rs:525-526` |
+| `INIT`, `SET` | `header.cursor_type` (`u8`) | Selects one of six decoders through `CursorFormat::from_type`; the other 250 values fire a `warn_once!` and return before anything is allocated. The type only picks which `data_len` formula the message must satisfy, so no value escapes the length check that follows | narrow | `cursor.rs:656-666`, `:716-726` |
+| `INIT`, `SET` | `header.width`, `header.height` | The cursor's RGBA buffer, allocated in the cursor channel's own task, and from there an egui texture upload sized by the same pair on the GUI thread one task away. `limits::rgba_len` refuses a zero side, a side above 16384 and a pixel count above 64 Mi, and `data_len` refuses a message whose data is shorter than the format needs, both before the `vec!`. Bounded, loosely: 256 MiB of RGBA, and mono costs a sixteenth of that on the wire | bounded | refused `cursor.rs:732`, allocated `:752`; `shakenfist-spice-compression/src/limits.rs:50-56`; `data_len` `cursor.rs:687-702`; GUI texture `ryll/src/app/ui/cursor.rs:21-32` |
+| `INIT`, `SET` | `header.width`, `header.height` across the WebRTC gateway | Held under decision 6: reported to the operator in this step's hand-back and not described here | open | `ryll/src/web/cursor.rs:147-156` |
+| `INIT`, `SET` | `header.hot_spot_x`, `header.hot_spot_y` | An f32 subtraction that places the overlay rect in the GUI, a `place` that scales it and clamps it inside the pointer for the RDP client, and a `hot_x`/`hot_y` JSON offset for the browser. Also copied into the snapshot's `CursorCacheEntry`. Never an index and never a size | narrow | `ryll/src/app/ui/cursor.rs:60-61`, `shakenfist-spice-rdp/src/cursor.rs:164-167`, `ryll/src/web/cursor.rs:138-139`, snapshot `cursor.rs:571-581` |
+| `INIT`, `SET` | `header.unique_id` (`u64`) | The cursor cache's `HashMap` key: an insert key on `CACHE_ME` and a lookup key on `FROM_CACHE`. The cache is capped at 256 entries and 32 MiB with least-recently-used eviction, both applied in `insert` before the entry is added; an image larger than the byte cap is not cached at all, and a `FROM_CACHE` miss leaves the shape unchanged and warns once | bounded | caps `cursor.rs:33`, `:41`; applied `:85`, `:94-106`; miss `:546-552` |
+| `INIT`, `SET` | `cursor.data` (runs to the end of the body) | Borrowed from the message body, never copied. The chosen format's `data_len` must fit inside it before a pixel is read, which is what keeps the `split_at`s, `indices[i / 2]` and `mask_bit`'s `mask[index / 8]` inside their slices for all six formats | bounded | `shakenfist-spice-protocol/src/messages/cursor.rs:127`, checked `cursor.rs:741-750` |
+| `MOVE` | `x`, `y` | As `INIT`'s position. A body too short to hold both is ignored rather than ending the channel | narrow | `cursor.rs:356-370` |
+| `HIDE` | (payload unread) | Stores nothing: emits a `CursorPosition` of ryll's own (0, 0, invisible) | narrow | `cursor.rs:372-381` |
+| `RESET` | (payload unread) | Stores nothing: clears the cursor cache and logs its prior size | narrow | `cursor.rs:383-389` |
+| `TRAIL` | (payload unread) | Stores nothing: one `debug!`. The protocol crate deliberately has no type for it, because no server ryll talks to sends it | narrow | `cursor.rs:391-393`, `shakenfist-spice-protocol/src/messages/cursor.rs:5-6` |
+| `INVALIDATE_ONE` | `id` (`u64`) | A `HashMap::remove` key, which neither allocates nor indexes; a miss is silent. Not an insert key, so no id can grow the cache | narrow | `cursor.rs:395-401`, `:112-116` |
+| `INVALIDATE_ALL` | (payload unread) | Stores nothing: clears the cursor cache | narrow | `cursor.rs:403-409` |
+| `SET_ACK` (cursor) | `generation` | Stored on the channel, copied into the snapshot, and echoed verbatim in the ACK_SYNC reply to the same server. No arithmetic | narrow | `cursor.rs:421`, `:426-429` |
+| `SET_ACK` (cursor) | `window` | Stored, then the only use is `message_count - last_ack >= window`, which decides when to send an empty 6-byte ACK. A window of 1 is one ACK per inbound message, a 1:1 ratio with no allocation behind it | narrow | `cursor.rs:422`, applied `:274-276` |
+| `PING` (cursor) | `id`, `timestamp` | Copied straight into the PONG payload sent back to the same server, plus one verbose log line. Never stored, never arithmetic | narrow | `cursor.rs:432-450`, `shakenfist-spice-protocol/src/messages/common.rs:75` |
+| `NOTIFY` (cursor) | `message` (up to 64 KiB) | A `warn!`/`info!` and a `NotificationEntry` in the host's notification store, which step 2b found capped at 500 entries with a 30-second duplicate fold. Sanitised in the accessor, as phase 1 established | bounded | `shakenfist-spice-protocol/src/messages/common.rs:255-265`, used `cursor.rs:455` |
+| `NOTIFY` (cursor) | `what`, `severity`, `visibility` | `what` is stored on the entry's `NotificationSource::Spice` and rendered as a number; `severity_kind` maps every value with an Info default and picks a log level; `visibility_kind` returns an `Option` that sets a UI flag | narrow | `cursor.rs:454`, `:476-486`, `shakenfist-spice-protocol/src/messages/common.rs:234-245` |
+| unknown opcode, `_` arm (cursor) | whole payload | Stores nothing: a hex dump once per opcode, and the interned warn-once keys are capped per channel by `UNKNOWN_OPCODE_CAP_PER_CHANNEL`, so a server walking all 65536 opcodes cannot grow that set without limit. `OpcodeCounters` folds unnamed opcodes together | bounded | `cursor.rs:490-494`, `shakenfist-spice-protocol/src/logging.rs:169-184` |
+| `INIT` (inputs) | `keyboard_modifiers` (`u16`) | One `debug!` line. Not stored, not compared, not re-emitted; ryll's modifier state comes from the host keyboard. A body too short to hold the field logs the bare fact of the message, deliberately | narrow | `inputs.rs:561-570` |
+| `KEY_MODIFIERS` | `modifiers` (`u16`) | The same: one `log_detail` or one `debug!`, then discarded. All sixteen bits reach a log line and nothing else -- no channel state, no snapshot field (`recent_events` is pushed only from `handle_input_event`), no RDP or browser client | narrow | `inputs.rs:572-582`, ring pushes `:701`, `:726`, `:751`, `:842`, `:885` |
+| `MOUSE_MOTION_ACK` | (empty body) | Stores nothing from the wire, but it does move ryll's own accounting: `motion_count` saturating-subtracts the bunch size, the wedge detector resets, and `MotionRoundTrip::note_ack` refuses an ack for a bunch ryll has not sent (`acks >= sent / MOTION_ACK_BUNCH`), so an unsolicited flood cannot pop an empty queue, grow the pending ring or fabricate a round-trip figure. Its only effect is that ryll will send up to eight more pointer messages | narrow | `inputs.rs:583-595`, guard `:157-163`, throttle `:765` |
+| `SET_ACK` (inputs) | `generation`, `window` | Neither is stored: the arm logs both and replies ACK_SYNC with the generation echoed back. Unlike cursor and playback, this channel has no ack window and counts no messages against one, so nothing is sized or compared | narrow | `inputs.rs:596-613` |
+| `PING` (inputs) | `id`, `timestamp` | Copied into the PONG payload sent back to the same server | narrow | `inputs.rs:614-634`, `shakenfist-spice-protocol/src/messages/common.rs:75` |
+| `NOTIFY` (inputs) | `message` (up to 64 KiB) | As cursor's: sanitised in the accessor, then a log line and one capped notification entry | bounded | `shakenfist-spice-protocol/src/messages/common.rs:255-265`, used `inputs.rs:637` |
+| `NOTIFY` (inputs) | `what`, `severity`, `visibility` | As cursor's | narrow | `inputs.rs:636-682` |
+| unknown opcode, `_` arm (inputs) | whole payload | As cursor's: a capped hex dump once per opcode | bounded | `inputs.rs:684-688`, `shakenfist-spice-protocol/src/logging.rs:169-184` |
+| `SET_ACK` (playback) | `generation`, `window` | Both stored, and the arm resets `message_count` and `last_ack` to zero so the next window starts clean. The window's only use is the same comparison the cursor channel makes, deciding when to send an empty ACK | narrow | `playback.rs:1113-1116`, applied `:1097-1101` |
+| `PING` (playback) | `id`, `timestamp` | Copied into the PONG payload sent back to the same server | narrow | `playback.rs:1122-1132`, `shakenfist-spice-protocol/src/messages/common.rs:75` |
+| `NOTIFY` (playback) | `message` (up to 64 KiB) | As cursor's: sanitised in the accessor, then a log line and one capped notification entry | bounded | `shakenfist-spice-protocol/src/messages/common.rs:255-265`, used `playback.rs:1136` |
+| `NOTIFY` (playback) | `what`, `severity`, `visibility` | As cursor's | narrow | `playback.rs:1135-1167` |
+| `START` | `channels`, `frequency` | Settled by phase 1 and not re-litigated: `PlaybackStart::playable` refuses anything outside 1-8 channels and 4 kHz-384 kHz, the whole message is dropped rather than clamped, and the refusal is counted in `starts_refused` with a `warn_once!`. The distance it covers is the longest in the inventory: stored on the channel, read by `spawn_audio_thread`, carried onto a dedicated OS thread named "audio", and there sizing `cpal::StreamConfig.channels`, the `Resampler`'s channel count, and a `vec![0i16; ch]` rebuilt on every device callback on the platform's real-time audio thread, with `frequency` as the numerator of the resampling ratio | bounded | predicate `shakenfist-spice-protocol/src/messages/playback.rs:72-75`, applied `channels/playback.rs:1195-1209`, counter `:1196`; thread `:1494-1499`, `:487-500`; config `:619`, `:631`; callback `vec!` `:276`, `:295`; ratio `:224` |
+| `START` | `format` (`u16`) | Settled as `narrow` by decision 4 of this plan, which the row cites rather than re-deriving. The survey established that it is read once, at `channels/playback.rs:1211`, and used only in the `info!` on the next line: the decoder comes from `MODE`, and the RAW path is S16-LE by construction. The behaviour question -- a server declaring a non-S16 format and sending RAW data renders noise rather than being refused -- is audio correctness, and goes to the master plan's *Future work* | narrow | `channels/playback.rs:1211-1217`; decision 4 above; `pcm_bytes_to_i16` `:308-314` |
+| `START` | `time` (`u32`) | Copied into `PlaybackSessionInfo.mm_time_at_start` for the snapshot and into one `info!`. No consumer differences it, divides by it or waits on it | narrow | `playback.rs:1213`, `:1220-1226` |
+| `START` | `channels` into the Opus decoder | `OpusDecoder::new(48000, channels)` and then `vec![0i16; MAX_FRAME_SIZE_48K * ch]` per packet, which is 5760 samples a channel. `playable` holds the count to 8, and the decoder crate itself refuses anything but 1 or 2, so 3 to 8 leaves `opus_decoder` at `None` and every Opus `DATA` is counted as a decode failure -- the outcome `MAX_CHANNELS`' own comment predicts | bounded | `playback.rs:1230-1242`, `:1413`; refusal `.cargo-cache/registry/src/index.crates.io-1949cf8c6b5b557f/opus-decoder-0.1.1/src/lib.rs:292`; comment `shakenfist-spice-protocol/src/messages/playback.rs:43-47` |
+| `MODE` | `mode` (`u16`) | The selector of the whole data path, stored into channel state with no check: `RAW` picks `pcm_bytes_to_i16`, `OPUS` picks the decoder and the pre-decode sink tap, and every other value falls to a drop. It also reaches `codec_from_mode`'s `Other(u16)` in the snapshot and `PlaybackFormat.mode`, which the RDP relay publishes and only `debug!`s. Nothing is sized, divided or indexed by it, and the one way a `u16` could have cost something is already closed in the arm: the unsupported-mode `warn_once!` uses a fixed key behind a `bool`, with a comment saying a key per mode value would let a server intern one key and write one `--pedantic` report for each of 65536 values | narrow | stored `playback.rs:1251`, used `:1277`, `:1288`; fixed key and its reasoning `:1326-1338`; `codec_from_mode` `:1680-1686`; `PlaybackFormat` `:1463-1469` |
+| `MODE` | `time` (`u32`) | Nothing: parsed and never read, as the arm's own comment says | narrow | `playback.rs:1249-1250`, field `shakenfist-spice-protocol/src/messages/playback.rs:105` |
+| `MODE` | the mid-session mode change itself | Re-announces the stream to the sink as a fresh `on_start` carrying the new `PlaybackFormat`, one call per message, and refreshes the session's codec in the snapshot. No state grows with the number of changes | narrow | `playback.rs:1256-1263` |
+| `DATA` | `time` (`u32`) | Nothing: samples play in arrival order and the field is never read, as the arm's comment says | narrow | `playback.rs:1267`, field `shakenfist-spice-protocol/src/messages/playback.rs:140` |
+| `DATA` | `data` length, RAW path | `pcm_bytes_to_i16`'s `reserve(len / 2)` sizes `raw_samples`, which is bounded only by the framing cap `MAX_MESSAGE_BODY` -- about 257 MiB, the display channel's uncompressed-pixmap budget, some thousands of times any legitimate audio packet. The buffer is deliberately reused across packets and `clear()` keeps its capacity, so one oversized packet leaves that allocation resident on the channel for the rest of the session. What consumes it is a fixed 192,000-slot ring that counts and drops the overflow, so the samples do not accumulate beyond it | bounded | cap `shakenfist-spice-renderer/src/channels/mod.rs:59`, applied `playback.rs:1075`; conversion `:308-314`; reuse `:1279-1287`; ring `:33`, `:1491` |
+| `DATA` | `data` length, Opus path | The decode output buffer is `5760 * channels` whatever the input length, so no payload size scales the allocation: an oversized "packet" is simply rejected by the decoder and counted in `data_packets_decode_failed` | bounded | `playback.rs:1410-1432` |
+| `DATA` | `data` bytes across the RDP and WebRTC gateways | Held under decision 6: reported to the operator in this step's hand-back and not described here. Issue #692 is the filed half of it and belongs to phase 4 | open | `playback.rs:1291-1294` |
+| `DATA` | `samples_in_packet` (from the TOC byte) across the RDP and WebRTC gateways | Held under decision 6: reported to the operator in this step's hand-back and not described here | open | `playback.rs:1292`, derived `:331-350` |
+| `DATA` | `data[0]`, `data[1]` as read by `samples_per_frame_48k` | The Opus TOC byte, read before any decode. Every shift is by `(toc >> 3) & 0x03`, so at most 3; the code-3 frame count is `packet[1] & 0x3F`, so at most 63; and the product is `saturating_mul`'d and `min`'d into a `u32`. An empty or short packet returns the 960 default rather than indexing. Locally the result reaches only the sink call | narrow | `playback.rs:331-373` |
+| `DATA` | decoded or converted samples into local output | `push_local_output` pushes sample by sample into the fixed-size ring and bumps `ring_overflow_count` for each one the ring refuses, so a fast server loses samples rather than growing a buffer | narrow | `playback.rs:1392-1405` |
+| `STOP` | (empty body) | Stores nothing from the wire: takes the session, stops the audio thread, drops the Opus decoder, and passes `on_stop` to a sink only if a stream was actually running, so a STOP flood costs one join of a thread that is already gone | narrow | `playback.rs:1342-1356` |
+| `VOLUME` | `volumes` (a `u8` count, then that many `u16`s) | Settled, and both halves confirmed against the code. The count is a `u8`, so at most 255, and `check_count` refuses one the body cannot hold before the `Vec::with_capacity`. The vector is stored in `last_volume_per_channel` and cloned into the snapshot for the control socket and bug reports -- and that is all it reaches: the arm never touches `VolumeControl`, whose only `set_volume` caller outside tests is the GUI's stats bar, and whose setter stores `v.min(100)` so `effective_volume` is 0.0 to 1.0 by construction | bounded | parse `shakenfist-spice-protocol/src/messages/playback.rs:248-250`; stored `channels/playback.rs:1360-1363`, snapshot `:1657`; clamp `channels/volume.rs:32`, `:44-49`; only setter `ryll/src/app/ui/stats_bar.rs:190` |
+| `MUTE` | `mute` | A `u8 != 0` at the parser, stored in `last_mute` and rendered in the snapshot, never applied: muting local output is `VolumeControl::set_muted`, which only the GUI calls | narrow | `shakenfist-spice-protocol/src/messages/playback.rs:292`, stored `channels/playback.rs:1366-1369`, snapshot `:1658`, only setter `ryll/src/app/ui/stats_bar.rs:182` |
+| `LATENCY` | `latency_ms` (`u32`) | Stored in `last_latency_ms` and copied into the snapshot as a number. Nothing buffers by it, sleeps on it or divides by it: ryll does not implement the latency hint, and spice-server has not sent the message since 0.16.0 | narrow | `channels/playback.rs:1372-1376`, `:1659`, field `shakenfist-spice-protocol/src/messages/playback.rs:306` |
+| unknown opcode, `_` arm (playback) | whole payload | As cursor's: a capped hex dump once per opcode, with unnamed opcodes folded together in the counters | bounded | `playback.rs:1378-1381`, `shakenfist-spice-protocol/src/logging.rs:169-184` |
