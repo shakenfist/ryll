@@ -146,14 +146,18 @@ line separators too.*. `docs/spice-protocol.md:916-921` and
 row was behind, and it now says so.
 
 **Sizing, which is why the step split is what it is.** The
-renderer dispatches server messages in 79 arms across seven channels
-in roughly 19,500 lines of `channels/` code -- `display` 29 arms
+renderer dispatches server messages in 82 arms across seven channels
+in roughly 19,500 lines of `channels/` code -- `display` 31 arms
 in 6,347 lines, `main` 13 in 3,929 (plus about 20 `vd_agent`
 sub-messages inside `AGENT_DATA`), `cursor` 11, `playback` 10,
-`inputs` 6, `usbredir` 5, `webdav` 5. Three of those arms match
+`inputs` 6, `webdav` 6, `usbredir` 5. Three of those arms match
 two message verbs each (`INVAL_PALETTE | INVAL_ALL_PALETTES` and
 `STREAM_DATA | STREAM_DATA_SIZED` in display, `port_server::INIT
-| EVENT` in webdav), so 79 arms cover 82 message types. That is too much for one
+| EVENT` in webdav), so 82 arms cover 85 message verbs. These
+numbers were wrong when this plan was written -- 79 and 82 -- for
+the reason step 2a found: the counting pattern below originally
+required ` =>` directly after one verb, which no two-verb arm can
+match. Corrected here and in the *Definition of done*. That is too much for one
 sub-agent to hold at once and too interleaved to split by message
 type, so the split is by channel, weighted so the two large
 channels get a step each.
@@ -318,7 +322,7 @@ actionable where "unchecked `u32`" is not.
 
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
-| 2a | high | opus | none | Inventory the `display` channel's server-chosen values. Read `shakenfist-spice-renderer/src/channels/display.rs` (6,347 lines, 29 server message arms), `shakenfist-spice-renderer/src/surface_mirror.rs`, and `shakenfist-spice-renderer/src/display/` including `clip.rs`. For every arm, list each wire field that is stored into channel state or used to size, divide, index or allocate, and give it a verdict per decision 2 with a `file:line`. The existing bounds to verify are *applied* and not merely defined: `MAX_SURFACE_PIXELS` and `MAX_SURFACE_DIMENSION`, `MAX_SURFACE_ID` and `MAX_TOTAL_SURFACE_PIXELS` (`surface_mirror.rs:33,42`), `MAX_CLIP_RECTS` (`display/clip.rs:41`), and `MAX_CONCURRENT_STREAMS` with its `streams_rejected_total` counter (`display.rs:1792-1808`) -- note that last one bounds the *count* of streams, not any stream's geometry, so stream and clip geometry is a separate question from it. Pay particular attention to `STREAM_CREATE`, `STREAM_CLIP`, `STREAM_DATA_SIZED`, `SURFACE_CREATE`, `MONITORS_CONFIG` and `INVALIDATE_LIST`, and to the stream id and surface id used as map keys. Fill the "how far from here" column per decision 8. Append one `### Display` section to the inventory in `docs/plans/PLAN-untrusted-value-sweep-phase-02-inventory.md`. **Change no code**, not even an obvious one-line bound -- phase 3 owns every fix. Read `STYLEGUIDE.md`'s "Server-chosen values" section first; it is the convention the verdicts are measured against |
+| 2a | high | opus | none | Inventory the `display` channel's server-chosen values. Read `shakenfist-spice-renderer/src/channels/display.rs` (6,347 lines, 31 server message arms covering 33 verbs), `shakenfist-spice-renderer/src/surface_mirror.rs`, and `shakenfist-spice-renderer/src/display/` including `clip.rs`. For every arm, list each wire field that is stored into channel state or used to size, divide, index or allocate, and give it a verdict per decision 2 with a `file:line`. The existing bounds to verify are *applied* and not merely defined: `MAX_SURFACE_PIXELS` and `MAX_SURFACE_DIMENSION`, `MAX_SURFACE_ID` and `MAX_TOTAL_SURFACE_PIXELS` (`surface_mirror.rs:33,42`), `MAX_CLIP_RECTS` (`display/clip.rs:41`), and `MAX_CONCURRENT_STREAMS` with its `streams_rejected_total` counter (`display.rs:1792-1808`) -- note that last one bounds the *count* of streams, not any stream's geometry, so stream and clip geometry is a separate question from it. Pay particular attention to `STREAM_CREATE`, `STREAM_CLIP`, `STREAM_DATA_SIZED`, `SURFACE_CREATE`, `MONITORS_CONFIG` and `INVALIDATE_LIST`, and to the stream id and surface id used as map keys. Fill the "how far from here" column per decision 8. Append one `### Display` section to the inventory in `docs/plans/PLAN-untrusted-value-sweep-phase-02-inventory.md`. **Change no code**, not even an obvious one-line bound -- phase 3 owns every fix. Read `STYLEGUIDE.md`'s "Server-chosen values" section first; it is the convention the verdicts are measured against |
 | 2b | high | opus | none | Inventory the `main` channel and the `vd_agent` messages tunnelled through it. Read `shakenfist-spice-renderer/src/channels/main_channel.rs` (3,929 lines, 13 server arms), `shakenfist-spice-renderer/src/channels/agent_queue.rs`, `shakenfist-spice-protocol/src/messages/main.rs`, `vd_agent.rs` and `agent_stream.rs`. Cover `INIT` (the agent token count, the multimedia time, the display sizes), `CHANNELS_LIST`, `MOUSE_MODE`, `MULTI_MEDIA_TIME`, `AGENT_CONNECTED_TOKENS`, `AGENT_TOKEN`, `AGENT_DATA` and `DISCONNECTING`, then every `VD_AGENT_*` sub-message inside `AGENT_DATA`: `MONITORS_CONFIG` (monitor count and per-monitor geometry), `ANNOUNCE_CAPABILITIES`, `CLIPBOARD`, `CLIPBOARD_GRAB`, `CLIPBOARD_REQUEST`, `REPLY`, `ERROR`. Known bounds to verify are applied: `MAX_CLIPBOARD_DATA_SIZE` (100 MiB) and `MAX_AGENT_MESSAGE_SIZE` at `shakenfist-spice-protocol/src/messages/agent_stream.rs:46-53`, and `VD_AGENT_MAX_DATA_SIZE`. Two specific questions to resolve and record: (i) does the agent token accounting let a server-chosen token count drive an unbounded queue in `agent_queue.rs`; (ii) is the notification store in `ryll/src/notifications.rs` capped, given `main_channel.rs:1227-1250` pushes one `NotificationEntry` per `NOTIFY` with no limit visible at the push site -- decision 5 says the store is in scope even though the log volume is not. The guest clipboard at `main_channel.rs:2105` is held by the master plan's open question 4: record it as a row with that pointer and do not design anything. Append one `### Main and vd_agent` section. **Change no code** |
 | 2c | medium | opus | none | Inventory `cursor`, `inputs` and the rest of `playback`. Read `shakenfist-spice-renderer/src/channels/cursor.rs` (11 arms), `inputs.rs` (6 arms) and `playback.rs` (10 arms), plus `shakenfist-spice-protocol/src/messages/cursor.rs`, `inputs.rs` and `playback.rs`. For cursor, the interesting arms are `INIT`, `SET`, `MOVE`, `TRAIL`, `INVALIDATE_ONE` and the cursor cache: a server-chosen cache index and a server-chosen cursor width, height and hotspot all reach an allocation or an index. For inputs, `INIT` and `KEY_MODIFIERS`. For playback, everything phase 1 did not do: `MODE`, `LATENCY`, `VOLUME`, `MUTE`, `STOP`, and the `DATA` arm's own fields. Three things are already settled and must be recorded as such rather than re-litigated: `START`'s channel count and frequency are `bounded` by `PlaybackStart::playable` (`shakenfist-spice-protocol/src/messages/playback.rs:72-75`); `format` is `narrow` for the reasons in decision 4 of this plan, which the row should cite; and `PLAYBACK_VOLUME` is recorded for bug reports and never applied, with ryll's own `VolumeControl` clamping to 0-100 -- confirm both halves of that in `channels/volume.rs` and record it, because the master plan asserts it. Append one `### Cursor, inputs and playback` section. **Change no code** |
 | 2d | high | opus | none | Inventory `usbredir`, `webdav`, the message verbs they carry, the arms every channel shares, and the link handshake. Read `shakenfist-spice-renderer/src/channels/usbredir.rs` and `webdav.rs`, `shakenfist-spice-renderer/src/webdav/`, the `shakenfist-spice-usbredir` crate, and `shakenfist-spice-protocol/src/link.rs`. Note before you start: there is no `port` or `spicevmc` channel in ryll -- `session.rs:1310-1313` links `Port`, `Record`, `Tunnel` and `Smartcard` as `Skip("not supported")`, so `spicevmc_server::DATA`/`COMPRESSED_DATA` and `port_server::INIT`/`EVENT` are arms of these two channels and nothing else. Cover: the LZ4 decompression of `COMPRESSED_DATA` (a server-chosen uncompressed size is the classic decompression bomb -- find the cap or report its absence), the usbredir device and endpoint indices that select into ryll's device tables, the usbredir hello version string (already sanitised at `channels/usbredir.rs:1126`), and webdav's HTTP framing. Then the arms every channel shares: `PING` (id and timestamp), `SET_ACK` (generation and window -- a server-chosen ack window that sizes anything is a row), `NOTIFY` (one row, pointing at phase 1), and `DISCONNECTING`. Then the link handshake in `link.rs`: `num_common_caps`, `num_channel_caps` and `caps_offset` are read at `link.rs:287-302` and bounded by `MAX_CAP_WORDS` -- verify that and the `sub_reader` offset arithmetic. Append one `### usbredir, webdav, shared arms and the handshake` section. **Change no code** |
@@ -368,27 +372,42 @@ actionable where "unchecked `u32`" is not.
   channel's row group accounts for that many arms:
 
   ```
+  P='^\s+[a-z_]+_server::[A-Z_0-9]+( \| [a-z_]+_server::[A-Z_0-9]+)* =>'
   for f in main_channel display cursor inputs playback usbredir webdav; do
       printf '%s: ' "$f"
-      grep -cE '^\s+[a-z_]+_server::[A-Z_0-9]+ =>' \
-          shakenfist-spice-renderer/src/channels/$f.rs
+      grep -cE "$P" shakenfist-spice-renderer/src/channels/$f.rs
   done
   ```
 
-  Measured on `cc7c7f6` that is main 13, display 29, cursor 11,
-  inputs 6, playback 10, usbredir 5, webdav 5: 79 arms covering 82
-  message verbs, because three arms match two verbs each. If the
-  count has moved when the phase runs, the new count is what must
-  be accounted for, and the inventory says so.
+  The alternation in that pattern is load-bearing: without it the
+  two-verb arms are missed, which is how this plan's first draft
+  came to understate display by two arms. Measured on `cc7c7f6`
+  the counts are main 13, display 31, cursor 11, inputs 6,
+  playback 10, webdav 6, usbredir 5: 82 arms covering 85 message
+  verbs, because three arms match two verbs each. If the count has
+  moved when the phase runs, the new count is what must be
+  accounted for, and the inventory says so.
 * Every row has a verdict from exactly the vocabulary in decision
   2, and a citation of the form `path:line`. This command prints
   nothing:
 
   ```
-  awk -F'|' '/^\| / && NF > 3 && $0 !~ /Channel *\|/ && $0 !~ /^\|[- ]*\|/ \
-      { if ($0 !~ /(bounded|narrow|open)/ || $0 !~ /[a-z_/.]+\.rs:[0-9]+/) print }' \
+  awk '/^### /{ins=1} /^## /{ins=0}
+       ins && /^\| / && $0 !~ /^\| *Message *\|/ && $0 !~ /^\|[-: ]*\|[-: |]*$/ {
+           n++
+           if ($0 !~ /\| (bounded|narrow|open) \|/ ||
+               $0 !~ /[A-Za-z0-9_\/.-]+\.(rs|md|toml|yaml|sh):[0-9]+/) {
+               bad++; print "BAD: " substr($0, 1, 120)
+           }
+       }
+       END { printf "rows=%d bad=%d\n", n, bad }' \
       docs/plans/PLAN-untrusted-value-sweep-phase-02-inventory.md
   ```
+
+  It must print `bad=0`. The guard on `## ` is what keeps the step
+  table and this file's own prose out of the count; an earlier
+  spelling of this check matched the step table and reported five
+  false positives.
 * No row's verdict cell is `narrow` with nothing but a type name
   as its justification. Checked by reading, on three rows per
   step, against the cited lines.
@@ -423,6 +442,63 @@ actionable where "unchecked `u32`" is not.
   phase. It is run once at the end anyway, to prove the tree is
   the tree.
 
+## Execution notes
+
+**2026-11-28 (+1100).** Back brief answered before any step ran:
+decision 6 (hold a gateway row) and decision 3 (invisible
+characters stay passed) both stand as planned. Steps run in
+`../ryll-wt-untrusted-p02` on branch
+`untrusted-value-sweep-phase-02-inventory`, sequentially.
+
+* **Step 2a** (Opus 5, high effort) inventoried `display` in 81
+  rows. The management session reproduced its GLZ finding against
+  the tree, re-ran both done-criteria commands, and spot-checked
+  four `narrow` rows (`SURFACE_CREATE.flags`, `DRAW_ROP3`,
+  `INVALIDATE_LIST`'s entry count and `STREAM_DESTROY.id`) against
+  their cited lines. All four hold.
+
+* **Two counting errors in this plan were the step's finding, not
+  its mistake.** The arm-count command in the brief and in the
+  *Definition of done* required ` =>` immediately after a single
+  verb, so it could not match a two-verb arm. The real counts are
+  82 arms over 85 verbs, not 79 over 82, and display is 31 arms
+  over 33 verbs rather than 29. The command, the counts and the
+  step 2a brief are corrected above. The `awk` citation check was
+  wrong in the same way -- it matched the step table and reported
+  five false positives -- and is replaced by one that prints
+  `rows=81 bad=0`.
+
+* **One verdict was changed in review, from `bounded` to
+  `open`:** `STREAM_ACTIVATE_REPORT`'s `max_window_size`. The step
+  called it `bounded` and said in the same cell that a window of 1
+  still means one report per frame; that is the definition of
+  `open` under decision 2, and the clamp's own comment
+  (`display.rs:135-141`) says preventing exactly that behaviour is
+  why the clamp exists. Substituting 5 for zero is off by one
+  against its stated purpose. Display therefore ends at 32
+  `bounded`, 47 `narrow`, 2 `open`.
+
+* **The GLZ cross-reference row is the serious one, and it is
+  reachable today.** A never-inserted `source_id` has no tombstone,
+  so it falls to a 100 ms wait *per reference*
+  (`shakenfist-spice-compression/src/glz.rs:508-545`), awaited
+  inline on the display channel's own task
+  (`display.rs:2624`). `skip_unsatisfied_reference` advances the
+  output index by `length * 4`, so a stream of minimum-length
+  references stalls the channel for hours on one image, and
+  `was_evicted` is true only for ids the cap dropped after an
+  insert. Its fix is not shaped like a message refusal -- it is a
+  tombstone or a dictionary-membership check in the decompressor,
+  not a predicate on a message type -- so whether it belongs in
+  phase 3 or in an issue of its own is a question for the gate
+  before step 2f.
+
+* **Two incidental correctness gaps**, recorded by the step and
+  neither a boundary problem: `STREAM_CLIP` is parsed and
+  discarded, so a stream's clip is never applied, and several
+  `STREAM_CREATE` and `STREAM_DATA_SIZED` fields are parsed and
+  never read. Out of scope for this plan; candidates for issues.
+
 ## Back brief
 
 Before executing any step of this plan, back brief the operator on
@@ -448,3 +524,142 @@ Two things worth confirming before step 2a starts:
   accepted as the answer to the master plan's question, rather
   than something to revisit once the inventory shows how much
   text actually reaches a human.
+
+### Display
+
+Measured on `develop` at `cc7c7f6`, the base of this phase's branch;
+no code is changed by this step.
+
+**Arm count.** The command in this step's brief prints 29, but that
+grep matches only arms whose pattern is a single verb. It cannot
+match either of the two-verb arms, because the alternation puts
+` |` where the pattern needs ` =>`:
+
+```
+display_server::INVAL_PALETTE | display_server::INVAL_ALL_PALETTES => {
+display_server::STREAM_DATA | display_server::STREAM_DATA_SIZED => {
+```
+
+at `display.rs:1741` and `display.rs:1915`. The dispatch therefore
+has **31 arms covering 33 message verbs**, plus the `_`
+unknown-opcode arm, and all 31 are accounted for below. Widening
+the alternation in the pattern prints 31:
+
+```
+grep -cE '^\s+[a-z_]+_server::[A-Z_0-9]+( \| [a-z_]+_server::[A-Z_0-9]+)* =>' \
+    shakenfist-spice-renderer/src/channels/display.rs
+```
+
+**Gateway rows (decision 6): none.** No display wire value is
+re-emitted to an RDP or WebRTC client. Both gateways read pixels
+from the surface mirror and re-encode them, and the RDP desktop
+size is derived from the mirror's already-clamped surface
+(`shakenfist-spice-rdp/src/display.rs:694-715`), so nothing the
+display channel parses crosses the boundary unvalidated. Zero rows
+are held.
+
+**The four named bounds are applied, not merely defined.**
+`MAX_SURFACE_ID` and `MAX_TOTAL_SURFACE_PIXELS` are applied in
+`refusal` (`surface_mirror.rs:454` and `:458`), which both
+`SurfaceMirror::admits` (`:322`) and `SurfaceLedger::admit`
+(`:541`) call before `DisplaySurface::new` allocates.
+`MAX_SURFACE_DIMENSION` and `MAX_SURFACE_PIXELS` are applied in
+`DisplaySurface::clamped_size` (`display/surface.rs:54` and `:61`),
+called from `new` at `:70` before the pixel `Vec` is built at
+`:87`. `MAX_CLIP_RECTS` is applied twice in `clip_area`, on the
+distinct rectangles at `display/clip.rs:82` and on their union at
+`:169`, before any draw is emitted. `MAX_CONCURRENT_STREAMS` is
+applied at `display.rs:1791`, before `video::for_stream` builds a
+decoder, with `streams_rejected_total` at `:1792`.
+
+As the brief warns, `MAX_CONCURRENT_STREAMS` says nothing about
+geometry, and stream geometry turns out not to need it: a stream's
+`dest` rect is bounded where it lands, by `crop_frame_to_dest`'s
+`min` (`display.rs:484-485`) and by the mirror's clamps. The real
+gap in the stream path is that `STREAM_CLIP` is parsed and
+discarded, so a stream's clip is never applied at all — a
+correctness gap, not a boundary one.
+
+| Message | Field | What it reaches | Verdict | Evidence |
+|---------|-------|-----------------|---------|----------|
+| `SURFACE_CREATE` | `surface_id` | Two hops: the `SurfaceCreated` event key, and from there a `HashMap` key in the mirror and the ledger, one task away over the event bus. Refused at or above 1024 before any surface is inserted | bounded | `surface_mirror.rs:454`, reached from `display.rs:1450-1489` |
+| `SURFACE_CREATE` | `width`, `height` | Same two hops, then `DisplaySurface::new`'s pixel `Vec`. Each side is capped to 16384 and the height again so the surface stays within 64 Mi pixels, and the create is refused outright if it would take the mirror past twice that across all surfaces | bounded | `display/surface.rs:54`, `:61`; `surface_mirror.rs:458` |
+| `SURFACE_CREATE` | `width`, `height` (second use) | Also published raw, unclamped, to `PrimarySurfaceSize` for channel 0 surface 0, where the main channel compares them with the size ryll asked the guest for and logs them. No arithmetic, no allocation | narrow | `display.rs:1472`, consumed at `main_channel.rs:1690` and `:1765` |
+| `SURFACE_CREATE` | `format` | One `info!` and one verbose `log_detail`. ryll decodes only 32-bit surfaces and never reads this field again, so no value selects a code path | narrow | `display.rs:1452-1468` |
+| `SURFACE_CREATE` | `flags` | As `format`: logged and nowhere else, so the PRIMARY bit does not select anything | narrow | `display.rs:1452-1468` |
+| `SURFACE_DESTROY` | `surface_id` | One hop to a `SurfaceDestroyed` event, then a `HashMap::remove` key in the mirror and the ledger. An id not held reports `UnknownSurface`; a remove cannot allocate or index | narrow | `display.rs:1486-1502`, `surface_mirror.rs:147` |
+| `COPY_BITS`, `DRAW_FILL`, `DRAW_OPAQUE`, `DRAW_COPY`, `DRAW_BLEND`, `DRAW_BLACKNESS`, `DRAW_WHITENESS`, `DRAW_INVERS`, `DRAW_TRANSPARENT`, `DRAW_ALPHA_BLEND` (shared `DrawBase`) | `surface_id` | Carried on every draw event to the mirror, one task away. The non-image draws (`FillRect`, `CopyBits`, `Invert`) only look the key up and report `UnknownSurface` on a miss; `ImageReady` is the one variant that may auto-create, and that path goes through the same id refusal | bounded | `surface_mirror.rs:176-184` and `:454`; miss paths at `surface_mirror.rs:265`, `:286`, `:300` |
+| the same ten arms (shared `DrawBase`) | `bbox` (four `i32` edges, read as `u32`) | The draw's destination rect: used as `dest` for the clip reduction in the same function, then clamped to the surface inside the mirror's op. Every edge is re-derived against the surface's own size before a pixel is touched | bounded | `display.rs:442-449` (`ltrb`), `display/clip.rs:108-119`, `display/surface.rs:108`, `:458` |
+| the same ten arms (shared `DrawBase`) | `clip.clip_type`, `clip.rects` (`u32` count then 16 bytes each) | The rect list is bounded at parse time against the bytes left in the body, then reduced to at most 1024 disjoint rectangles inside the destination, or the whole draw is skipped as too complex. A million duplicate full-size rects cost one entry | bounded | parse bound `shakenfist-spice-protocol/src/messages/display.rs:92`; applied `display/clip.rs:82`, `:169`; skip at `display.rs:551-566` |
+| `COPY_BITS` | `src_pos.x`, `src_pos.y` (`i32`) | Negatives clamp to 0 at the decoder, then the source rect is shrunk edge by edge against the surface before `copy_subrect` reads a byte | bounded | `display.rs:652-653`, applied `display/surface.rs:213-250` |
+| `DRAW_FILL` | `rop_descriptor` | A `match` against `OP_PUT`; anything else is a `warn_once!` and a skip | narrow | `display.rs:581-585`, `:3094-3100` |
+| `DRAW_FILL` | `brush` colour (`u32`) | Three bytes become the RGBA the mirror fills with; the fourth is forced to 0xff. No value sizes or indexes anything | narrow | `display.rs:587-600` |
+| `DRAW_FILL` | `mask.flags`, `mask.bitmap_offset` | Only tested for non-zero, to fire a `warn_once!` saying the fill is painted unmasked. The mask bitmap is never read | narrow | `display.rs:593`, `:3117-3123` |
+| `DRAW_OPAQUE` | `rop_descriptor` | As `DRAW_FILL`'s: matched against `OP_PUT`, else skipped | narrow | `display.rs:3260-3268` |
+| `DRAW_OPAQUE`, `DRAW_TRANSPARENT`, `DRAW_ALPHA_BLEND` | `src_bitmap` offset (`u32`) | Used as an index into the message body one function away, to find the `ImageDescriptor`. Refused unless the descriptor's 18 bytes fit within the body from that offset, so the slice that follows is in range | bounded | `display.rs:2416-2420` |
+| `DRAW_OPAQUE`, `DRAW_TRANSPARENT`, `DRAW_ALPHA_BLEND` | `src_area` edges | The crop rect applied to the decoded image two functions away. Each edge is clamped to the decoded image's own width and height before any copy | bounded | `display.rs:2991-3010` |
+| `DRAW_COPY`, `DRAW_BLEND` | `src_bitmap` offset (`u32`) | Resolved by the protocol crate into a sub-reader over the body, bounded by the next pointer or the body's end; a pointer into the fixed fields is refused by name | bounded | `shakenfist-spice-protocol/src/messages/display.rs:831-846`, called from `display.rs:2351` |
+| `DRAW_COPY`, `DRAW_BLEND` | `src_area` edges | As the other image arms': the crop is clamped to the decoded image | bounded | `display.rs:2991-3010` |
+| `DRAW_COPY`, `DRAW_BLEND` | `scale_mode`, `mask.flags`, `mask.pos`, `mask.bitmap_offset` | Parsed through and used only in a verbose `debug!`. ryll does not scale and does not read the mask bitmap, so no value picks a path | narrow | `display.rs:2317-2331` |
+| `DRAW_BLEND` | `rop_descriptor` | Matched against `OP_PUT`, else a `warn_once!` and a skip | narrow | `display.rs:684-690`, `:3296-3304` |
+| `DRAW_BLACKNESS` | `mask.flags`, `mask.bitmap_offset` | Non-zero only fires a `warn_once!`; the colour is ryll's constant black | narrow | `display.rs:625-631`, `:3154-3159` |
+| `DRAW_WHITENESS` | `mask.flags`, `mask.bitmap_offset` | As `DRAW_BLACKNESS`, with ryll's constant white | narrow | `display.rs:625-631`, `:3191-3199` |
+| `DRAW_INVERS` | `mask.flags`, `mask.bitmap_offset` | As `DRAW_BLACKNESS`; the arm carries no colour at all | narrow | `display.rs:625-631`, `:3209-3215` |
+| `DRAW_TRANSPARENT` | `src_color` (`u32`) | Becomes the chroma key the mirror compares each source pixel's RGB against. A comparand, never an index | narrow | `display.rs:756-797`, `display/surface.rs:329-392` |
+| `DRAW_ALPHA_BLEND` | `alpha` (`u8`) | A per-pixel multiplier in the mirror's blend, one task away. Zero is short-circuited to a skip; every other value is arithmetic on bytes | narrow | `display.rs:3343-3345`, `display/surface.rs:393-456` |
+| `DRAW_ALPHA_BLEND` | `alpha_flags` (`u16`) | Non-zero only fires a `warn_once!` saying the flags are ignored | narrow | `display.rs:3356-3362` |
+| `DRAW_ROP3` | whole payload | Unimplemented: a `warn_once!` and a 64-byte hex dump, once per opcode per session. Nothing is parsed or stored | narrow | `display.rs:1544-1550`, `shakenfist-spice-protocol/src/logging.rs:196` |
+| `DRAW_STROKE` | whole payload | As `DRAW_ROP3`: warn once, dump 64 bytes, store nothing | narrow | `display.rs:1552-1558` |
+| `DRAW_TEXT` | whole payload | As `DRAW_ROP3`: warn once, dump 64 bytes, store nothing | narrow | `display.rs:1560-1566` |
+| `DRAW_COMPOSITE` | whole payload | As `DRAW_ROP3`: warn once, dump 64 bytes, store nothing | narrow | `display.rs:1568-1574` |
+| Shared image path (`DRAW_COPY`, `DRAW_BLEND`, `DRAW_OPAQUE`, `DRAW_TRANSPARENT`, `DRAW_ALPHA_BLEND`) | `ImageDescriptor.width`, `.height` | The pixel budget for every decoder, two functions from the arm. `limits::rgba_len` refuses the pair before the pixmap allocation, the GLZ inflate limit, the LZ4 and QUIC decodes, and the cached-image fit check, and `DecompressedImage::new` re-checks the buffer against them | bounded | `display.rs:2525` (pixmap), `:395` (zlib-GLZ limit), `:2781` (from-cache fit), `shakenfist-spice-compression/src/glz.rs:327`, `limits.rs:50-56` |
+| Shared image path | `ImageDescriptor.image_type` | `ImageType::from_u8` then a `match` with a `None` arm that warns once; six of the thirteen types are deliberately unimplemented and warn | narrow | `display.rs:2460`, `:2895-2901` |
+| Shared image path | `ImageDescriptor.image_id` (`u64`) | A key in the image cache and, for GLZ, in the shared dictionary, which outlive the message and are read by the other display channels. Both are byte-bounded LRUs, so an unbounded spread of ids evicts rather than grows | bounded | `display.rs:2960-2983`, `image_cache.rs:36-40`, `shakenfist-spice-compression/src/glz.rs:109-140` |
+| Shared image path | `ImageDescriptor.flags` | Two bits (`CACHE_ME`, `CACHE_REPLACE_ME`) tested to decide whether to insert into the cache; the rest are logged | narrow | `display.rs:2979-2983` |
+| Shared image path, `Pixmap` | `BitmapHeader.format` | Refused unless 32-bit BGRX or RGBA, before any row is read | bounded | `display.rs:2507-2514` |
+| Shared image path, `Pixmap` | `BitmapHeader.stride` | The row pitch for the de-swizzle loop. `stride * height` must not overflow and must fit the pixel data, and `width * 4` must fit the stride, so each row slice is in range | bounded | `display.rs:2536`, `:2550-2552`, `:2571-2580` |
+| Shared image path, `Pixmap` | `BitmapHeader.flags` (`TOP_DOWN`) | One bit, read as a bool that picks the row order; both orders stay inside the checked buffer | narrow | `display.rs:2497`, `:2575-2579` |
+| Shared image path, `ZLIB_GLZ_RGB` | `glz_data_size` | The exact inflated length of the inner GLZ stream, and the bound the inflate is taken to. Refused if it exceeds the RGBA size the descriptor's dimensions allow plus a quarter, so a zlib bomb cannot inflate past that | bounded | `display.rs:395-396`, `:406` (`take(declared + 1)`) |
+| Shared image path, `ZLIB_GLZ_RGB` | `compressed_size` | Only narrows the slice handed to the inflater, with a `min` against the bytes actually present | bounded | `display.rs:2670-2672` |
+| Shared image path, `GLZ_RGB` and `ZLIB_GLZ_RGB` | GLZ header `width`, `height` | The output buffer's size, inside the compression crate. `rgba_len` refuses the pair before the `vec![0u8; output_size]` | bounded | `shakenfist-spice-compression/src/glz.rs:327-334` |
+| Shared image path, `GLZ_RGB` and `ZLIB_GLZ_RGB` | GLZ header `image_id` | The dictionary key the image is inserted under, and the base from which every cross-image reference's source id is computed. Byte-bounded LRU | bounded | `display.rs:2960`, `shakenfist-spice-compression/src/glz.rs:313-314` |
+| Shared image path, `GLZ_RGB` and `ZLIB_GLZ_RGB` | GLZ header `win_head_dist` | The eviction floor: entries older than `image_id - win_head_dist` are dropped. A zero means no eviction, but the dictionary's byte cap still bounds it | bounded | `display.rs:2965-2976`, `shakenfist-spice-compression/src/glz.rs:109-140` |
+| Shared image path, `GLZ_RGB` and `ZLIB_GLZ_RGB` | GLZ stream `image_dist` (cross-image reference distance) | **Open.** `source_id = image_id - image_dist` indexes the shared dictionary inside `decompress_glz`, on the display channel's own task. A source id that is in the dictionary, or that the byte cap has tombstoned, resolves at once; an id that was *never* inserted falls to a wait of up to `CROSS_REF_TIMEOUT_MS` (100 ms) **per reference**, with no tombstone to short-circuit it. The reference count in one image is bounded only by the GLZ stream's length (three bytes buys a reference) and by the output pixel budget, so one DRAW_COPY can hold its display channel in 100 ms waits for hours. The code already knows the shape of this: the tombstone branch exists precisely because "a segment-heavy image can carry hundreds of references, each of which would otherwise cost the full CROSS_REF_TIMEOUT_MS", and it covers only the evicted case | open | `shakenfist-spice-compression/src/glz.rs:478` (source id), `:488-506` (the tombstone fast path), `:508-545` (the per-reference wait), loop at `:342`; reached from `display.rs:2624` and `:2673` |
+| Shared image path, `GLZ_RGB` and `ZLIB_GLZ_RGB` | GLZ stream `pixel_offset`, `length` | Back-reference source and run length. A self-reference before the image start is refused rather than wrapped, and every copy loop re-checks both cursors against the output and the source each iteration | bounded | `shakenfist-spice-compression/src/glz.rs:440-446`, `:448-474`, `:569-578` |
+| Shared image path, `LZ_RGB`, `LZ4`, `JPEG`, `QUIC` | `data_size` of the `BinaryData` wrapper | The length of the compressed stream. Each is either read through `BinaryData::read_data`, which refuses a size past the body, or `min`-ed against the bytes present before the slice | bounded | `display.rs:2743` (LZ4), `:2821` (JPEG), `:2852-2853` (QUIC), `shakenfist-spice-protocol/src/messages/display.rs:712-717` |
+| Shared image path, `FROM_CACHE` and `FROM_CACHE_LOSSLESS` | `image_id` with the descriptor's `width`, `height` | The cached buffer is cloned only if `rgba_len(width, height)` equals its length exactly, so a mismatched id cannot pair pixels with the wrong geometry or make every draw copy a large buffer to throw away | bounded | `display.rs:2781-2792` |
+| Shared image path | emitted `left`, `top`, `width`, `height` of each `ImageReady` | The crop and clip sub-copies are cut from the decoded buffer and emitted one task away, where `ImageReady` may auto-create a surface sized `left + width` by `top + height`. The saturating adds, the id refusal and the surface clamps bound that; `blit` then returns early for an origin off the surface | bounded | `display.rs:3024-3025`, `surface_mirror.rs:176-200`, `display/surface.rs:108` |
+| `MONITORS_CONFIG` | head count (`u16`) | A `Vec::with_capacity`, bounded at parse time against the bytes left in the body, then `heads.len()` in one `info!`. Nothing is stored: ryll's own monitor config comes from the agent, not from here | bounded | `shakenfist-spice-protocol/src/messages/display.rs:1271-1273`, consumed at `display.rs:1578-1601` |
+| `MONITORS_CONFIG` | `max_allowed`, and each head's `monitor_id`, `surface_id`, `width`, `height`, `x`, `y`, `flags` | One `info!` line per head and nothing else — no state, no arithmetic. The cost is log volume: the `u16` count admits 65535 lines for one message, which is the `NOTIFY` lever of decision 5 in another place, and belongs with issue #436 | narrow | `display.rs:1586-1599` |
+| `MARK` | (no fields) | Stores nothing. Emits `DisplayMark` carrying ryll's own elapsed clock | narrow | `display.rs:1604-1612` |
+| `SET_ACK` | `generation` | Stored on the channel, copied into the snapshot and echoed verbatim in the ACK_SYNC reply to the same server. No arithmetic | narrow | `display.rs:1623`, `:1628-1632` |
+| `SET_ACK` | `window` | Stored, then the only use is the comparison `message_count - last_ack >= window` that decides when to send an empty ACK. A window of 1 means one 6-byte ACK per inbound message, a 1:1 ratio with no allocation; the interval ring it feeds is capped at 32 | narrow | `display.rs:1624`, applied `display.rs:1411-1415`, ring cap `display.rs:258-271` |
+| `PING` | `id`, `timestamp` | Copied straight into the PONG payload sent back to the same server, plus a verbose log line. Never stored, never arithmetic | narrow | `display.rs:1634-1652`, `shakenfist-spice-protocol/src/messages/common.rs:75` (`Ping::pong`) |
+| `NOTIFY` | `message` (up to 64 KiB) | Reaches a `warn!`/`info!` and a `NotificationEntry` that outlives the message in the host's notification store. Sanitised in the accessor, as phase 1 established, so no channel can forget to | bounded | `shakenfist-spice-protocol/src/messages/common.rs:255-265`, used at `display.rs:1657` |
+| `NOTIFY` | `what` (`u32`) | Stored on the entry's `NotificationSource::Spice` and rendered as a number. One entry is pushed per message with no limit at the push site; the store's own cap is step 2b's question under decision 5, not this channel's | narrow | `display.rs:1678-1690` |
+| `NOTIFY` | `severity`, `visibility` | `severity_kind` maps every value, defaulting to Info, and `visibility_kind` returns `Option`; both only pick a log level and a UI flag | narrow | `display.rs:1656`, `:1687-1689`, `shakenfist-spice-protocol/src/messages/common.rs:234-245` |
+| `INVALIDATE_LIST` | entry count (`u16`) | A loop bound, nothing more: the loop breaks the moment an entry's 8 id bytes would run past the payload, so the real bound is the body, and each iteration does two `HashMap::remove`s | narrow | `display.rs:1695`, break at `:1701-1703` |
+| `INVALIDATE_LIST` | per-entry type byte, `id` (`u64`) | The type byte is skipped unread; the id is a removal key in the image cache and the GLZ dictionary. A remove neither allocates nor indexes | narrow | `display.rs:1700-1710` |
+| `INVAL_ALL_PIXMAPS` | (payload unread) | Stores nothing: clears both caches and logs their prior sizes | narrow | `display.rs:1725-1739` |
+| `INVAL_PALETTE` / `INVAL_ALL_PALETTES` | (payload unread, both verbs) | Stores nothing. ryll decodes no palette formats, so there is no palette cache; the arm exists to keep the two verbs off the unknown-opcode path (#446) | narrow | `display.rs:1741-1743` |
+| `RESET` | (payload unread) | Stores nothing: clears the image cache and the GLZ dictionary | narrow | `display.rs:1745-1749` |
+| `STREAM_CREATE` | `id` (`u32`) | The `HashMap` key for a `StreamState` that owns a video decoder costing megabytes. Refused once 16 streams are open, before the decoder is built, and counted; a re-create on a live id replaces rather than grows | bounded | `display.rs:1791-1812`, counter at `:1792` |
+| `STREAM_CREATE` | `surface_id` (`u32`) | Stored on the stream, then carried on every `ImageReady` the stream's frames produce, one task away, where it is the mirror's key and goes through the same id refusal as a create | bounded | `display.rs:1869`, `surface_mirror.rs:454` |
+| `STREAM_CREATE` | `codec_type` (`u8`) | Selects a decoder through `video::for_stream`, which returns `UnsupportedCodec` for anything but MJPEG and H.264 and the stream is then skipped. Also compared against the two codec constants to pick a duration ring | bounded | `display.rs:1827-1851`, `:2046-2068` |
+| `STREAM_CREATE` | `stream_width`, `stream_height` | Stored on the stream, and from there into the channel snapshot, where the GUI stats bar and the control socket's JSON render them as numbers. Nothing sizes, divides or indexes by them: the frame's geometry comes from the decoder and its destination from `dest` | narrow | stored `display.rs:1872-1873`, only use `display.rs:1146-1147`, rendered at `ryll/src/app/ui/stats_bar.rs:254` and `control/protocol.rs:534` |
+| `STREAM_CREATE` | `dest` (four `i32` edges, read as `u32`) | Stored, then two arms later becomes the default destination of every `STREAM_DATA` frame: `right - left` and `bottom - top` saturate, feed `crop_frame_to_dest`'s `min` (so an oversized dest crops nothing rather than over-reading), and an empty rect is counted and dropped. `left` and `top` then reach the mirror, where the surface clamps apply | bounded | stored `display.rs:1874-1877`; applied `display.rs:2013-2023`, `:484-485`, `surface_mirror.rs:176-200` |
+| `STREAM_CREATE` | `src_width`, `src_height`, `flags`, `stamp` | Parsed and dropped: none is stored, logged or read. No value can reach anything | narrow | struct at `shakenfist-spice-protocol/src/messages/display.rs:1297-1312`, arm reads only the fields at `display.rs:1755-1762` |
+| `STREAM_CREATE` | `clip` | Parsed — and bounded at parse time against the body — then dropped unread, like `src_width`. A stream's clip is not applied | narrow | `shakenfist-spice-protocol/src/messages/display.rs:92`, arm at `display.rs:1751-1762` |
+| `STREAM_DATA` / `STREAM_DATA_SIZED` | `base.id` (`u32`) | Three `HashMap` lookups in the same arm. A miss is counted as an orphan and the frame dropped; no insert, so it cannot grow the map past the create cap | narrow | `display.rs:1948`, `:2004`, `:2163` |
+| `STREAM_DATA` / `STREAM_DATA_SIZED` | `base.multi_media_time` | Stored in the stream's report window, differenced against ryll's mm-clock through `i64` with explicit wrapping, and echoed in the STREAM_REPORT sent back to the same server. Every counter it feeds is `saturating_add` | narrow | `display.rs:1949-1972`, `:3545-3546` |
+| `STREAM_DATA` / `STREAM_DATA_SIZED` | frame `data` (`u32` size then bytes) | Borrowed from the body, never copied, and handed to the codec's decoder in the same arm. The size is refused if it runs past the body, the body itself by `MAX_MESSAGE_BODY`, and both decoders size their output with `rgba_len` | bounded | `shakenfist-spice-protocol/src/messages/display.rs:712-717`, `display.rs:1398`, `shakenfist-spice-compression/src/video.rs:470-476` |
+| `STREAM_DATA_SIZED` | `dest` (four `i32` edges) | Overrides the stream's stored destination for this frame only, through exactly the same saturating subtraction, `min` crop and mirror clamps | bounded | `display.rs:1919-1923`, `:2013-2023`, `:484-485` |
+| `STREAM_DATA_SIZED` | `width`, `height` | Parsed into `StreamDataSizedRef` and then ignored: the arm destructures only `base`, `dest` and `data`, so neither field reaches any code | narrow | struct `shakenfist-spice-protocol/src/messages/display.rs:1443-1449`, arm `display.rs:1919-1937` |
+| `STREAM_CLIP` | `id` (`u32`) | One `debug!` and nothing else. Not even looked up | narrow | `display.rs:2172-2177` |
+| `STREAM_CLIP` | `clip` | Parsed, bounded at parse time against the body, then dropped with the rest of the message. The stream's clip is never applied, so a server cannot use it to make ryll draw outside the stream's dest either | narrow | `shakenfist-spice-protocol/src/messages/display.rs:92`, `display.rs:2174-2176` |
+| `STREAM_DESTROY` | `id` (`u32`) | A `HashMap::remove`; a hit retires the stream into a ring capped at 16, a miss logs. No allocation sized by the id | narrow | `display.rs:2179-2194`, ring cap `display.rs:161` |
+| `STREAM_DESTROY_ALL` | (payload unread) | Stores nothing: drains the stream map into the same capped ring | narrow | `display.rs:2196-2214` |
+| `STREAM_ACTIVATE_REPORT` | `stream_id` (`u32`) | A `HashMap` lookup; an unknown id warns and returns | narrow | `display.rs:2241-2244`, `:2258-2262` |
+| `STREAM_ACTIVATE_REPORT` | `unique_id` (`u32`) | Stored on the stream and echoed verbatim in each STREAM_REPORT to the same server. No arithmetic | narrow | `display.rs:2247`, `:3548` |
+| `STREAM_ACTIVATE_REPORT` | `max_window_size` (`u32`) | Stored, then compared against a frame counter to decide when to marshal a 32-byte STREAM_REPORT and flush the socket. The clamp substitutes 5 for zero, and its own comment says why: zero makes `num_frames >= max_window_size` unconditionally true, so a server forces a marshal and a flush per inbound 18-byte `STREAM_DATA`. A window of **1** does exactly the same thing, because `report_num_frames` is already at least 1 when the predicate runs — the clamp is off by one against the behaviour it was written to prevent. Allocates nothing, and the snapshot half is throttled to one publish per 50 ms, so what is left is a 1:1 uplink amplification | open | `display.rs:2231-2241`, clamp `:240-250`, predicate `:219-228`, the clamp's own reasoning `:135-141` |
+| `STREAM_ACTIVATE_REPORT` | `timeout_ms` (`u32`) | Stored, then cast to `i32` in the same predicate, where a value above `i32::MAX` would cast negative and fire every frame. Clamped to 100 ms to 60 s before it is stored | bounded | `display.rs:2231-2241`, `:250` |
