@@ -155,3 +155,123 @@ impl TrafficViewer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── TrafficViewer refresh gating ────────────────────
+    //
+    // `refresh` is called once per frame and has to do nothing
+    // almost every time. Three conditions stop it: the panel being
+    // closed, the user having pressed Pause, and the 250 ms interval
+    // not having elapsed. Pause is the one with a user-visible
+    // promise behind it -- the list is meant to hold still while the
+    // user reads it -- so each condition gets its own test rather
+    // than being covered incidentally by the happy path.
+    //
+    // Private fields are read and written directly: an accessor
+    // existing only for a test would be unused in production and
+    // `make lint` rejects dead code.
+
+    /// Buffers holding one recorded message, so a refresh that runs
+    /// is distinguishable from one that does not.
+    fn traffic_with_one_entry() -> TrafficBuffers {
+        let traffic = TrafficBuffers::new();
+        traffic.record_received("main", 1, "TEST", &[0u8; 16]);
+        traffic
+    }
+
+    /// A viewer whose refresh interval has already elapsed, so only
+    /// the `open` and `paused` conditions are left to decide.
+    fn viewer_due_for_refresh() -> TrafficViewer {
+        let mut v = TrafficViewer::new();
+        v.last_refresh = Instant::now() - Duration::from_secs(1);
+        v
+    }
+
+    #[test]
+    fn new_starts_closed_running_and_unfiltered() {
+        let v = TrafficViewer::new();
+        assert!(!v.is_open());
+        assert!(!v.paused);
+        assert!(v.entries.is_empty());
+        for (name, on) in [
+            ("main", v.filter_main),
+            ("display", v.filter_display),
+            ("inputs", v.filter_inputs),
+            ("cursor", v.filter_cursor),
+            ("usbredir", v.filter_usbredir),
+            ("webdav", v.filter_webdav),
+            ("playback", v.filter_playback),
+        ] {
+            assert!(on, "the {name} filter starts on, so nothing is hidden");
+        }
+    }
+
+    #[test]
+    fn toggle_flips_open() {
+        let mut v = TrafficViewer::new();
+        v.toggle();
+        assert!(v.is_open(), "F11 opens it");
+        v.toggle();
+        assert!(!v.is_open(), "F11 again closes it");
+    }
+
+    #[test]
+    fn refresh_fills_the_list_when_open_and_due() {
+        let traffic = traffic_with_one_entry();
+        let mut v = viewer_due_for_refresh();
+        v.set_open(true);
+        v.refresh(&traffic);
+        assert_eq!(v.entries.len(), 1);
+    }
+
+    #[test]
+    fn refresh_does_nothing_while_closed() {
+        // Nothing is on screen to fill, so a closed viewer must not
+        // pay for a snapshot of the ring buffers every frame.
+        let traffic = traffic_with_one_entry();
+        let mut v = viewer_due_for_refresh();
+        v.set_open(false);
+        v.refresh(&traffic);
+        assert!(v.entries.is_empty());
+    }
+
+    #[test]
+    fn refresh_does_nothing_while_paused() {
+        // Pause is a promise to the user that the list holds still
+        // while they read it.
+        let traffic = traffic_with_one_entry();
+        let mut v = viewer_due_for_refresh();
+        v.set_open(true);
+        v.paused = true;
+        v.refresh(&traffic);
+        assert!(v.entries.is_empty());
+    }
+
+    #[test]
+    fn refresh_does_nothing_before_the_interval_elapses() {
+        let traffic = traffic_with_one_entry();
+        let mut v = TrafficViewer::new();
+        v.set_open(true);
+        // `new` stamps `last_refresh` with now, so the interval has
+        // not elapsed and this frame is one of the many that skip.
+        v.refresh(&traffic);
+        assert!(v.entries.is_empty());
+    }
+
+    #[test]
+    fn refresh_restarts_the_interval_when_it_runs() {
+        let traffic = traffic_with_one_entry();
+        let mut v = viewer_due_for_refresh();
+        v.set_open(true);
+        let before = v.last_refresh;
+        v.refresh(&traffic);
+        assert!(
+            v.last_refresh > before,
+            "a refresh that ran must restart the interval, or every \
+             frame after it would refresh too",
+        );
+    }
+}

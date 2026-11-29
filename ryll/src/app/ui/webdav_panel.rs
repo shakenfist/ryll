@@ -245,3 +245,120 @@ impl WebdavPanel {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── WebdavPanel state transitions ───────────────────
+    //
+    // Same contract as the USB panel, and the same reason for
+    // pinning it: the struct comment says what `reset_for_session`
+    // clears and what it carries across, and that
+    // `channel_disconnected` deliberately keeps the error fields.
+    // `read_only` is the interesting one -- it is read only while
+    // `sharing_active`, so clearing `sharing_active` is what makes
+    // it unreachable, and resetting it as well would be a change in
+    // meaning rather than tidying.
+    //
+    // Private fields are read directly: an accessor existing only
+    // for a test would be unused in production and `make lint`
+    // rejects dead code.
+
+    /// A panel with a live sender, and the receiver that keeps that
+    /// sender's channel open for as long as the test needs it.
+    fn panel() -> (WebdavPanel, mpsc::Receiver<WebdavCommand>) {
+        let (tx, rx) = mpsc::channel(1);
+        (WebdavPanel::new(tx), rx)
+    }
+
+    #[test]
+    fn new_starts_closed_with_nothing_shared() {
+        let (p, _rx) = panel();
+        assert!(!p.is_open());
+        assert!(!p.channel_ready);
+        assert!(p.shared_dir.is_none());
+        assert!(!p.sharing_active);
+        assert!(!p.read_only);
+        assert!(p.error_message.is_none());
+    }
+
+    #[test]
+    fn sharing_started_records_the_path_and_its_mode() {
+        let (mut p, _rx) = panel();
+        p.sharing_started("/home/user/share".to_string(), true);
+        assert_eq!(p.shared_dir.as_deref(), Some("/home/user/share"));
+        assert!(p.sharing_active);
+        assert!(p.read_only);
+        assert!(p.connected_at.is_some());
+    }
+
+    #[test]
+    fn sharing_stopped_leaves_read_only_alone() {
+        // `read_only` describes the share that has just been
+        // forgotten. `sharing_active` going false is what puts it
+        // out of reach, so resetting it here would say something
+        // different about a share nobody can see.
+        let (mut p, _rx) = panel();
+        p.sharing_started("/home/user/share".to_string(), true);
+        p.sharing_stopped();
+        assert!(p.shared_dir.is_none());
+        assert!(!p.sharing_active);
+        assert!(p.connected_at.is_none());
+        assert!(p.read_only, "it still describes the share that ended");
+    }
+
+    #[test]
+    fn channel_disconnected_keeps_the_error_that_explains_it() {
+        let (mut p, _rx) = panel();
+        p.channel_connected();
+        p.sharing_started("/home/user/share".to_string(), false);
+        p.channel_error("permission denied".to_string());
+
+        p.channel_disconnected();
+
+        assert_eq!(p.error_message.as_deref(), Some("permission denied"));
+        assert!(p.error_time.is_some());
+        assert!(!p.channel_ready);
+        assert!(p.shared_dir.is_none());
+        assert!(!p.sharing_active);
+        assert!(p.connected_at.is_none());
+    }
+
+    #[test]
+    fn reset_for_session_clears_every_field_the_comment_lists() {
+        // All six, set to something a new session must not see.
+        let (mut p, _rx) = panel();
+        p.channel_connected();
+        p.sharing_started("/home/user/share".to_string(), true);
+        p.channel_error("permission denied".to_string());
+
+        let (tx2, _rx2) = mpsc::channel(1);
+        p.reset_for_session(tx2);
+
+        assert!(!p.channel_ready);
+        assert!(p.shared_dir.is_none());
+        assert!(!p.sharing_active);
+        assert!(p.connected_at.is_none());
+        assert!(p.error_message.is_none());
+        assert!(p.error_time.is_none());
+    }
+
+    #[test]
+    fn reset_for_session_carries_across_what_is_not_the_sessions_business() {
+        let (mut p, _rx) = panel();
+        p.set_open(true);
+        p.sharing_started("/home/user/share".to_string(), true);
+        p.pick_dir_readonly = true;
+
+        let (tx2, _rx2) = mpsc::channel(1);
+        p.reset_for_session(tx2);
+
+        assert!(p.is_open(), "whether the panel is on screen is the user's");
+        assert!(p.read_only, "see sharing_stopped_leaves_read_only_alone");
+        assert!(
+            p.pick_dir_readonly,
+            "it belongs to a directory picker the user may still have open",
+        );
+    }
+}

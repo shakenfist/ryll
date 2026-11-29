@@ -445,3 +445,195 @@ impl UsbPanel {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // ── UsbPanel state transitions ──────────────────────
+    //
+    // The struct comment above is a contract with the next reader:
+    // it says which fields `reset_for_session` clears, which it
+    // carries across, and that `channel_disconnected` deliberately
+    // clears less so the panel can still say why the channel
+    // dropped. That split was named as this struct's main future-bug
+    // risk when the panel was given its own type, and the mitigation
+    // was the comment alone. These tests make the comment
+    // executable: a field added to one list and not the other fails
+    // here rather than waiting for a user to see a stale error, or a
+    // device list they have to refresh by hand.
+    //
+    // They read and write the private fields directly rather than
+    // through accessors. An accessor existing only for a test would
+    // be unused in production, and `make lint` rejects dead code --
+    // the same reason `set_open` has no `toggle` beside it.
+
+    /// A panel with a live sender, and the receiver that keeps that
+    /// sender's channel open for as long as the test needs it.
+    fn panel() -> (UsbPanel, mpsc::Receiver<UsbCommand>) {
+        let (tx, rx) = mpsc::channel(1);
+        (UsbPanel::new(tx, Vec::new()), rx)
+    }
+
+    /// A device entry that does not depend on this host having any
+    /// USB hardware, and that is not `cfg`-gated to one platform as
+    /// `DeviceSource::Physical` is.
+    fn a_device() -> UsbDeviceInfo {
+        UsbDeviceInfo {
+            source: DeviceSource::VirtualDisk {
+                path: PathBuf::from("/nonexistent/disk.img"),
+                read_only: true,
+            },
+            vendor_id: 0x1234,
+            product_id: 0x5678,
+            name: "test disk".to_string(),
+            speed: 0,
+            device_class: 0,
+            device_subclass: 0,
+            device_protocol: 0,
+        }
+    }
+
+    #[test]
+    fn new_starts_closed_with_nothing_redirected() {
+        let (p, _rx) = panel();
+        assert!(!p.is_open());
+        assert!(!p.channel_ready);
+        assert_eq!(p.device_description(), None);
+        assert_eq!(p.error_message(), None);
+        assert!(p.connected_at.is_none());
+        assert!(!p.devices_enumerated);
+    }
+
+    #[test]
+    fn new_keeps_the_virtual_disks_it_was_given() {
+        // The disks come from the command line, so they are already
+        // the user's by the time the panel exists.
+        let (tx, _rx) = mpsc::channel(1);
+        let p = UsbPanel::new(tx, vec![(PathBuf::from("/disk.img"), true)]);
+        assert_eq!(p.virtual_disks, vec![(PathBuf::from("/disk.img"), true)]);
+    }
+
+    #[test]
+    fn device_connected_names_the_device_and_stops_the_spinner() {
+        let (mut p, _rx) = panel();
+        p.connecting = true;
+        p.device_connected("test disk".to_string());
+        assert_eq!(p.device_description(), Some("test disk"));
+        assert!(p.connected_at.is_some());
+        assert!(!p.connecting, "the connect finished, so it is not pending");
+    }
+
+    #[test]
+    fn device_disconnected_forgets_the_device() {
+        let (mut p, _rx) = panel();
+        p.device_connected("test disk".to_string());
+        p.disconnecting = true;
+        p.device_disconnected();
+        assert_eq!(p.device_description(), None);
+        assert!(p.connected_at.is_none());
+        assert!(!p.disconnecting);
+    }
+
+    #[test]
+    fn connect_failed_records_the_error_and_stops_the_spinner() {
+        let (mut p, _rx) = panel();
+        p.connecting = true;
+        p.connect_failed("no such device".to_string());
+        assert_eq!(p.error_message(), Some("no such device"));
+        assert!(p.error_time.is_some());
+        assert!(!p.connecting);
+    }
+
+    #[test]
+    fn channel_disconnected_keeps_the_error_that_explains_it() {
+        // This is the documented difference from
+        // `reset_for_session`. Whatever the error field holds is the
+        // best account the panel can still give of why the channel
+        // went away, so dropping the device must not drop it.
+        let (mut p, _rx) = panel();
+        p.channel_connected();
+        p.device_connected("test disk".to_string());
+        p.connect_failed("endpoint stalled".to_string());
+
+        p.channel_disconnected();
+
+        assert_eq!(p.error_message(), Some("endpoint stalled"));
+        assert!(p.error_time.is_some());
+        assert!(!p.channel_ready);
+        assert_eq!(p.device_description(), None);
+        assert!(p.connected_at.is_none());
+    }
+
+    #[test]
+    fn reset_for_session_clears_the_error_channel_disconnected_kept() {
+        // The other half of the same contract: a new guest has not
+        // had the old guest's failure, so saying so would outlive
+        // what it described.
+        let (mut p, _rx) = panel();
+        p.connect_failed("endpoint stalled".to_string());
+        p.channel_disconnected();
+        assert_eq!(p.error_message(), Some("endpoint stalled"));
+
+        let (tx2, _rx2) = mpsc::channel(1);
+        p.reset_for_session(tx2);
+
+        assert_eq!(p.error_message(), None);
+        assert!(p.error_time.is_none());
+    }
+
+    #[test]
+    fn reset_for_session_clears_every_field_the_comment_lists() {
+        // All seven, set to something a new session must not see.
+        let (mut p, _rx) = panel();
+        p.channel_connected();
+        p.device_connected("test disk".to_string());
+        p.connect_failed("endpoint stalled".to_string());
+        p.connecting = true;
+        p.disconnecting = true;
+
+        let (tx2, _rx2) = mpsc::channel(1);
+        p.reset_for_session(tx2);
+
+        assert!(!p.channel_ready);
+        assert!(!p.connecting);
+        assert!(!p.disconnecting);
+        assert_eq!(p.device_description(), None);
+        assert!(p.connected_at.is_none());
+        assert_eq!(p.error_message(), None);
+        assert!(p.error_time.is_none());
+    }
+
+    #[test]
+    fn reset_for_session_carries_across_what_is_not_the_sessions_business() {
+        // The panel being on screen, the host's own devices and the
+        // disks the user added by hand all outlive the session. A
+        // reconnect that dropped them would make the user re-open
+        // the panel, press Refresh and add every disk again.
+        let (mut p, _rx) = panel();
+        p.set_open(true);
+        p.available_devices = vec![a_device()];
+        p.devices_enumerated = true;
+        p.virtual_disks = vec![(PathBuf::from("/disk.img"), false)];
+        p.add_disk_readonly = true;
+        p.add_disk_message = Some("File is too small (< 512 bytes).".to_string());
+
+        let (tx2, _rx2) = mpsc::channel(1);
+        p.reset_for_session(tx2);
+
+        assert!(p.is_open());
+        assert_eq!(p.available_devices.len(), 1);
+        assert!(
+            p.devices_enumerated,
+            "re-reading the host's devices is the Refresh button's job",
+        );
+        assert_eq!(p.virtual_disks, vec![(PathBuf::from("/disk.img"), false)]);
+        assert!(p.add_disk_readonly);
+        assert_eq!(
+            p.add_disk_message.as_deref(),
+            Some("File is too small (< 512 bytes)."),
+            "the file picker's message belongs to a dialog the user may \
+             still have open",
+        );
+    }
+}
