@@ -13,6 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tracing::{debug, info, warn};
 
 use super::{ControlSetup, TransferResult, UsbDeviceBackend};
+use shakenfist_spice_protocol::warn_once;
 use shakenfist_spice_usbredir::constants::Status;
 use shakenfist_spice_usbredir::messages::{DeviceConnect, EpInfo, InterfaceInfo};
 
@@ -252,6 +253,12 @@ pub struct VirtualMsc {
     sense_key: u8,
     sense_asc: u8,
     sense_ascq: u8,
+
+    /// Count of data-out phases refused because the host sent more
+    /// bytes than its command declared, since the last time the
+    /// usbredir channel drained it with
+    /// [`VirtualMsc::take_bulk_writes_refused`].
+    bulk_writes_refused: u64,
 }
 
 impl VirtualMsc {
@@ -299,7 +306,23 @@ impl VirtualMsc {
             sense_key: SENSE_NO_SENSE,
             sense_asc: 0,
             sense_ascq: 0,
+            bulk_writes_refused: 0,
         })
+    }
+
+    /// Take the count of data-out phases refused since the last call.
+    ///
+    /// Drained rather than merely read because the device is dropped
+    /// when the guest detaches the disk, while the channel snapshot
+    /// counts for the whole session: the usbredir channel adds what it
+    /// takes here to a total of its own, so a refusal is still visible
+    /// in a bug report once the disk has gone.
+    ///
+    /// Crate-private because draining is bookkeeping between a device
+    /// and the channel that owns it: a caller outside the crate that
+    /// read it would take counts the channel's own total never sees.
+    pub(crate) fn take_bulk_writes_refused(&mut self) -> u64 {
+        std::mem::take(&mut self.bulk_writes_refused)
     }
 
     // ── Control transfer handling ──────────────────
@@ -463,6 +486,43 @@ impl VirtualMsc {
         self.write_buf.extend_from_slice(data);
 
         let received = self.write_buf.len();
+
+        // The declared length is the only thing `scsi_write_10`'s
+        // `MAX_TRANSFER_BLOCKS` and block-count checks ever saw, so a
+        // data-out phase that delivers more than it declared would
+        // reach `do_write` as extra bytes on the end of the accumulated
+        // buffer, written at the declared LBA and therefore past the
+        // declared transfer — past the end of the image, whenever the
+        // transfer ended at the last block. Refused rather than
+        // truncated to `remaining`: a truncating write would report
+        // PASSED for a transfer that was malformed, and the host would
+        // never learn that some of its bytes were dropped.
+        if received > remaining {
+            self.bulk_writes_refused = self.bulk_writes_refused.saturating_add(1);
+            warn_once!(
+                "usbredir:msc:data_out_overshoot",
+                "usb-disk: refusing WRITE at LBA {}: data-out phase declared {} bytes \
+                 and delivered {}",
+                lba,
+                remaining,
+                received,
+            );
+            self.write_buf.clear();
+            self.sense_key = SENSE_ILLEGAL_REQUEST;
+            // 0x4B/0x00 is DATA PHASE ERROR, which is what went wrong:
+            // the command and its CDB were well formed and it was the
+            // length of the data phase that followed them that was not.
+            // 0x24 (invalid field in CDB) would point the host at the
+            // wrong half of the exchange, and 0x20 (invalid command
+            // operation code), which the CDB-level refusals above use,
+            // would deny supporting WRITE(10) at all.
+            self.sense_asc = 0x4B;
+            self.sense_ascq = 0x00;
+            self.pending_csw = build_csw(tag, remaining as u32, CSW_STATUS_FAILED);
+            self.bot_state = BotState::Status;
+            return Ok(TransferResult::success_empty());
+        }
+
         if received >= remaining {
             // All data received — write to file
             let result = self.do_write(lba, &self.write_buf.clone()).await;
@@ -793,6 +853,32 @@ mod tests {
         f
     }
 
+    /// Create a temp file of `size` bytes, every one of them `fill`.
+    ///
+    /// A refused write has to leave the image's *bytes* alone and not
+    /// only its length — `do_write` seeks before it writes, so a stray
+    /// write can land inside the image without growing it — which
+    /// needs a backing file a stray write would visibly change.
+    fn create_filled_test_image(size: usize, fill: u8) -> NamedTempFile {
+        let mut f = NamedTempFile::new().unwrap();
+        f.write_all(&vec![fill; size]).unwrap();
+        f.flush().unwrap();
+        f
+    }
+
+    /// The CBW for a WRITE(10) of `blocks` blocks at `lba`, which is
+    /// what opens a data-out phase.
+    fn write_10_cbw(tag: u32, lba: u8, blocks: u8) -> Vec<u8> {
+        let cdb = [SCSI_WRITE_10, 0, 0, 0, 0, lba, 0, 0, blocks, 0];
+        make_cbw(tag, blocks as u32 * BLOCK_SIZE, false, &cdb)
+    }
+
+    /// The residue a CSW reports: how much of the declared transfer
+    /// did not happen.
+    fn csw_residue(csw: &[u8]) -> u32 {
+        u32::from_le_bytes([csw[8], csw[9], csw[10], csw[11]])
+    }
+
     /// Build a CBW with the given SCSI command and parameters.
     fn make_cbw(tag: u32, transfer_len: u32, direction_in: bool, cdb: &[u8]) -> Vec<u8> {
         let mut cbw = vec![0u8; CBW_SIZE];
@@ -939,6 +1025,122 @@ mod tests {
         // Get CSW
         let csw = dev.handle_bulk_in(CSW_SIZE);
         assert_eq!(csw.data[12], CSW_STATUS_PASSED);
+    }
+
+    #[tokio::test]
+    async fn data_out_of_exactly_the_declared_length_writes() {
+        let img = create_filled_test_image(512 * 4, 0x5A);
+        let mut dev = VirtualMsc::open(img.path().to_path_buf(), false)
+            .await
+            .unwrap();
+
+        // Two blocks at LBA 1, delivered in one packet of exactly the
+        // declared length.
+        dev.handle_bulk_out(&write_10_cbw(70, 1, 2)).await.unwrap();
+        dev.handle_bulk_out(&vec![0xAAu8; 1024]).await.unwrap();
+
+        let csw = dev.handle_bulk_in(CSW_SIZE);
+        assert_eq!(csw.data[12], CSW_STATUS_PASSED);
+        assert_eq!(csw_residue(&csw.data), 0);
+        assert_eq!(
+            dev.bulk_writes_refused, 0,
+            "a transfer of the declared length is not a refusal"
+        );
+
+        let mut expected = vec![0x5Au8; 512 * 4];
+        expected[512..512 * 3].fill(0xAA);
+        assert_eq!(std::fs::read(img.path()).unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn data_out_split_across_packets_still_writes() {
+        let img = create_filled_test_image(512 * 4, 0x5A);
+        let mut dev = VirtualMsc::open(img.path().to_path_buf(), false)
+            .await
+            .unwrap();
+
+        // The same two blocks, arriving as three packets that sum to
+        // the declared length: the accumulate path, which the refusal
+        // must not disturb.
+        dev.handle_bulk_out(&write_10_cbw(71, 1, 2)).await.unwrap();
+        for len in [512usize, 256, 256] {
+            dev.handle_bulk_out(&vec![0xAAu8; len]).await.unwrap();
+        }
+
+        let csw = dev.handle_bulk_in(CSW_SIZE);
+        assert_eq!(csw.data[12], CSW_STATUS_PASSED);
+        assert_eq!(dev.bulk_writes_refused, 0);
+
+        let mut expected = vec![0x5Au8; 512 * 4];
+        expected[512..512 * 3].fill(0xAA);
+        assert_eq!(std::fs::read(img.path()).unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn data_out_overshooting_the_declared_length_writes_nothing() {
+        let img = create_filled_test_image(512 * 4, 0x5A);
+        let before = std::fs::read(img.path()).unwrap();
+        let mut dev = VirtualMsc::open(img.path().to_path_buf(), false)
+            .await
+            .unwrap();
+
+        // Two blocks at LBA 2 is the last of the image, so the extra
+        // byte would be written past its end — the case the block-count
+        // check in scsi_write_10 cannot see, because it only ever saw
+        // the declared length.
+        dev.handle_bulk_out(&write_10_cbw(80, 2, 2)).await.unwrap();
+        dev.handle_bulk_out(&vec![0xAAu8; 1025]).await.unwrap();
+
+        let csw = dev.handle_bulk_in(CSW_SIZE);
+        assert_eq!(csw.data[12], CSW_STATUS_FAILED);
+        assert_eq!(
+            csw_residue(&csw.data),
+            1024,
+            "the whole declared transfer is outstanding"
+        );
+        assert_eq!(dev.bulk_writes_refused, 1);
+        assert_eq!(
+            std::fs::read(img.path()).unwrap(),
+            before,
+            "the image is byte-for-byte what it was"
+        );
+
+        // REQUEST SENSE reports the data phase, not the command.
+        let sense_cbw = make_cbw(81, 18, true, &[SCSI_REQUEST_SENSE, 0, 0, 0, 18, 0]);
+        dev.handle_bulk_out(&sense_cbw).await.unwrap();
+        let sense = dev.handle_bulk_in(18);
+        assert_eq!(sense.data[2], SENSE_ILLEGAL_REQUEST);
+        assert_eq!(sense.data[12], 0x4B, "ASC: data phase error");
+        assert_eq!(sense.data[13], 0x00);
+    }
+
+    #[tokio::test]
+    async fn a_refused_data_out_leaves_the_device_ready() {
+        let img = create_filled_test_image(512 * 4, 0x5A);
+        let mut dev = VirtualMsc::open(img.path().to_path_buf(), false)
+            .await
+            .unwrap();
+
+        dev.handle_bulk_out(&write_10_cbw(90, 2, 2)).await.unwrap();
+        dev.handle_bulk_out(&vec![0xAAu8; 1025]).await.unwrap();
+        assert_eq!(dev.handle_bulk_in(CSW_SIZE).data[12], CSW_STATUS_FAILED);
+
+        // The channel drains the count, and drains it only once.
+        assert_eq!(dev.take_bulk_writes_refused(), 1);
+        assert_eq!(dev.take_bulk_writes_refused(), 0);
+
+        // The next command works, which it would not if the refused
+        // bytes were still in the accumulator: they alone would
+        // overshoot the one block this transfer declares.
+        dev.handle_bulk_out(&write_10_cbw(91, 0, 1)).await.unwrap();
+        dev.handle_bulk_out(&vec![0xBBu8; 512]).await.unwrap();
+        let csw = dev.handle_bulk_in(CSW_SIZE);
+        assert_eq!(csw.data[12], CSW_STATUS_PASSED);
+        assert_eq!(dev.bulk_writes_refused, 0);
+
+        let mut expected = vec![0x5Au8; 512 * 4];
+        expected[..512].fill(0xBB);
+        assert_eq!(std::fs::read(img.path()).unwrap(), expected);
     }
 
     #[tokio::test]

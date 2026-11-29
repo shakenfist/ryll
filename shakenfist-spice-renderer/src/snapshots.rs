@@ -947,6 +947,13 @@ pub struct UsbredirSnapshot {
     /// Session-relative seconds of the most recent device-connect
     /// or device-disconnect event. `None` until the first one.
     pub last_device_event_ts_secs: Option<f64>,
+    /// Monotonic count of virtual-disk data-out phases refused since
+    /// session start because the server delivered more bytes than the
+    /// SCSI command declared. Nothing was written for any of them.
+    /// Non-zero means a server overshot a declared transfer, which a
+    /// well-behaved one never does; it counts across device
+    /// attachments, so it survives the disk being detached.
+    pub bulk_writes_refused: u64,
 
     // --- protocol caps observed at handshake ---
     /// Capability bitmask the server reported in its Hello

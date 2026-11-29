@@ -90,6 +90,12 @@ pub struct UsbredirChannel {
     device_connect_total: u64,
     device_disconnect_total: u64,
     last_device_event_ts_secs: Option<f64>,
+    /// Cumulative count of mass-storage data-out phases a virtual disk
+    /// refused because the server overshot the transfer its command
+    /// declared. Drained from the device after every bulk OUT, because
+    /// the device's own count goes away with the device. Mirrored into
+    /// `UsbredirSnapshot::bulk_writes_refused`.
+    bulk_writes_refused: u64,
 
     // Virtual disks to auto-connect after hello exchange
     auto_connect_disks: Vec<VirtualDiskConfig>,
@@ -150,6 +156,7 @@ impl UsbredirChannel {
             device_connect_total: 0,
             device_disconnect_total: 0,
             last_device_event_ts_secs: None,
+            bulk_writes_refused: 0,
             auto_connect_disks,
             interrupt_tx,
             interrupt_rx,
@@ -658,7 +665,18 @@ impl UsbredirChannel {
                             .bulk_in(header.endpoint, actual_len as usize)
                             .await?
                     } else {
-                        backend.bulk_out(header.endpoint, &data).await?
+                        let result = backend.bulk_out(header.endpoint, &data).await?;
+                        // A virtual disk refuses a data-out phase that
+                        // overshoots the transfer its command declared,
+                        // and counts it. Drained here, while the device
+                        // is in hand, into a channel total that outlives
+                        // the disk being detached.
+                        if let DeviceBackend::Virtual(msc) = backend {
+                            self.bulk_writes_refused = self
+                                .bulk_writes_refused
+                                .saturating_add(msc.take_bulk_writes_refused());
+                        }
+                        result
                     };
 
                     if self.log_config.verbose {
@@ -1112,6 +1130,7 @@ impl UsbredirChannel {
             snap.device_connect_total = self.device_connect_total;
             snap.device_disconnect_total = self.device_disconnect_total;
             snap.last_device_event_ts_secs = self.last_device_event_ts_secs;
+            snap.bulk_writes_refused = self.bulk_writes_refused;
             // Protocol caps.
             snap.server_caps = self.server_caps;
             snap.client_caps = self.client_caps;
@@ -1162,11 +1181,17 @@ mod tests {
     use std::io::Write as _;
     use std::sync::{Arc, Mutex};
 
-    use super::{hello_version_for_log, Hello, UsbredirChannel};
-    use crate::channels::test_support::{loopback, NullTraffic};
-    use crate::channels::{ChannelEvent, DeviceSource, UsbCommand};
-    use crate::{ByteCounter, LogConfig};
+    use tempfile::NamedTempFile;
     use tokio::sync::mpsc;
+
+    use super::{
+        hello_version_for_log, BulkPacketHeader, DeviceBackend, Hello, UsbredirChannel,
+        UsbredirMessage, UsbredirPayload, VirtualMsc,
+    };
+    use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
+    use crate::channels::{ChannelEvent, DeviceSource, UsbCommand};
+    use crate::snapshots::UsbredirSnapshot;
+    use crate::{ByteCounter, LogConfig};
 
     #[test]
     fn a_hello_version_cannot_forge_a_log_line() {
@@ -1179,6 +1204,7 @@ mod tests {
             "qemu 9.0\u{fffd}WARN forged\u{fffd}[2J"
         );
     }
+
     /// Connecting a virtual disk must announce the identity the
     /// command named, not something derived from it.
     ///
@@ -1235,5 +1261,110 @@ mod tests {
             "the event must name the disk the command named, read-only \
              flag included",
         );
+    }
+
+    /// A channel with a virtual disk of `blocks` blocks already
+    /// attached, its snapshot, and the peers that keep it alive.
+    async fn channel_with_virtual_disk(
+        blocks: usize,
+    ) -> (
+        UsbredirChannel,
+        Arc<Mutex<UsbredirSnapshot>>,
+        NamedTempFile,
+        TestChannelPeers,
+    ) {
+        let mut image = NamedTempFile::new().expect("temp image");
+        image.write_all(&vec![0u8; blocks * 512]).expect("fill");
+        image.flush().expect("flush");
+
+        let (stream, events, peers) = loopback().await;
+        let (_usb_tx, usb_rx) = mpsc::channel(8);
+        let snapshot = Arc::new(Mutex::new(UsbredirSnapshot::default()));
+        let mut channel = UsbredirChannel::new(
+            stream,
+            events,
+            usb_rx,
+            Vec::new(),
+            None,
+            Arc::new(ByteCounter::new()),
+            Arc::new(NullTraffic::new()),
+            Arc::clone(&snapshot),
+            LogConfig::default(),
+        );
+        let msc = VirtualMsc::open(image.path().to_path_buf(), false)
+            .await
+            .expect("open the image");
+        channel.backend = Some(DeviceBackend::Virtual(msc));
+        (channel, snapshot, image, peers)
+    }
+
+    /// One `BULK_PACKET` on the mass-storage bulk OUT endpoint.
+    ///
+    /// The endpoint number and the CBW layout are spelled out rather
+    /// than shared with `virtual_msc`, whose constants are private to
+    /// it; this is the server's side of the wire, which is where the
+    /// bytes come from anyway.
+    fn bulk_out_message(id: u32, data: Vec<u8>) -> UsbredirMessage {
+        UsbredirMessage {
+            id,
+            payload: UsbredirPayload::BulkPacket {
+                header: BulkPacketHeader {
+                    endpoint: 2,
+                    status: 0,
+                    length: (data.len() & 0xFFFF) as u16,
+                    stream_id: 0,
+                    length_high: ((data.len() >> 16) & 0xFFFF) as u16,
+                },
+                data,
+            },
+        }
+    }
+
+    /// The 31-byte CBW for a WRITE(10) of one block at LBA 0.
+    fn write_one_block_cbw(tag: u32) -> Vec<u8> {
+        let mut cbw = vec![0u8; 31];
+        cbw[0..4].copy_from_slice(&0x4342_5355u32.to_le_bytes()); // "USBC"
+        cbw[4..8].copy_from_slice(&tag.to_le_bytes());
+        cbw[8..12].copy_from_slice(&512u32.to_le_bytes());
+        cbw[12] = 0x00; // data-out
+        cbw[14] = 10; // CDB length
+        cbw[15] = 0x2A; // WRITE(10)
+        cbw[23] = 1; // one block
+        cbw
+    }
+
+    /// The device's refusal has to reach the bug report, and the
+    /// device's own count goes away with the device, so the channel
+    /// keeps the total.
+    #[tokio::test]
+    async fn an_overshooting_data_out_is_counted_in_the_snapshot() {
+        let (mut channel, snapshot, _image, _peers) = channel_with_virtual_disk(4).await;
+
+        channel
+            .handle_usbredir_message(bulk_out_message(1, write_one_block_cbw(7)))
+            .await
+            .expect("the CBW opens the data-out phase");
+        assert_eq!(snapshot.lock().unwrap().bulk_writes_refused, 0);
+
+        channel
+            .handle_usbredir_message(bulk_out_message(2, vec![0xAAu8; 513]))
+            .await
+            .expect("the overshoot is refused, not an error");
+        assert_eq!(snapshot.lock().unwrap().bulk_writes_refused, 1);
+    }
+
+    #[tokio::test]
+    async fn a_well_formed_data_out_leaves_the_counter_alone() {
+        let (mut channel, snapshot, _image, _peers) = channel_with_virtual_disk(4).await;
+
+        channel
+            .handle_usbredir_message(bulk_out_message(1, write_one_block_cbw(8)))
+            .await
+            .expect("the CBW opens the data-out phase");
+        channel
+            .handle_usbredir_message(bulk_out_message(2, vec![0xAAu8; 512]))
+            .await
+            .expect("the write happens");
+        assert_eq!(snapshot.lock().unwrap().bulk_writes_refused, 0);
     }
 }
