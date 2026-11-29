@@ -410,10 +410,17 @@ to leave on the old idiom with the reason.
 ### Step 2d: baseline and lanes
 
 * `tools/source-size-ratchet.py --update`, then confirm the diff
-  touches only `ryll/src/bugreport.rs`'s entry and that it
-  matches `wc -l` on the file. The tool lowers entries and never
+  touches `ryll/src/bugreport.rs`'s entry, that it matches
+  `wc -l` on the file, and that it has come back down below the
+  4,455 step 2a raised it from. The tool lowers entries and never
   raises them, so if the entry does not move, report that rather
   than editing it by hand.
+* Expect `--update` to lower a second entry,
+  `shakenfist-spice-protocol/src/client.rs`, from 1,962 to 1,961.
+  That drift is pre-existing on `develop` -- the ratchet reports
+  it there too, as a note rather than a failure -- so it is not
+  this phase's and is not a reason to stop. Say in the commit
+  message that the entry came along with `--update`.
 * Run `make lint`, which includes
   `tools/check-slim-renderer.sh`: clippy with
   `--no-default-features --all-targets -- -D warnings`, then
@@ -447,9 +454,18 @@ module is new code reached only under `cfg(test)`, which the
 * `grep -c 'env::temp_dir()' ryll/src/bugreport.rs` is 0, down
   from 12.
 * Each of the five writers has at least one test asserting its
-  complete entry list with `assert_eq!`, so
-  `grep -c 'assert_eq!(names' ryll/src/bugreport.rs` is at least
-  5, up from 0.
+  complete entry list with `assert_eq!`. rustfmt puts `names,`
+  on its own line, so the criterion is
+
+  ```
+  grep -A1 'assert_eq!($' ryll/src/bugreport.rs |
+    grep -c '^\s*names,$'
+  ```
+
+  which is at least 5, up from 0. The single-line form
+  `grep -c 'assert_eq!(names'` matches nothing once rustfmt has
+  run, and is what this criterion said before step 2a measured
+  it.
 * The five entry points' signatures are unchanged. This prints
   nothing:
 
@@ -464,8 +480,12 @@ module is new code reached only under `cfg(test)`, which the
 * `ryll/src/testsupport.rs` exists, `ryll/src/main.rs` declares
   it under `#[cfg(test)]`, and `grep -rn 'testsupport'
   ryll/tests/` prints nothing.
-* The ryll crate's test count is at least 351, its count before
-  the phase, and `make test` reports no failures workspace-wide.
+* The ryll binary's unit-test count is at least 454, its count
+  before the phase, and `make test` reports no failures
+  workspace-wide. 454 is measured: `make test` reports 456 for
+  `unittests src/main.rs` after step 2a, which added exactly two
+  `#[test]` functions and no other test. The figure of 351 this
+  criterion carried before was never measured and is wrong.
 * `tools/source-size-baseline`'s entry for
   `ryll/src/bugreport.rs` matches `wc -l` on the file, and the
   file is shorter than 4,200 lines.
@@ -484,6 +504,62 @@ diffing against it returns most of the repository.
 * The master plan's phase 2 line-count expectation is corrected
   per survey finding 10, and its *Execution* table records
   phase 1 as complete with its merge commit.
+
+## Execution notes
+
+**2026-11-29 (AEDT), before step 2a.** The branch was rebased
+onto `develop` at `74e1682`, 36 commits ahead of the base it was
+planned against. None of those commits touched
+`ryll/src/bugreport.rs`; one touched `ryll/src/main.rs`, which
+step 2c edits, by adding an unrelated module declaration. Every
+count in *What the survey found* was re-measured on the rebased
+tree and all of them hold exactly: `ZipWriter::new` 5,
+`use zip::ZipWriter;` 5, `is_ascii_alphanumeric` 2,
+`start_file(` 37, `env::temp_dir()` 12, `assert_eq!(names` 0,
+`#[allow(clippy::too_many_arguments)]` 5, and the file at 4,455
+lines.
+
+**Back brief answered 2026-11-29 (AEDT).** Both points went the
+way this plan recommends. Step 2a stays a separate step and a
+separate commit, so the collapse in 2b is checked against
+assertions written in a commit that could not touch production
+code. The test-support module is crate-level
+`ryll/src/testsupport.rs` per decision 6, not nested in
+`mod tests`, so phase 3's commits stay pure moves.
+
+**An unrun draft of step 2a was already in the worktree.** It
+came from an earlier session, uncommitted, and had never been
+compiled: its `write_notification` test asserted a
+`window-screenshot.png` that writer has no code to emit, and its
+`write_zip_named` test asserted the two `Display`-gated PNG
+entries while omitting the `window-screenshot.png` it had just
+set. The five writers' real entry lists were re-read from their
+bodies before step 2a was briefed, and the agent was told to
+stop rather than adjust an assertion if the code disagreed. It
+did not have to: survey finding 2 is correct and no automatic
+writer emits a PNG entry.
+
+**Step 2a raises the ratchet baseline rather than waiting for
+2b.** Step 2a adds 142 lines of tests, taking
+`ryll/src/bugreport.rs` from 4,455 to 4,597, which the source
+size ratchet fails. The ratchet is built so that growth must be
+a visible one-line edit to `tools/source-size-baseline` rather
+than something a tool does quietly, so that edit is part of
+step 2a's commit and step 2d lowers the entry again. The plan
+did not anticipate an intermediate commit growing the file; the
+alternative was to fold 2a into 2b, which is the separation the
+back brief had just confirmed. The *Definition of done* still
+governs the end state: the entry matches `wc -l` and the file is
+under 4,200 lines.
+
+**Two Definition of done facts were wrong and are corrected
+above.** The `assert_eq!(names` grep matches nothing once
+rustfmt has run, because rustfmt puts `names,` on its own line;
+the criterion now greps the two-line form and returns 5. The
+ryll test-count floor of 351 was never measured -- the real
+pre-phase count is 454. Step 2d's brief is also corrected: a
+`--update` run lowers a second, pre-existing baseline entry for
+`shakenfist-spice-protocol/src/client.rs`.
 
 ## Back brief
 
