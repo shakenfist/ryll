@@ -1163,6 +1163,19 @@ pub(crate) fn filename_timestamp() -> String {
     chrono_now().replace(':', "-")
 }
 
+/// Make `s` safe to embed in a filename: colons, slashes,
+/// backslashes and spaces become hyphens, and anything else
+/// outside `[A-Za-z0-9_.-]` becomes an underscore.
+fn sanitise_for_filename(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            ':' | '/' | '\\' | ' ' => '-',
+            c if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' => c,
+            _ => '_',
+        })
+        .collect::<String>()
+}
+
 // ── PNG encoding ───────────────────────────────────────────
 
 /// Encode RGBA pixels to PNG bytes in memory.
@@ -1937,19 +1950,18 @@ impl BugReport {
         self.window_screenshot_png = Some(png);
     }
 
-    /// Write the bug report as a zip file to `dir`.
-    /// Creates `dir` if it does not exist.
-    /// Returns the path of the written file.
-    pub fn write_zip(&self, dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    /// Write this report's zip entries to `path`, followed by any
+    /// `extra` entries in the order given.
+    ///
+    /// The caller owns the destination filename and the creation of
+    /// its parent directory; everything after that is the same for
+    /// every kind of report, so the entry order lives here.
+    fn write_entries(&self, path: &std::path::Path, extra: &[(&str, &[u8])]) -> anyhow::Result<()> {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
         use zip::ZipWriter;
 
-        std::fs::create_dir_all(dir)?;
-
-        let filename = format!("ryll-bugreport-{}.zip", filename_timestamp());
-        let path = dir.join(&filename);
-        let file = std::fs::File::create(&path)?;
+        let file = std::fs::File::create(path)?;
         let mut zip = ZipWriter::new(file);
         let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
@@ -1967,6 +1979,12 @@ impl BugReport {
             zip.write_all(pcap)?;
         }
 
+        // All three PNG fields are `None` for every report type but
+        // `Display`, so the next three blocks write nothing on the
+        // automatic paths rather than being dead code: `assemble`
+        // gates both screenshot fields on `BugReportType::Display`
+        // and starts `window_screenshot_png` at `None`, which only
+        // `set_window_screenshot` fills and only the GUI calls.
         if let Some(ref png) = self.screenshot_png {
             zip.start_file("screenshot.png", opts)?;
             zip.write_all(png)?;
@@ -1989,7 +2007,24 @@ impl BugReport {
         zip.start_file("runtime-metrics.json", opts)?;
         zip.write_all(metrics_json.as_bytes())?;
 
+        for (name, bytes) in extra {
+            zip.start_file(*name, opts)?;
+            zip.write_all(bytes)?;
+        }
+
         zip.finish()?;
+        Ok(())
+    }
+
+    /// Write the bug report as a zip file to `dir`.
+    /// Creates `dir` if it does not exist.
+    /// Returns the path of the written file.
+    pub fn write_zip(&self, dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+        std::fs::create_dir_all(dir)?;
+
+        let filename = format!("ryll-bugreport-{}.zip", filename_timestamp());
+        let path = dir.join(&filename);
+        self.write_entries(&path, &[])?;
         Ok(path)
     }
 
@@ -2006,54 +2041,10 @@ impl BugReport {
         dir: &std::path::Path,
         filename: &str,
     ) -> anyhow::Result<std::path::PathBuf> {
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-        use zip::ZipWriter;
-
         std::fs::create_dir_all(dir)?;
 
         let path = dir.join(filename);
-        let file = std::fs::File::create(&path)?;
-        let mut zip = ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-
-        zip.start_file("metadata.json", opts)?;
-        zip.write_all(self.metadata_json.as_bytes())?;
-
-        zip.start_file("session.json", opts)?;
-        zip.write_all(self.session_json.as_bytes())?;
-
-        zip.start_file("channel-state.json", opts)?;
-        zip.write_all(self.channel_state_json.as_bytes())?;
-
-        if let Some(ref pcap) = self.pcap_bytes {
-            zip.start_file("traffic.pcap", opts)?;
-            zip.write_all(pcap)?;
-        }
-
-        if let Some(ref png) = self.screenshot_png {
-            zip.start_file("screenshot.png", opts)?;
-            zip.write_all(png)?;
-        }
-
-        if let Some(ref png) = self.screenshot_region_png {
-            zip.start_file("screenshot-region.png", opts)?;
-            zip.write_all(png)?;
-        }
-
-        if let Some(ref png) = self.window_screenshot_png {
-            zip.start_file("window-screenshot.png", opts)?;
-            zip.write_all(png)?;
-        }
-
-        zip.start_file("notifications.json", opts)?;
-        zip.write_all(self.notifications_json.as_bytes())?;
-
-        let metrics_json = serde_json::to_string_pretty(&self.runtime_metrics)?;
-        zip.start_file("runtime-metrics.json", opts)?;
-        zip.write_all(metrics_json.as_bytes())?;
-
-        zip.finish()?;
+        self.write_entries(&path, &[])?;
         Ok(path)
     }
 
@@ -2077,10 +2068,6 @@ impl BugReport {
         runtime_metrics: RuntimeMetrics,
         trigger: Option<TriggerTimestamps>,
     ) -> anyhow::Result<std::path::PathBuf> {
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-        use zip::ZipWriter;
-
         // Pedantic reports never carry a precomputed PNG — the
         // observer fires inside a protocol handler, not the GUI,
         // and pedantic reports use the non-Display branch of
@@ -2105,44 +2092,11 @@ impl BugReport {
         std::fs::create_dir_all(dir)?;
 
         // Encode the gap_key into the filename so it's human-readable
-        // without opening the zip.  Colons become hyphens; slashes and
-        // other characters that are unsafe in filenames become underscores.
-        let safe_key = gap_key
-            .chars()
-            .map(|c| match c {
-                ':' | '/' | '\\' | ' ' => '-',
-                c if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' => c,
-                _ => '_',
-            })
-            .collect::<String>();
+        // without opening the zip.
+        let safe_key = sanitise_for_filename(gap_key);
         let filename = format!("ryll-pedantic-{}-{}.zip", safe_key, filename_timestamp());
         let path = dir.join(&filename);
-        let file = std::fs::File::create(&path)?;
-        let mut zip = ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-
-        zip.start_file("metadata.json", opts)?;
-        zip.write_all(report.metadata_json.as_bytes())?;
-
-        zip.start_file("session.json", opts)?;
-        zip.write_all(report.session_json.as_bytes())?;
-
-        zip.start_file("channel-state.json", opts)?;
-        zip.write_all(report.channel_state_json.as_bytes())?;
-
-        if let Some(ref pcap) = report.pcap_bytes {
-            zip.start_file("traffic.pcap", opts)?;
-            zip.write_all(pcap)?;
-        }
-
-        zip.start_file("notifications.json", opts)?;
-        zip.write_all(report.notifications_json.as_bytes())?;
-
-        let metrics_json = serde_json::to_string_pretty(&report.runtime_metrics)?;
-        zip.start_file("runtime-metrics.json", opts)?;
-        zip.write_all(metrics_json.as_bytes())?;
-
-        zip.finish()?;
+        report.write_entries(&path, &[])?;
         Ok(path)
     }
 
@@ -2170,10 +2124,6 @@ impl BugReport {
         notifications: &Mutex<NotificationStore>,
         runtime_metrics: RuntimeMetrics,
     ) -> anyhow::Result<std::path::PathBuf> {
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-        use zip::ZipWriter;
-
         let description = format!(
             "auto: connection lost on {} ({})",
             cause.channel, cause.error_message
@@ -2197,51 +2147,16 @@ impl BugReport {
 
         std::fs::create_dir_all(dir)?;
 
-        let safe_channel = cause
-            .channel
-            .chars()
-            .map(|c| match c {
-                ':' | '/' | '\\' | ' ' => '-',
-                c if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' => c,
-                _ => '_',
-            })
-            .collect::<String>();
+        let safe_channel = sanitise_for_filename(&cause.channel);
         let filename = format!(
             "ryll-disconnect-{}-{}.zip",
             safe_channel,
             filename_timestamp()
         );
         let path = dir.join(&filename);
-        let file = std::fs::File::create(&path)?;
-        let mut zip = ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-
-        zip.start_file("metadata.json", opts)?;
-        zip.write_all(report.metadata_json.as_bytes())?;
-
-        zip.start_file("session.json", opts)?;
-        zip.write_all(report.session_json.as_bytes())?;
-
-        zip.start_file("channel-state.json", opts)?;
-        zip.write_all(report.channel_state_json.as_bytes())?;
-
-        if let Some(ref pcap) = report.pcap_bytes {
-            zip.start_file("traffic.pcap", opts)?;
-            zip.write_all(pcap)?;
-        }
-
-        zip.start_file("notifications.json", opts)?;
-        zip.write_all(report.notifications_json.as_bytes())?;
-
-        let metrics_json = serde_json::to_string_pretty(&report.runtime_metrics)?;
-        zip.start_file("runtime-metrics.json", opts)?;
-        zip.write_all(metrics_json.as_bytes())?;
 
         let cause_json = serde_json::to_string_pretty(&cause)?;
-        zip.start_file("disconnect-cause.json", opts)?;
-        zip.write_all(cause_json.as_bytes())?;
-
-        zip.finish()?;
+        report.write_entries(&path, &[("disconnect-cause.json", cause_json.as_bytes())])?;
         Ok(path)
     }
 
@@ -2271,9 +2186,6 @@ impl BugReport {
         runtime_metrics: RuntimeMetrics,
     ) -> anyhow::Result<std::path::PathBuf> {
         use shakenfist_spice_protocol::NotifySeverity;
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-        use zip::ZipWriter;
 
         let sev_label = match notification.severity {
             NotifySeverity::Info => "info",
@@ -2313,32 +2225,7 @@ impl BugReport {
             filename_timestamp(),
         );
         let path = dir.join(&filename);
-        let file = std::fs::File::create(&path)?;
-        let mut zip = ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-
-        zip.start_file("metadata.json", opts)?;
-        zip.write_all(report.metadata_json.as_bytes())?;
-
-        zip.start_file("session.json", opts)?;
-        zip.write_all(report.session_json.as_bytes())?;
-
-        zip.start_file("channel-state.json", opts)?;
-        zip.write_all(report.channel_state_json.as_bytes())?;
-
-        if let Some(ref pcap) = report.pcap_bytes {
-            zip.start_file("traffic.pcap", opts)?;
-            zip.write_all(pcap)?;
-        }
-
-        zip.start_file("notifications.json", opts)?;
-        zip.write_all(report.notifications_json.as_bytes())?;
-
-        let metrics_json = serde_json::to_string_pretty(&report.runtime_metrics)?;
-        zip.start_file("runtime-metrics.json", opts)?;
-        zip.write_all(metrics_json.as_bytes())?;
-
-        zip.finish()?;
+        report.write_entries(&path, &[])?;
         Ok(path)
     }
 
