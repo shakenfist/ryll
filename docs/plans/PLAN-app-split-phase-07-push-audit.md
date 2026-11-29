@@ -79,17 +79,21 @@ commit and an ancestor of `develop`.
 | 6 | `debf8b1` (#746) | 2026-11-22 | 26 files, +881 / -29 |
 | 5 | `e2b1fd3` (#804) | 2026-11-26 | 15 files, +1 591 / -339 |
 
-Combined, that is **142 file entries, +12 855 / -6 749**.
+Combined, that is **111 file entries, +12 855 / -6 749**, across
+**72 distinct files** — a file touched by two phases appears once
+per phase in a concatenated patch, which is why the entry count
+exceeds the file count.
 
 `PUSH-AUDIT.md` offers a shortcut: where a plan's phases landed
 contiguously on one branch, `<first>^1..<last>` is exact and no
 filtering is needed. **It does not apply here.** The phases span
 2026-10-10 to 2026-11-26 and the outer range
 `acc7a12^1..e2b1fd3` contains **689 commits and 425 files,
-+70 294 / -75 757** — five times the files and five times the
-insertions of the real patch. Only the recorded `Merged` column
-will do, and the two scripts' output must be read as a superset
-and filtered hit by hit. Decision 1.
++70 294 / -75 757** — against the patch's 72 distinct files that
+is almost six times the files, and five times the insertions.
+Only the recorded `Merged` column will do, and the two scripts'
+output must be read as a superset and filtered hit by hit.
+Decision 1.
 
 ### Phase 6 landed in this repository, not the one that planned it
 
@@ -210,7 +214,7 @@ performs is the one most likely to be silently inverted by this.
 
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
-| 7a | low | haiku | none | Build the audit patch. Run `for m in acc7a12 b245380 79fc466 cdecf94 ecf54b5 debf8b1 e2b1fd3; do git diff "$m^1" "$m"; done > /tmp/plan-audit.patch`. Verify it: `git apply --numstat --summary /tmp/plan-audit.patch` must report 142 file entries totalling +12 855 / -6 749, and the patch must contain `ryll/src/app/ui/usb_panel.rs` (phase 5) and `clippy.toml` (phase 6). Print each merge's diffstat separately so the seven parts are visible. Do not interpret anything; this step only assembles. Report the totals you actually measured, and stop and say so if they differ from the figures above — a mismatch means a merge commit was rewritten and the range needs rechecking before anything else runs. |
+| 7a | low | haiku | none | Build the audit patch. Run `for m in acc7a12 b245380 79fc466 cdecf94 ecf54b5 debf8b1 e2b1fd3; do git diff "$m^1" "$m"; done > /tmp/plan-audit.patch`. Verify it with `git apply --numstat <patch>` and **not** `--numstat --summary`: the latter appends 31 `create mode` lines that a naive line count reads as file entries, which is exactly how this plan first recorded 142. It must report 111 file entries totalling +12 855 / -6 749, and the patch must contain `ryll/src/app/ui/usb_panel.rs` (phase 5) and `clippy.toml` (phase 6). Print each merge's diffstat separately so the seven parts are visible. Do not interpret anything; this step only assembles. Report the totals you actually measured, and stop and say so if they differ from the figures above — a mismatch means a merge commit was rewritten and the range needs rechecking before anything else runs. |
 | 7b | low | sonnet | none | Run wave 1: `AUDIT_BASE=acc7a12^1 AUDIT_HEAD=e2b1fd3 tools/audit/wave1.sh`. Exit codes are tabulated in `PUSH-AUDIT.md`. Two things before you read the output. First, the build/lint/test steps run against the **current tree**, not the audit range, so a failure means `develop` regressed today — report it as such, not as an audit finding. Second, the range-scoped style checks read file content at `AUDIT_HEAD` (2026-11-26), so a long-line or unguarded-`log_message` hit may have been fixed since; report each, fix none, and mark each as needing the step 7e currency check. Exit 7 means the audit is broken, not the code — escalate rather than treating it as a pass. If wave 1 fails on codes 1-3, stop and report; do not proceed to wave 2. |
 | 7c | low | sonnet | none | Run `AUDIT_BASE=acc7a12^1 AUDIT_HEAD=e2b1fd3 tools/audit/wave2-mechanical.sh` and report its output verbatim, then add the style-conformance judgement review from `PUSH-AUDIT.md`'s "Style conformance — judgment portion", run against `/tmp/plan-audit.patch` rather than a range. Critical: the script's range is the 689-commit outer range, so **every hit it reports must be checked against `/tmp/plan-audit.patch` before you report it**, and hits absent from the patch are dropped with a one-line note of how many you dropped. That filtering is the main work of this step. |
 | 7d | medium-to-high | sonnet (2a/2b/2c), opus (2d) | none | The four wave 2 judgement agents from `PUSH-AUDIT.md`, run in parallel, each against `/tmp/plan-audit.patch` rather than a revision range: **2a code quality**, **2b test review**, **2c documentation review**, **2d security review** (opus, high effort). Use each brief in `PUSH-AUDIT.md` verbatim, with three additions. (i) The patch spans 2026-10-10 to 2026-11-26; report what the patch shows and do not check it against the current tree — that is step 7e's job and four agents doing it would be four times redundant. (ii) For 2a, the highest-value target is the seam the plan created: eleven files under `ryll/src/app/ui/` and three panel sub-structs, all `pub(in crate::app)`. Look for state that is now reachable two ways, draw-order assumptions moved between files, and the `UsbPanelOutcome` return type replacing two out-params. (iii) For 2c, `docs/device-redirection.md`'s stale `usb_device_description` reference is already known and fixed in this phase's close-out — do not re-report it. |
@@ -225,7 +229,7 @@ any point after 7a.
 ## Risks and mitigations
 
 1. **The superset range produces findings from other plans.**
-   689 commits and 283 files of unrelated work sit inside
+   689 commits, and 353 distinct files of unrelated work, sit inside
    `acc7a12^1..e2b1fd3`. Mitigation: steps 7c and 7d work from
    `/tmp/plan-audit.patch`, and 7c's brief makes filtering every
    script hit against that patch the step's main job, with a
@@ -263,7 +267,8 @@ any point after 7a.
 ## Definition of done
 
 * `/tmp/plan-audit.patch` was built from the seven recorded merge
-  commits and measured 142 file entries, +12 855 / -6 749. The
+  commits and measured 111 file entries over 72 distinct files,
+  +12 855 / -6 749. The
   measured figures are recorded in the execution notes, whether
   or not they matched.
 
@@ -325,3 +330,56 @@ are a separate pull request with its own review.
 guest. Unlike phases 4 and 5, this one changes no code — if a
 step proposes a code change, it has left its scope and should
 stop and say so.
+
+## Execution notes
+
+### 2026-11-29 (UTC) — back brief
+
+Mikal answered both back-brief questions before any step ran.
+`reconnect.rs` is to be **declined in writing**, as decision 3
+proposed, and this session may push the branch and open the pull
+request itself when the definition of done is checked. Nothing in
+the phase needed a guest or a live system, as the back brief
+predicted.
+
+### Departure: the patch lives in the scratchpad, not `/tmp`
+
+Steps 7a, 7c and 7d name `/tmp/plan-audit.patch`. The patch was
+written to this session's scratchpad instead, at
+`…/scratchpad/audit/plan-audit.patch`, because that is where this
+session is required to keep intermediate files. Nothing else about
+those steps changed.
+
+### Step 7a corrected this plan: 142 file entries was wrong
+
+The patch is right and the range is right. The *count* in this
+plan was not.
+
+`git diff` over the seven recorded merge commits produces
+**111 file entries** across **72 distinct files**, with
+**+12 855 / -6 749**. The insertions and deletions are exactly as
+planned; only the entry count was wrong, and this plan recorded
+142.
+
+The cause is worth recording, because it is a trap of the same
+shape as the `too_many_lines` one in the survey. The figure came
+from `git apply --numstat --summary`, counted with an `awk`
+condition of `NF >= 3`. `--summary` appends a `create mode 100644
+<path>` line per added file, and there are 31 of them in this
+patch; each has four fields, so each was counted as a file entry.
+111 + 31 = 142. Counting `git apply --numstat` alone, with no
+`--summary`, gives 111.
+
+Step 7a's sub-agent measured 111, reported the mismatch against
+this plan's figure, and stopped without diagnosing it, which is
+what its brief asked for and the reason the error was caught
+before the judgement agents ran on a wrong premise. The figures
+are corrected at source above — in the survey, in decision 1's
+step, in risk 1 and in the definition of done — and step 7a's
+brief now names the correct command and says why.
+
+One downstream figure moved with it. Risk 1 said 283 files of
+unrelated work sit inside the outer range, which was 425 minus
+the bad 142. The comparison is only meaningful between distinct
+file counts: 425 against 72, so **353** distinct files in that
+range are not in the patch.
