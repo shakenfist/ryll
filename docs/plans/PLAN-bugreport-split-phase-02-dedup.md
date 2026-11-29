@@ -429,9 +429,18 @@ to leave on the old idiom with the reason.
 * `pre-commit run --all-files`.
 
 Nothing in this phase is feature-gated, so the slim lanes are
-expected to be uneventful; they are run because the test-support
-module is new code reached only under `cfg(test)`, which the
-`--all-targets` lanes are the only thing that compiles.
+expected to be uneventful.
+
+**This paragraph used to claim that the slim lanes compile the
+new test-support module, and it was wrong.**
+`tools/check-slim-renderer.sh` hardcodes `PKG` to
+`shakenfist-spice-renderer`, so it never builds `ryll` at all,
+and every `ryll` clippy lane in `make lint` used the default
+feature set. The `--no-default-features` builds of `ryll` that do
+exist are `cargo check` without `--all-targets`, so they compile
+the binary and not its tests. Nothing compiled `ryll`'s
+`cfg(test)` code outside the default features, which is how two
+feature-coupled tests reached review; see the execution notes.
 
 ## Risks and mitigations
 
@@ -441,7 +450,7 @@ module is new code reached only under `cfg(test)`, which the
 | The three automatic writers do carry a PNG after all, making decision 4 a behaviour change | Survey finding 2 traces all three fields to `None` through `assemble`'s `Display` gate and `set_window_screenshot`'s `&mut self`. 2a's brief says to stop and report rather than adjust an assertion if a PNG entry appears. |
 | 2c's migration quietly weakens an assertion | The brief forbids changing what a test asserts, and the entry lists 2a wrote are the same lists afterwards. The management session reads 2c's diff for assertion changes specifically, not just for compilation. |
 | The phase drifts into phase 4's `ReportSources` | The five entry points' public signatures being unchanged is a *Definition of done* item, checked with `git diff`. |
-| `#[cfg(test)] mod testsupport` in a binary crate does not compile, or trips a lint under `--no-default-features` | Step 2d runs the slim and per-feature lanes, which are the only lanes that compile `cfg(test)` code in that configuration. If it does not work, decision 6 falls back to a nested module and phase 3 moves it. |
+| `#[cfg(test)] mod testsupport` in a binary crate does not compile, or trips a lint under `--no-default-features` | **This mitigation did not work: it named lanes that do not compile `ryll`'s `cfg(test)` code at all.** The review round added `cargo clippy -p ryll --no-default-features --all-targets` to `make lint`, which is now the lane this risk needed. The module itself compiles and lints clean there, so decision 6's fallback to a nested module was not needed. |
 
 ## Definition of done
 
@@ -508,11 +517,33 @@ module is new code reached only under `cfg(test)`, which the
   corrected to what a phase that did all of its work actually
   reaches. It is not relaxed further than that: 4,300 still
   fails if a later change to this phase adds bulk.
+
+  **It then fired, and is left failing.** Review round 1 took the
+  file to 4,309, nine lines over, and the bound is deliberately
+  not moved a second time. The 35 lines it added are a
+  table-driven unit test for `sanitise_for_filename` (22), the
+  reworded PNG comment (4) and the note explaining why the
+  `write_zip_named` test uses a literal filename (5) -- all test
+  and comment, none of it production bulk, and all of it asked
+  for by the review. The bound is a proxy for "did the dedup
+  actually happen", which 4,274 answered at the point the
+  phase's own work ended; it is not a cap on test coverage, and
+  the right response to it catching a required test is to say so
+  rather than to raise it again. `tools/source-size-baseline` is
+  a separate mechanism that has to track reality, so its entry
+  is hand-raised to 4,309 in the review-round commit.
 * `git diff --name-only origin/develop` lists only
   `ryll/src/bugreport.rs`, `ryll/src/main.rs`,
-  `ryll/src/testsupport.rs`, `tools/source-size-baseline` and
-  files under `docs/plans/`. No `Cargo.toml`, no `Cargo.lock`,
-  nothing else under `src/`.
+  `ryll/src/testsupport.rs`, `tools/source-size-baseline`,
+  `Makefile`, `ARCHITECTURE.md` and files under
+  `docs/plans/`. No `Cargo.toml`, no `Cargo.lock`, nothing
+  else under `src/`.
+
+  `Makefile` and `ARCHITECTURE.md` were added by the review
+  round and were not in the criterion as written; the
+  *Execution notes* say why each was worth widening the fence
+  for. Both are one-purpose edits: a lint lane, and a line in
+  a file tree.
 * `pre-commit run --all-files` passes, and `make lint` passes
   including all nine stages of `tools/check-slim-renderer.sh`.
 
@@ -613,6 +644,74 @@ under the default; it now compares the signature lines
 themselves. Step 2d's brief is corrected too: a `--update` run
 lowers a second, pre-existing baseline entry for
 `shakenfist-spice-protocol/src/client.rs`.
+
+### Review round 1 (2026-11-29, AEDT)
+
+The automated review on #829 raised 2 `fix`, 1 `document`, 4
+`consider` and 3 `none`. Both `fix` items were real, both were
+latent rather than CI-visible, and they share one cause: step
+2a's characterisation tests are coupled to the default feature
+set.
+
+* `test_write_zip_named_uses_given_filename_and_entry_list`
+  called `crate::auto_snapshot::auto_snapshot_filename`, and
+  `mod auto_snapshot` is gated on the `gui` feature, so
+  `cargo clippy -p ryll --no-default-features --all-targets`
+  failed to compile. Reproduced before fixing: that lane's only
+  error was this one, with no pre-existing warnings behind it.
+  The test now uses a literal filename, since what it pins is
+  that the zip lands at the name it was given.
+* All five entry lists named `traffic.pcap` unconditionally,
+  but both pcap drain helpers return `None` without the
+  `capture` feature, so all five assertions would have failed
+  there. A `testsupport::expected_entries` helper now drops
+  that one entry when the feature is off, which keeps the
+  complete list at each call site -- the list is the
+  characterisation -- and puts the single subtraction in one
+  documented place.
+
+The cause is the gap this plan asserted did not exist, now
+corrected above: no lane compiled `ryll`'s `cfg(test)` code
+outside the default features. `make lint` gains
+`cargo clippy --frozen -p ryll --no-default-features
+--all-targets -- -D warnings`, which CI picks up because the
+workflow runs `make lint`. That lane catches the first item's
+class, not the second's: a test that compiles slim and then
+fails an assertion needs the tests *run* slim, and nothing
+does that. Doubling the test matrix did not belong in a
+refactor phase, so it is recorded here as the remaining gap --
+the five assertions are now configuration-independent, so they
+would pass such a run.
+
+The `document` item was also right: the core's PNG comment
+opened by claiming all three fields are `None` for every type
+but `Display`, which its own next clause contradicted.
+`window_screenshot_png` starts `None` for *every* type,
+including `Display`, and is filled only by
+`set_window_screenshot`, which the GUI calls for a `Ui` report
+(`docs/diagnostics.md` and `test_bug_report_assemble_ui` both
+say so). Reworded to say what is actually true of the three
+automatic paths.
+
+Three of the four `consider` items were taken because they are
+small and about code this phase wrote: a direct table-driven
+test for `sanitise_for_filename`, whose `_` arm no writer test
+reaches although it is what stops a server-chosen channel name
+or gap key reaching the filesystem intact; a `testsupport.rs`
+line in `ARCHITECTURE.md`'s file tree; and switching the
+`write_zip_named` test to `BugReportType::AutoSnapshot`, the
+only type its production caller passes, so the test exercises
+the merged-channel pcap branch the real path takes. The entry
+list is identical either way, so the collapse's proof is
+unweakened.
+
+The three `none` items were accepted as informational. One is
+worth keeping in the record: `disconnect-cause.json` is now
+serialised before the zip is created rather than after six
+`start_file` calls, so a serialisation failure leaves no file
+instead of a partial one. That is a real difference from the
+phase's "nothing observable changed" claim, in the safer
+direction, on an error path `DisconnectCause` cannot reach.
 
 ## Back brief
 

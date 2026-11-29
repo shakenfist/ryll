@@ -43,6 +43,26 @@ pub fn stub_metrics() -> RuntimeMetrics {
     RuntimeMetrics::unavailable("stub metrics for testing")
 }
 
+/// The entry list a report should carry, given the complete list a
+/// default build produces.
+///
+/// `traffic.pcap` is dropped when the `capture` feature is off:
+/// `drain_channel_pcap_within` and `drain_all_pcap_within` both return
+/// `None` there, so no report has one. Every other entry is the same in
+/// every configuration.
+///
+/// Call sites keep the complete list, so the archive a user receives
+/// stays readable in the test, and the one feature-dependent
+/// subtraction lives here rather than in a `#[cfg]` block at each of
+/// them.
+pub fn expected_entries<'a>(full: &[&'a str]) -> Vec<&'a str> {
+    let mut names: Vec<&'a str> = full.to_vec();
+    if !cfg!(feature = "capture") {
+        names.retain(|name| *name != "traffic.pcap");
+    }
+    names
+}
+
 /// Names of every entry in the zip at `path`, in archive order.
 pub fn entry_names(path: &std::path::Path) -> Vec<String> {
     let file = std::fs::File::open(path).unwrap();

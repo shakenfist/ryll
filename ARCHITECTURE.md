@@ -236,6 +236,8 @@ ryll/src/
 ├── settings.rs          # is_verbose() gate
 ├── streaming_state.rs   # Derived state for the streaming status-bar
 │                        #   indicator and the flap heuristic
+├── testsupport.rs       # #[cfg(test)] fixtures shared by the unit tests:
+│                        #   TestSources, temp dirs, zip-entry helpers
 └── web/                 # --web mode
     ├── mod.rs           # run_web() entry, EncoderInfra stop helper
     ├── server.rs        # WebState, axum router, TLS config, bind/serve

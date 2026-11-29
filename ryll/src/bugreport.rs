@@ -1979,12 +1979,16 @@ impl BugReport {
             zip.write_all(pcap)?;
         }
 
-        // All three PNG fields are `None` for every report type but
-        // `Display`, so the next three blocks write nothing on the
-        // automatic paths rather than being dead code: `assemble`
-        // gates both screenshot fields on `BugReportType::Display`
-        // and starts `window_screenshot_png` at `None`, which only
-        // `set_window_screenshot` fills and only the GUI calls.
+        // All three PNG fields are `None` on the three automatic
+        // paths, so the next three blocks write nothing there rather
+        // than being dead code. `assemble` fills the two screenshot
+        // fields only for `BugReportType::Display`, and starts
+        // `window_screenshot_png` at `None` for every type: the only
+        // thing that fills it is `set_window_screenshot`, which needs
+        // `&mut self` and is reached only from the GUI, where it puts
+        // `window-screenshot.png` in a `Ui` report. The automatic
+        // writers hold their report in an immutable local, so none of
+        // them can reach that setter.
         if let Some(ref png) = self.screenshot_png {
             zip.start_file("screenshot.png", opts)?;
             zip.write_all(png)?;
@@ -2311,7 +2315,7 @@ impl BugReport {
 mod tests {
     use super::*;
     use crate::testsupport::{
-        entry_bytes, entry_names, entry_text, stub_metrics, temp_dir, TestSources,
+        entry_bytes, entry_names, entry_text, expected_entries, stub_metrics, temp_dir, TestSources,
     };
     use serde_json::json;
 
@@ -2519,6 +2523,32 @@ mod tests {
         assert!(ts.ends_with('Z'));
     }
 
+    // The `_` arm is what stops a server-chosen channel name or gap
+    // key reaching the filesystem intact, and no writer test reaches
+    // it: `write_disconnect` and `write_pedantic` between them only
+    // exercise the hyphen arm. Pin the whole mapping here instead, now
+    // that both writers share one copy of it.
+    #[test]
+    fn sanitise_for_filename_maps_every_character_class() {
+        // Separators and spaces become hyphens, so nothing the caller
+        // supplies can introduce a path component.
+        assert_eq!(sanitise_for_filename("a:b/c\\d e"), "a-b-c-d-e");
+        // Letters, digits, underscore, hyphen and dot pass through.
+        assert_eq!(sanitise_for_filename("Ab9_-."), "Ab9_-.");
+        // A dot passes through, so `..` survives -- harmless only
+        // because every separator has already become a hyphen, leaving
+        // it nothing to traverse with.
+        assert_eq!(sanitise_for_filename("../etc"), "..-etc");
+        // Everything else becomes an underscore: non-ASCII, control
+        // characters, and percent-encoding or shell punctuation.
+        assert_eq!(sanitise_for_filename("caf\u{e9}"), "caf_");
+        assert_eq!(sanitise_for_filename("a\tb\nc\0d"), "a_b_c_d");
+        assert_eq!(sanitise_for_filename("%2e%2e"), "_2e_2e");
+        assert_eq!(sanitise_for_filename("a;b|c$(d)"), "a_b_c__d_");
+        // Empty in, empty out.
+        assert_eq!(sanitise_for_filename(""), "");
+    }
+
     #[test]
     fn test_encode_png() {
         // 2x2 red RGBA image
@@ -2569,7 +2599,7 @@ mod tests {
         let src = TestSources::new();
 
         let mut report = BugReport::assemble(
-            BugReportType::Input,
+            BugReportType::AutoSnapshot,
             "named zip".to_string(),
             None,
             "10.0.0.1:5900",
@@ -2592,15 +2622,20 @@ mod tests {
 
         let tmp = temp_dir();
 
-        let filename = crate::auto_snapshot::auto_snapshot_filename(47.3);
-        let path = report.write_zip_named(tmp.path(), &filename).unwrap();
-        assert_eq!(path, tmp.path().join(&filename));
+        // A literal rather than a call to `auto_snapshot_filename`:
+        // `mod auto_snapshot` is gated on the `gui` feature, and what
+        // this test pins is that the zip lands at whatever name it was
+        // given, which a literal pins just as well. The generator's own
+        // format has its own tests in auto_snapshot.rs.
+        let filename = "ryll-auto-snapshot-2026-05-18T20-37-42Z-T+47.3s.zip";
+        let path = report.write_zip_named(tmp.path(), filename).unwrap();
+        assert_eq!(path, tmp.path().join(filename));
         assert!(path.exists(), "named zip does not exist: {:?}", path);
 
         let names = entry_names(&path);
         assert_eq!(
             names,
-            vec![
+            expected_entries(&[
                 "metadata.json",
                 "session.json",
                 "channel-state.json",
@@ -2608,7 +2643,7 @@ mod tests {
                 "window-screenshot.png",
                 "notifications.json",
                 "runtime-metrics.json",
-            ]
+            ])
         );
     }
 
@@ -2651,14 +2686,14 @@ mod tests {
             // Automatic reports never carry a PNG entry.
             assert_eq!(
                 names,
-                vec![
+                expected_entries(&[
                     "metadata.json",
                     "session.json",
                     "channel-state.json",
                     "traffic.pcap",
                     "notifications.json",
                     "runtime-metrics.json",
-                ]
+                ])
             );
         }
     }
@@ -2702,7 +2737,7 @@ mod tests {
         let names = entry_names(&path);
         assert_eq!(
             names,
-            vec![
+            expected_entries(&[
                 "metadata.json",
                 "session.json",
                 "channel-state.json",
@@ -2711,7 +2746,7 @@ mod tests {
                 "screenshot-region.png",
                 "notifications.json",
                 "runtime-metrics.json",
-            ]
+            ])
         );
 
         // Verify metadata contains expected fields
@@ -3786,14 +3821,14 @@ mod tests {
         // Pedantic reports do not include a screenshot.
         assert_eq!(
             names,
-            vec![
+            expected_entries(&[
                 "metadata.json",
                 "session.json",
                 "channel-state.json",
                 "traffic.pcap",
                 "notifications.json",
                 "runtime-metrics.json",
-            ]
+            ])
         );
 
         // Verify metadata identifies this as a Pedantic report.
@@ -4015,7 +4050,7 @@ mod tests {
         let names = entry_names(&path);
         assert_eq!(
             names,
-            vec![
+            expected_entries(&[
                 "metadata.json",
                 "session.json",
                 "channel-state.json",
@@ -4023,7 +4058,7 @@ mod tests {
                 "notifications.json",
                 "runtime-metrics.json",
                 "disconnect-cause.json",
-            ]
+            ])
         );
 
         // disconnect-cause.json should round-trip the fields we set,

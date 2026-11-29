@@ -436,7 +436,12 @@ intentional, is the whole of the work.
   helper, and every test moved onto them.
 
 Still one file at the end of this phase. **Measured outcome:
-`bugreport.rs` went from 4,455 lines to 4,274, a net `-181`.**
+the dedup took `bugreport.rs` from 4,455 lines to 4,274, a net
+`-181`; the pull request's review round then added 35 lines of
+test and comment, so the file lands at 4,309 and the phase's net
+is `-146`.** The 35 are a unit test for the extracted sanitiser,
+a corrected comment, and a note on a test's literal filename --
+see the phase plan's *Execution notes* for why each was taken.
 Two estimates stood here before and both were wrong, in the same
 direction. The first, `-400` of code and 3,855, phase 2's survey
 found impossible: 400 lines is the whole span of the five
