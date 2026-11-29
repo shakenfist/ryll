@@ -466,13 +466,24 @@ module is new code reached only under `cfg(test)`, which the
   `grep -c 'assert_eq!(names'` matches nothing once rustfmt has
   run, and is what this criterion said before step 2a measured
   it.
-* The five entry points' signatures are unchanged. This prints
-  nothing:
+* The five entry points' signatures are unchanged. Compare the
+  signature lines themselves rather than a diff, because a diff of
+  this file is algorithm-dependent (see below). This prints nothing:
 
   ```
-  git diff origin/develop -- ryll/src/bugreport.rs |
-    grep -E '^[-+] *pub fn write_(zip|zip_named|pedantic|disconnect|notification)'
+  sigs() { grep -E '^    pub fn write_(zip|zip_named|pedantic|disconnect|notification)' "$@"; }
+  diff <(git show origin/develop:ryll/src/bugreport.rs | sigs) \
+       <(sigs ryll/src/bugreport.rs)
   ```
+
+  The grep-the-diff form this criterion carried before reports a
+  false positive under git's default myers algorithm: with the core
+  inserted immediately above `write_zip`, myers matches `write_zip`'s
+  old body to the new core's body and re-emits `write_zip`'s
+  signature as a `-`/`+` pair of byte-identical lines. `patience`
+  prints nothing and `histogram` prints two. The signature did not
+  change, and source should not be reshuffled to flatter a diff
+  heuristic.
 
 * `grep -c '#\[allow(clippy::too_many_arguments)\]'
   ryll/src/bugreport.rs` is still 5: this phase retires none of
@@ -552,13 +563,29 @@ back brief had just confirmed. The *Definition of done* still
 governs the end state: the entry matches `wc -l` and the file is
 under 4,200 lines.
 
-**Two Definition of done facts were wrong and are corrected
-above.** The `assert_eq!(names` grep matches nothing once
+**Step 2b changed no test, and the collapse is byte-identical
+rather than merely entry-identical.** The five pinned assertions
+passed unmodified. They pin entry names and order, not contents, so
+the five writers' serialisation was compared directly as well: all
+five already used `Stored` compression and `to_string_pretty` for
+`runtime-metrics.json`, and the extracted sanitiser's character
+mapping is identical to both closures it replaces. The core sits
+above its callers; step 2b offered to move it below
+`write_notification` so that git's default diff algorithm would stop
+re-emitting `write_zip`'s signature, and that was declined. The
+criterion was wrong, not the code's layout.
+
+**Three Definition of done criteria were wrong, and are
+corrected above.** Running them rather than reading them is what
+found all three. The `assert_eq!(names` grep matches nothing once
 rustfmt has run, because rustfmt puts `names,` on its own line;
-the criterion now greps the two-line form and returns 5. The
-ryll test-count floor of 351 was never measured -- the real
-pre-phase count is 454. Step 2d's brief is also corrected: a
-`--update` run lowers a second, pre-existing baseline entry for
+the criterion now greps the two-line form and returns 5. The ryll
+test-count floor of 351 was never measured -- the real pre-phase
+count is 454. The signature criterion grepped a diff, which made
+it depend on git's diff algorithm and report a false positive
+under the default; it now compares the signature lines
+themselves. Step 2d's brief is corrected too: a `--update` run
+lowers a second, pre-existing baseline entry for
 `shakenfist-spice-protocol/src/client.rs`.
 
 ## Back brief
