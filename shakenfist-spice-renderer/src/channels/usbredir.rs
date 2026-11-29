@@ -431,11 +431,13 @@ impl UsbredirChannel {
 
     #[expect(
         clippy::too_many_lines,
-        reason = "the usbredir protocol's dispatch: one arm per parser packet, \
-         with the control, bulk and interrupt arms doing their transfer \
-         bookkeeping inline. They share the device's configuration, \
-         alt-setting and in-flight transfer state, so pulling them apart \
-         would thread that state through a dozen small methods"
+        reason = "the usbredir protocol's dispatch: fifteen arms, one per packet \
+         the parser produces, plus a debug fallthrough, with the control, bulk \
+         and interrupt arms doing their transfer bookkeeping inline. What the \
+         arms share is the opened device in `backend` and the `send_usbredir` \
+         reply helper, nine uses each, so pulling them apart would thread a \
+         `&mut self` borrow through a dozen one-arm methods and leave the \
+         dispatch reading no better"
     )]
     async fn handle_usbredir_message(&mut self, msg: UsbredirMessage) -> Result<()> {
         let type_name = payload_type_name(&msg.payload);
