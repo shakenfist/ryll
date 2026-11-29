@@ -212,7 +212,7 @@ rather than waiting for a reviewer.
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
 | 1. Audio geometry and notify text | This file, steps below | Complete | f452676 |
-| 2. Inventory | PLAN-untrusted-value-sweep-phase-02-inventory.md | In progress | |
+| 2. Inventory | PLAN-untrusted-value-sweep-phase-02-inventory.md | Complete | 74e1682 |
 | 3. Close the gaps | - | Not started | |
 | 4. Gateway validation | - | Not started | |
 | 5. Regression guards | - | Not started | |
