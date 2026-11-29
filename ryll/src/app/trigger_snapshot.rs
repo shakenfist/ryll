@@ -548,25 +548,53 @@ mod tests {
         );
     }
 
+    /// `UiFlags` with exactly the `index`-th field true, counting in
+    /// declaration order. Every other field is false, so whichever
+    /// element lights up is the one `ui_elements` paired this field
+    /// with.
+    fn only_flag_set(index: usize) -> UiFlags {
+        UiFlags {
+            notifications_panel: index == 0,
+            menu_or_popup: index == 1,
+            traffic_viewer: index == 2,
+            usb_panel: index == 3,
+            folders_panel: index == 4,
+            protocol_gaps: index == 5,
+            bug_report_dialog: index == 6,
+            region_select: index == 7,
+            paste_error_dialog: index == 8,
+            connection_modal: index == 9,
+        }
+    }
+
     #[test]
     fn ui_element_flags_stay_with_their_names() {
-        let elements = ui_elements(UiFlags {
-            notifications_panel: false,
-            menu_or_popup: false,
-            traffic_viewer: false,
-            usb_panel: true,
-            folders_panel: false,
-            protocol_gaps: false,
-            bug_report_dialog: false,
-            region_select: false,
-            paste_error_dialog: false,
-            connection_modal: false,
-        });
-        let open: Vec<&str> = elements
-            .iter()
-            .filter(|(_, o)| *o)
-            .map(|(n, _)| *n)
-            .collect();
-        assert_eq!(open, ["usb_panel"]);
+        // One flag at a time, all ten. Setting a single flag and
+        // asserting one name would leave a swap between any two of
+        // the other nine undetected: both are false, so the open
+        // list does not change. Walking every position is what makes
+        // a swap fail, because each flag has to light up the element
+        // at its own position and no other.
+        //
+        // The expected name comes from the array rather than a
+        // literal on purpose. `ui_element_names_are_the_published_contract`
+        // already pins the ten names and their order against
+        // literals, so this test owns the flag-to-position binding
+        // alone and a deliberate rename stays a two-place change.
+        for index in 0..10 {
+            let elements = ui_elements(only_flag_set(index));
+            let open: Vec<&str> = elements
+                .iter()
+                .filter(|(_, o)| *o)
+                .map(|(n, _)| *n)
+                .collect();
+            assert_eq!(
+                open,
+                [elements[index].0],
+                "the flag at position {index} lit up {open:?} instead of \
+                 {:?} alone; a flag-to-name binding has moved",
+                elements[index].0,
+            );
+        }
     }
 }
