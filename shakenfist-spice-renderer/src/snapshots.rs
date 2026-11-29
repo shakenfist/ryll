@@ -954,6 +954,11 @@ pub struct UsbredirSnapshot {
     /// well-behaved one never does; it counts across device
     /// attachments, so it survives the disk being detached.
     pub bulk_writes_refused: u64,
+    /// Count of `COMPRESSED_DATA` frames dropped because the
+    /// declared uncompressed size exceeded the 64 MiB safety
+    /// cap. A non-zero value indicates a misbehaving or
+    /// malicious server.
+    pub decompressed_size_limit_exceeded_count: u64,
 
     // --- protocol caps observed at handshake ---
     /// Capability bitmask the server reported in its Hello

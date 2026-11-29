@@ -96,6 +96,10 @@ pub struct UsbredirChannel {
     /// the device's own count goes away with the device. Mirrored into
     /// `UsbredirSnapshot::bulk_writes_refused`.
     bulk_writes_refused: u64,
+    /// Count of `COMPRESSED_DATA` frames dropped because the declared
+    /// uncompressed size exceeded the 64 MiB safety cap. Mirrored into
+    /// `UsbredirSnapshot::decompressed_size_limit_exceeded_count`.
+    decompressed_size_limit_exceeded_count: u64,
 
     // Virtual disks to auto-connect after hello exchange
     auto_connect_disks: Vec<VirtualDiskConfig>,
@@ -157,6 +161,7 @@ impl UsbredirChannel {
             device_disconnect_total: 0,
             last_device_event_ts_secs: None,
             bulk_writes_refused: 0,
+            decompressed_size_limit_exceeded_count: 0,
             auto_connect_disks,
             interrupt_tx,
             interrupt_rx,
@@ -400,6 +405,10 @@ impl UsbredirChannel {
                 "usbredir: decompressed size {} exceeds limit, dropping",
                 uncompressed_size
             );
+            self.decompressed_size_limit_exceeded_count = self
+                .decompressed_size_limit_exceeded_count
+                .saturating_add(1);
+            self.update_snapshot();
             return Ok(());
         }
 
@@ -1131,6 +1140,8 @@ impl UsbredirChannel {
             snap.device_disconnect_total = self.device_disconnect_total;
             snap.last_device_event_ts_secs = self.last_device_event_ts_secs;
             snap.bulk_writes_refused = self.bulk_writes_refused;
+            snap.decompressed_size_limit_exceeded_count =
+                self.decompressed_size_limit_exceeded_count;
             // Protocol caps.
             snap.server_caps = self.server_caps;
             snap.client_caps = self.client_caps;
@@ -1366,5 +1377,42 @@ mod tests {
             .await
             .expect("the write happens");
         assert_eq!(snapshot.lock().unwrap().bulk_writes_refused, 0);
+    }
+
+    fn compressed_frame(uncompressed_size: u32) -> Vec<u8> {
+        let mut payload = vec![0u8]; // compression type 0: stored
+        payload.extend_from_slice(&uncompressed_size.to_le_bytes());
+        payload
+    }
+
+    /// A frame declaring more than the cap is dropped and counted, so
+    /// the bug report shows it; one under the cap is not counted.
+    #[tokio::test]
+    async fn an_oversized_declared_decompression_is_counted_in_the_snapshot() {
+        let (mut channel, snapshot, _image, _peers) = channel_with_virtual_disk(1).await;
+
+        channel
+            .handle_vmc_compressed_data(&compressed_frame(0))
+            .await
+            .expect("an empty frame under the cap is fine");
+        assert_eq!(
+            snapshot
+                .lock()
+                .unwrap()
+                .decompressed_size_limit_exceeded_count,
+            0
+        );
+
+        channel
+            .handle_vmc_compressed_data(&compressed_frame(64 * 1024 * 1024 + 1))
+            .await
+            .expect("an oversized frame is dropped, not an error");
+        assert_eq!(
+            snapshot
+                .lock()
+                .unwrap()
+                .decompressed_size_limit_exceeded_count,
+            1
+        );
     }
 }
