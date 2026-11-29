@@ -12,6 +12,22 @@ use crate::notifications::{self as notifications, NotificationSource};
 use crate::reconnect_policy::MAX_RECONNECT_ATTEMPTS;
 use crate::streaming_state::{self, StreamingState};
 
+/// The stats-bar auto-snapshot line: zips on disk over the retention
+/// cap.
+///
+/// The two numbers have to be the same quantity, because the `/` reads
+/// as a ratio. `auto_snapshots_saved` is a monotonic lifetime counter
+/// and `--auto-snapshot-cap` is an on-disk retention cap, so rendering
+/// one over the other gave a numerator any session outliving
+/// `cap * interval` exceeded: an operator reported `97/20` and
+/// reasonably read it as pruning having failed, when the directory
+/// held exactly 20 files. `auto_snapshots_on_disk` is what the last
+/// prune counted in the directory, which is the quantity the cap
+/// bounds.
+fn auto_snapshot_label(on_disk: u64, cap: usize) -> String {
+    format!("Auto-snapshot: {}/{}", on_disk, cap)
+}
+
 impl RyllApp {
     pub(in crate::app) fn draw_stats_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
         let streaming_state = self.classify_streaming_state();
@@ -148,16 +164,24 @@ impl RyllApp {
         // active (hiding the line avoids visual noise in normal
         // sessions).
         if let Some(_interval_secs) = self.auto_snapshot_interval {
-            let (saved, _pruned) = self
+            let (saved, pruned, on_disk) = self
                 .app_snapshot
                 .lock()
-                .map(|s| (s.auto_snapshots_saved, s.auto_snapshots_pruned))
-                .unwrap_or((0, 0));
+                .map(|s| {
+                    (
+                        s.auto_snapshots_saved,
+                        s.auto_snapshots_pruned,
+                        s.auto_snapshots_on_disk,
+                    )
+                })
+                .unwrap_or((0, 0, 0));
             ui.separator();
-            ui.label(format!(
-                "Auto-snapshot: {}/{}",
-                saved, self.auto_snapshot_cap
-            ));
+            ui.label(auto_snapshot_label(on_disk, self.auto_snapshot_cap))
+                .on_hover_text(format!(
+                    "{} zips on disk, which the cap bounds. \
+                     {} written and {} pruned this session.",
+                    on_disk, saved, pruned
+                ));
         }
 
         if let ReconnectState::Pending { attempt, .. } = &self.reconnect_state {
@@ -418,5 +442,21 @@ impl RyllApp {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::auto_snapshot_label;
+
+    /// The numerator is the zips on disk, so it is bounded by the cap
+    /// it is rendered over. The reported case was `saved: 96,
+    /// pruned: 76` with 20 files on disk, which the old
+    /// `{saved}/{cap}` rendered as `96/20`; see issue #433.
+    #[test]
+    fn label_shows_zips_on_disk_against_the_cap() {
+        assert_eq!(auto_snapshot_label(20, 20), "Auto-snapshot: 20/20");
+        assert_eq!(auto_snapshot_label(3, 20), "Auto-snapshot: 3/20");
+        assert_eq!(auto_snapshot_label(0, 20), "Auto-snapshot: 0/20");
     }
 }

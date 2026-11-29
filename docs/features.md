@@ -169,9 +169,11 @@ operator notices a symptom — useful for intermittent issues like
 audio silences that last only 30 seconds mid-session.
 
 A startup `Info` notification confirms the mode is active. The
-status bar shows `Auto-snapshot: {saved}/{cap}` while the mode
-is enabled. The default rolling cap is 20 zips; oldest are pruned
-when the cap is exceeded.
+status bar shows `Auto-snapshot: {on disk}/{cap}` while the mode
+is enabled -- the zips in the directory, which the cap bounds, not
+a lifetime count; hover for how many this session wrote and pruned.
+The default rolling cap is 20 zips; oldest are pruned when the cap
+is exceeded.
 
 Each zip is a full bug-report artefact (channel-state.json with
 all channels merged, traffic.pcap covering all channels, metadata,

@@ -137,6 +137,23 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
 /// Prune the oldest auto-snapshot zips in `dir` until at most `cap`
 /// files remain and their combined size is at most `byte_cap` bytes.
 ///
+/// What a prune did, and what it left behind.
+///
+/// `remaining` is why this is a struct rather than a count: it is the
+/// number of auto-snapshot zips on disk after the prune, which the
+/// stats bar renders over the retention cap. Only the prune knows it,
+/// because the directory can hold zips this session did not write --
+/// an operator reusing one `--bug-report-dir` across restarts inherits
+/// the last run's -- so no counter of this session's writes can be
+/// turned into it. See issue #433.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PruneOutcome {
+    /// Files this prune deleted.
+    pub deleted: usize,
+    /// Files left in the directory afterwards.
+    pub remaining: usize,
+}
+
 /// Both budgets are enforced because neither alone bounds the
 /// directory: a count cap says nothing about size (see
 /// `DEFAULT_AUTO_SNAPSHOT_BYTE_CAP`), and a byte cap alone would let a
@@ -147,12 +164,10 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
 /// the filename embeds a UTC timestamp so lex order equals chronological
 /// order.
 ///
-/// Returns the number of files deleted.
-///
 /// Errors from `std::fs::remove_file` are logged at `warn` level but do
 /// not abort the prune — we delete as many as we can, and the next tick
 /// retries whatever is still over budget.
-pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> usize {
+pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> PruneOutcome {
     // (path, size in bytes). A file that disappears between read_dir
     // and its metadata call (operator tidying up, a second ryll on the
     // same directory) is dropped rather than counted at zero.
@@ -169,7 +184,7 @@ pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> usize {
             .collect(),
         Err(e) => {
             warn!("auto-snapshot: cannot read output dir for pruning: {}", e);
-            return 0;
+            return PruneOutcome::default();
         }
     };
 
@@ -200,7 +215,13 @@ pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> usize {
             }
         }
     }
-    deleted
+    PruneOutcome {
+        deleted,
+        // What the listing found, less what we actually managed to
+        // delete, so a failed `remove_file` is still counted as on
+        // disk -- which it is.
+        remaining: files.len() - deleted,
+    }
 }
 
 /// Yield until `cancel` becomes `true`. Polls every 500 ms so a
@@ -226,8 +247,8 @@ async fn wait_for_cancel(cancel: &AtomicBool) {
 ///   2. Write the zip into `state.output_dir` with the auto-snapshot
 ///      filename scheme.
 ///   3. Prune the directory to `state.cap` files / `state.byte_cap` bytes.
-///   4. Bump `auto_snapshots_saved` / `auto_snapshots_pruned` in
-///      `AppSnapshot`.
+///   4. Bump `auto_snapshots_saved` / `auto_snapshots_pruned` and
+///      record `auto_snapshots_on_disk` in `AppSnapshot`.
 ///
 /// On write failure: `warn!` always; push a `NotifySeverity::Warn`
 /// notification at most once per `FAILURE_NOTIFY_COOLDOWN`.
@@ -338,10 +359,16 @@ pub async fn run_auto_snapshot_loop(state: AutoSnapshotState) {
         // other resident is the 500 ms cancel poll, so a stall here
         // delays nothing but the retire latency, by well under one
         // poll interval for a directory of at most `cap` files.
-        let pruned = prune_to_cap(&state.output_dir, cap, byte_cap);
+        let prune = prune_to_cap(&state.output_dir, cap, byte_cap);
         if let Ok(mut snap) = state.app_snapshot.lock() {
             snap.auto_snapshots_saved = snap.auto_snapshots_saved.saturating_add(1);
-            snap.auto_snapshots_pruned = snap.auto_snapshots_pruned.saturating_add(pruned as u64);
+            snap.auto_snapshots_pruned = snap
+                .auto_snapshots_pruned
+                .saturating_add(prune.deleted as u64);
+            // An absolute reading, not a delta: it is what the prune
+            // just counted in the directory, so it stays right when
+            // the directory holds zips from an earlier run.
+            snap.auto_snapshots_on_disk = prune.remaining as u64;
         }
     }
 }
@@ -434,8 +461,9 @@ mod tests {
             write_fake_zip(dir, &name);
         }
 
-        let deleted = prune_to_cap(dir, 20, NO_BYTE_LIMIT);
-        assert_eq!(deleted, 5, "expected 5 pruned, got {}", deleted);
+        let prune = prune_to_cap(dir, 20, NO_BYTE_LIMIT);
+        assert_eq!(prune.deleted, 5, "expected 5 pruned, got {:?}", prune);
+        assert_eq!(prune.remaining, 20, "expected 20 left, got {:?}", prune);
 
         // The 5 oldest (seconds 00..04) should be gone.
         for i in 0..5u32 {
@@ -459,7 +487,7 @@ mod tests {
             write_fake_zip(dir, &name);
         }
 
-        let deleted = prune_to_cap(dir, 20, NO_BYTE_LIMIT);
+        let deleted = prune_to_cap(dir, 20, NO_BYTE_LIMIT).deleted;
         assert_eq!(deleted, 0);
     }
 
@@ -477,7 +505,7 @@ mod tests {
         }
 
         // Cap of 3: 5 matching → 2 deleted.
-        let deleted = prune_to_cap(dir, 3, NO_BYTE_LIMIT);
+        let deleted = prune_to_cap(dir, 3, NO_BYTE_LIMIT).deleted;
         assert_eq!(deleted, 2);
         // Non-matching files must still exist.
         assert!(dir.join("other-file.zip").exists());
@@ -498,7 +526,7 @@ mod tests {
             write_fake_zip_sized(dir, &name, 100);
         }
 
-        let deleted = prune_to_cap(dir, 20, 450);
+        let deleted = prune_to_cap(dir, 20, 450).deleted;
         assert_eq!(deleted, 6, "expected 6 pruned, got {}", deleted);
         for i in 0..6u32 {
             let name = format!("ryll-auto-snapshot-2026-05-18T00-00-{:02}Z-T+0.0s.zip", i);
@@ -523,7 +551,7 @@ mod tests {
             write_fake_zip_sized(dir, &name, 100);
         }
 
-        let deleted = prune_to_cap(dir, 3, 250);
+        let deleted = prune_to_cap(dir, 3, 250).deleted;
         assert_eq!(deleted, 3, "expected 3 pruned, got {}", deleted);
     }
 
@@ -537,7 +565,7 @@ mod tests {
             write_fake_zip_sized(dir, &name, 100);
         }
 
-        assert_eq!(prune_to_cap(dir, 20, 1000), 0);
+        assert_eq!(prune_to_cap(dir, 20, 1000).deleted, 0);
     }
 
     #[test]
@@ -554,8 +582,40 @@ mod tests {
             write_fake_zip_sized(dir, &name, 100);
         }
 
-        assert_eq!(prune_to_cap(dir, 20, 500), 0);
+        assert_eq!(prune_to_cap(dir, 20, 500).deleted, 0);
         assert!(dir.join("unrelated-blob.zip").exists());
+    }
+
+    /// `remaining` counts the zips on disk, including any this
+    /// session did not write.
+    ///
+    /// This is the case that rules out deriving the stats-bar
+    /// numerator from this session's counters. An operator reusing one
+    /// `--bug-report-dir` across restarts starts a session with the
+    /// cap already full: the first write leaves 20 zips on disk, but
+    /// this session has `saved: 1, pruned: 1`, so `saved - pruned`
+    /// would render `0/20` while the directory holds 20. `remaining`
+    /// is the quantity the cap actually bounds. See issue #433.
+    #[test]
+    fn prune_to_cap_remaining_counts_zips_from_an_earlier_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        // 20 zips from the previous run, at the cap.
+        for i in 0..20u32 {
+            let name = format!("ryll-auto-snapshot-2026-05-18T00-00-{:02}Z-T+0.0s.zip", i);
+            write_fake_zip(dir, &name);
+        }
+        // This session's first write makes 21.
+        write_fake_zip(dir, "ryll-auto-snapshot-2026-05-19T00-00-00Z-T+0.0s.zip");
+
+        let prune = prune_to_cap(dir, 20, NO_BYTE_LIMIT);
+        assert_eq!(prune.deleted, 1, "{:?}", prune);
+        assert_eq!(prune.remaining, 20, "{:?}", prune);
+
+        // A file that cannot be deleted still counts as on disk.
+        let listed = std::fs::read_dir(dir).unwrap().count();
+        assert_eq!(listed, prune.remaining);
     }
 
     // ── retire-and-respawn helper ───────────────────────────

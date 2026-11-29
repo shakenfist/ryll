@@ -868,12 +868,20 @@ pub struct AppSnapshot {
     pub display_mark_lag_recent_min_us: u32,
     pub display_mark_lag_recent_max_us: u32,
     pub display_mark_lag_recent_mean_us: u32,
-    /// Auto-snapshot counters. Both are 0 when
-    /// `--auto-snapshot-interval` is not set. The stats panel renders
-    /// `"Auto-snapshot: {saved}/{cap}"` when the mode is active; the
-    /// line is hidden when mode is disabled.
+    /// Auto-snapshot counters. All three are 0 when
+    /// `--auto-snapshot-interval` is not set.
+    ///
+    /// `auto_snapshots_saved` and `auto_snapshots_pruned` are
+    /// monotonic lifetime counters for this session's writes and
+    /// deletions. `auto_snapshots_on_disk` is not a counter: it is the
+    /// number of zips the last prune counted in the directory, so it
+    /// is bounded by `--auto-snapshot-cap` and includes any zip left
+    /// by an earlier run against the same directory. The stats panel
+    /// renders `"Auto-snapshot: {on_disk}/{cap}"` when the mode is
+    /// active; the line is hidden when the mode is disabled.
     pub auto_snapshots_saved: u64,
     pub auto_snapshots_pruned: u64,
+    pub auto_snapshots_on_disk: u64,
     /// ryll's own output volume (0–100) from the status-bar
     /// slider. Applied on top of whatever the guest sends, so a
     /// silent-audio report needs it to rule ryll itself out.
@@ -920,6 +928,7 @@ impl Default for AppSnapshot {
             display_mark_lag_recent_mean_us: 0,
             auto_snapshots_saved: 0,
             auto_snapshots_pruned: 0,
+            auto_snapshots_on_disk: 0,
             audio_volume_percent: None,
             audio_muted: None,
             keyboard: None,
