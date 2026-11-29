@@ -1,0 +1,875 @@
+# Phase 3: Three modules
+
+Master plan: [PLAN-bugreport-split.md](PLAN-bugreport-split.md).
+
+## Planning effort
+
+**Medium**, which is what the master plan allows -- "medium, if
+phase 1's consumer table is good; high if it raised surprises".
+Phase 1's table is good: every one of its sixteen rows was
+re-checked name by name against the tree and only one row is
+stale, in a way phase 2 caused rather than phase 1 getting it
+wrong.
+
+The survey did raise two surprises, but both are decisions this
+plan takes rather than mechanics a step has to work out. One
+destination file lands over the 800-line target; and the file's
+module-level `allow(dead_code)` has to be re-sited across eleven
+modules, now judged against a lint lane that did not exist when
+the target layout was drawn. Decisions 1 and 3 settle them, and
+settling them here is what keeps the planning at medium.
+
+**Review effort: low.** Every commit but two is a move, and the
+*Definition of done* gives a function-name invariant that fails
+if any move loses, gains or renames a function. The two
+exceptions -- the re-export deletion and the test-helper rename
+-- are small and get their own commits.
+
+## Scope
+
+In:
+
+* `git mv ryll/src/bugreport.rs ryll/src/bugreport/mod.rs`, and
+  the split to eleven files: `ryll/src/traffic/{mod,ring,budget}.rs`,
+  `ryll/src/snapshot/{mod,keyboard}.rs` and
+  `ryll/src/bugreport/{mod,metadata,disconnect,assemble,zip,pedantic}.rs`.
+* Tests move with the code they test, attributed per test.
+* `mod traffic;` and `mod snapshot;` in `ryll/src/main.rs`.
+* Repointing the imports in the eighteen files that name
+  `crate::bugreport`, per phase 1's consumer table as corrected
+  below.
+* Deleting the `pub use shakenfist_spice_renderer::snapshots::{...}`
+  block and its `#[allow(unused_imports)]`, and repointing the
+  six files that reach `ChannelSnapshots` through it.
+* Fixing `docs/diagnostics.md`'s `ChannelSnapshots` sentence,
+  deferred to this phase by the operator in phase 1.
+* Re-siting `#![cfg_attr(not(feature = "gui"), allow(dead_code))]`
+  across the new modules.
+* Renaming `testsupport::entry_bytes` to `zip_entry_bytes`, in a
+  commit of its own.
+* `tools/source-size-baseline` and `ARCHITECTURE.md`.
+
+Out:
+
+* **Any change that is not a move.** No reformatting, no
+  renaming, no tightened types, no improved comment, in the move
+  commits. The two deliberate non-moves above are separate
+  commits for exactly this reason.
+* `ReportSources` and the five
+  `#[allow(clippy::too_many_arguments)]`. Phase 4's, and the
+  count staying at 5 is a *Definition of done* item.
+* Moving the five helpers to `ryll/src/png.rs` and
+  `ryll/src/format.rs`. Phase 5's. They park in
+  `bugreport/mod.rs` meanwhile -- decision 2.
+* The CI gap phase 2 recorded: nothing *runs* ryll's tests
+  outside the default feature set. Still unfiled, still out of
+  scope, and this phase does not make it worse.
+* Issues #784 and #548, out of scope for the whole plan.
+
+## What the survey found
+
+Eleven findings. Four change what the phase does (1, 2, 3, 8),
+five are corrections to stale facts in the master plan and phase
+1's table (5, 6, 7, 10, 11), and two are confirmations worth one
+sentence each (4, 9).
+
+### 1. The two biggest destination files, measured
+
+The master plan's target layout was drawn before phases 1 and 2
+ran, and says its line counts "are estimates for review, not a
+specification". Here is the measurement, taken against
+`ryll/src/bugreport.rs` at `c0aedd8` (4,357 lines: production 1
+to 2,338, one flat `mod tests` 2,339 to 4,357).
+
+| Destination | Code | Tests | Total | Plan's estimate |
+|---|---:|---:|---:|---|
+| `traffic/ring.rs` | 198 | 182 | 380 | 199 + ~200 |
+| `traffic/mod.rs` | 412 | 112 | 524 | 411 + ~100 |
+| `traffic/budget.rs` | 157 | 175 | 332 | 157 + ~180 |
+| `snapshot/mod.rs` | 187 | 51 | 238 | 187 + ~160 |
+| `snapshot/keyboard.rs` | 129 | 63 | 192 | 130 + ~65 |
+| `bugreport/mod.rs` | 218 | 181 | 399 | ~90 + 0 |
+| `bugreport/metadata.rs` | 175 | 140 | 315 | 144 + ~111 |
+| `bugreport/disconnect.rs` | 233 | 77 | 310 | 233 + ~111 |
+| `bugreport/assemble.rs` | 186 | 561 | 747 | ~230 + ~450 |
+| `bugreport/zip.rs` | 327 | 470 | **797** | ~200 + ~260 |
+| `bugreport/pedantic.rs` | 79 | 0 | 79 | 81 + 0 |
+
+The code column is accurate: nine of eleven rows are within
+seven lines of the estimate. `bugreport/mod.rs` is larger
+because it holds the five helpers until phase 5 (decision 2),
+and `bugreport/zip.rs` is larger because the estimate of ~200
+predates phase 2 collapsing five writers onto a core: the core
+is 92 lines, the five entry points 222, the sanitiser 13.
+
+The test column is where the estimates are wrong, and they are
+wrong in a way that matters:
+
+* **`bugreport/zip.rs` carries 470 lines of test, not ~260.**
+  This is where phase 2's work landed. Its characterisation
+  tests cost 142 lines and both review rounds' 83 lines went
+  almost entirely into this group -- the sanitiser unit test,
+  the second entry-list assertion and the `extra`-collision
+  `debug_assert!` are all zip tests. The estimate was written
+  before any of that existed.
+* **`bugreport/assemble.rs` carries 561, not ~450**, and
+  `snapshot/mod.rs` 51, not ~160. These are the same error with
+  its sign flipped: the estimate put the `Ui*` and input
+  serialisation tests under `snapshot`, but
+  `test_bug_report_assemble_ui` (77 lines) and
+  `test_bug_report_assemble_input` (32) call
+  `BugReport::assemble` and assert on the assembled report's
+  JSON. They test `assemble`, so they go with it.
+
+These figures are the moved regions only. Each new file also
+gains a module doc comment and its own `use` block, which is 10
+to 25 lines, so treat the totals as floors: `bugreport/zip.rs`
+lands slightly over 800 and is the subject of decision 1.
+
+### 2. The whole-file `allow(dead_code)` has to be re-sited
+
+`ryll/src/bugreport.rs:19` is an inner attribute:
+
+```rust
+#![cfg_attr(not(feature = "gui"), allow(dead_code))]
+```
+
+It covers the entire 4,357-line file, and the module docs above
+it explain why: most of the zip-writing API is reachable only
+from the eframe GUI, so a `--no-default-features` build warns
+dead code on it, and `-D warnings` would fail.
+
+Split into eleven modules, that one attribute becomes a judgement
+per module. Getting it wrong in either direction is a defect:
+too few and the slim build fails, too many and a module carries
+a blanket suppression it does not need, which is how real dead
+code gets to hide later.
+
+The thing that makes this tractable is new. Phase 2's review
+round 1 added
+
+```
+cargo clippy --frozen -p ryll --no-default-features --all-targets -- -D warnings
+```
+
+to `make lint`, because nothing before it compiled ryll's
+`cfg(test)` code outside the default features. That lane is now
+this phase's oracle, and it runs in CI via
+`.github/workflows/ci.yml`'s `make lint`. Decision 3 says how to
+use it.
+
+### 3. Twenty-two `#[cfg(feature = "capture")]` attributes, spread
+
+They are at lines 28, 178, 187, 263, 265, 301, 324, 614, 643,
+681, 712, 717, 732, 736 in production and 3584, 3591, 3600,
+3615, 3629, 3681, 4290, 4331 in tests -- which is to say in all
+three traffic regions and nowhere else. Line 28 is the gated
+`use crate::capture;`, so each of `traffic/ring.rs`,
+`traffic/budget.rs` and `traffic/mod.rs` needs its own gated
+import rather than inheriting one. `main.rs` declares a
+`#[cfg(not(feature = "capture"))] mod capture { ... }` stub at
+lines 17 to 55, so `crate::capture` resolves in both
+configurations and the gating is about the call sites, not the
+path.
+
+### 4. The 58 tests are interleaved, not grouped
+
+Confirmed, and it is the single biggest difference between this
+phase and a block move. `mod tests` is flat, and traffic tests
+appear in three separate stretches -- 2,346 to 2,421, 3,574 to
+3,756 and 4,170 to 4,357 -- with keyboard, snapshot, helper,
+zip and assemble tests between them. So "tests move with the
+code they test" is a per-test attribution of 58 items across ten
+files, not eleven range moves. `git blame -C -C` still follows
+each one, but no move commit is a contiguous range, and the
+review has to be per test. The attribution is in decision 4 so
+no step re-derives it.
+
+### 5. The consumer counts are stale by exactly phase 2's new file
+
+The master plan says `git grep -c 'crate::bugreport' -- ryll/src`
+"finds 24 references in 17 files besides the module itself". It
+now finds **25 references in 18 files**. The eighteenth is
+`ryll/src/testsupport.rs`, which phase 2 created and which
+imports `AppSnapshot`, `ChannelSnapshots` and `TrafficBuffers`.
+
+Likewise `ChannelSnapshots` has **six** importers, not five:
+`app/connection.rs`, `app/mod.rs`, `auto_snapshot.rs`,
+`main.rs`, `rdp.rs` and now `testsupport.rs`. Both the master
+plan's mission point 4 and phase 1's consumer table say five.
+Corrected at source in the planning commit.
+
+### 6. The re-export claim holds, name by name
+
+Fifteen names in the block, and exactly one -- `ChannelSnapshots`
+-- is reached through it from outside `bugreport.rs`. Checked
+individually rather than by trusting the count, because three of
+the other fourteen do appear elsewhere in `ryll/src` and a
+grep for the name alone would have reported them as consumers:
+`streaming_state.rs` imports `DisplaySnapshot` and
+`StreamSnapshot` straight from
+`shakenfist_spice_renderer::snapshots` at line 20, and
+`app/events.rs:514` and `app/mod.rs:338` mention `MainSnapshot`
+only in doc comments. The remaining eleven appear nowhere in
+`ryll/src` outside `bugreport.rs`.
+
+### 7. `bugreport/testsupport.rs` is not a destination any more
+
+The target layout's twelfth row is
+`bugreport/testsupport.rs` (`#[cfg(test)]`), ~80 lines. Phase 2
+put it at crate level instead -- `ryll/src/testsupport.rs`, 91
+lines, declared `#[cfg(test)] mod testsupport;` at
+`ryll/src/main.rs:15` -- on the operator's answer to phase 2's
+back brief, chosen precisely so phase 3 would not have to move
+it mid-split. So this phase creates **eleven** files, not
+twelve, and that row is struck from the layout.
+
+That decision is also what makes decision 1 affordable: had the
+fixture stayed nested inside `mod tests`, its 91 lines would
+have had to be duplicated across the test modules that use it,
+and `bugreport/zip.rs` is the file that would have carried most
+of them.
+
+### 8. Two different functions called `entry_bytes`
+
+* `ryll/src/bugreport.rs:114` -- `fn entry_bytes(entry:
+  &TrafficEntry) -> usize`, the ring buffer's byte-cap
+  accounting.
+* `ryll/src/testsupport.rs:76` -- `pub fn entry_bytes(path:
+  &Path, name: &str) -> Vec<u8>`, which reads one entry out of a
+  zip.
+
+Inside `mod tests` the explicit `use crate::testsupport::{...,
+entry_bytes, ...}` shadows the `use super::*` glob, so the
+production function is currently unreachable by that name from
+any test in the file. It compiles, and no test calls it -- the
+four uses of `entry_bytes` in the test module are all the zip
+one.
+
+Splitting the file resolves the shadowing by accident, since the
+two end up in different modules, which is the reason to deal with
+it deliberately instead: `traffic/ring.rs`'s tests will want the
+production one and `bugreport/zip.rs`'s the zip one, and a reader
+of either will not know the other exists. Decision 5 renames the
+test helper.
+
+### 9. `docs/diagnostics.md:239` is wrong twice
+
+> The `ChannelSnapshots` struct in `ryll/src/bugreport.rs` holds
+> the four channel snapshot `Arc<Mutex<T>>` values and is created
+> alongside `TrafficBuffers` in `run_connection()`.
+
+It is declared at `shakenfist-spice-renderer/src/snapshots.rs:1016`,
+and it has **seven** fields: `display`, `inputs`, `cursor`,
+`main`, `playback`, `usbredir`, `webdav`. Phase 1 found the first
+error and the operator deferred the fix to this phase; the count
+is the second. Deleting the re-export is what turns the first
+half from misleading into a dangling pointer, so the fix belongs
+in that commit.
+
+### 10. Phase 5's estimates are off, which is phase 5's problem
+
+Recorded so phase 5's planner does not re-measure: `png.rs` is
+70 lines of code and ~152 of test, against the layout's 110 and
+~340; `format.rs` is 56 and 29, against 50 and ~50. The ~340 for
+png tests looks like it counted the three region-crop tests
+(104 lines), which assert on what the zip contains and so belong
+with `assemble`. No action in this phase beyond correcting the
+table.
+
+### 11. Phase 2's entry-list criterion under-reports
+
+Not a defect, but it will mislead whoever re-runs it. Phase 2's
+*Definition of done* measures entry-list assertions with
+
+```
+grep -A1 'assert_eq!($' ryll/src/bugreport.rs | grep -c '^\s*names,$'
+```
+
+and asks for at least 5. It now returns **4**, while the
+property it stands for is comfortably met: there are **six**
+complete entry-list assertions, at lines 2,664, 2,684, 2,735,
+2,786, 3,870 and 4,099. Two of them call `entry_names(&path)`
+inline instead of binding a `names` local, so the proxy misses
+them -- and both are from review round 2, which is after the
+criterion was last measured. Corrected at source with a footnote
+in phase 2's plan; the phase is not reopened.
+
+## Decisions
+
+1. **Accept `bugreport/zip.rs` at a little over 800 lines
+   rather than splitting it further.** The master plan reserves
+   this choice for this phase -- "phase 3 decides between a
+   further split and a stated reason, and says which it chose"
+   -- and the stated reason is this. Measured, the file is 327
+   lines of code and 470 of test, 797, plus its own header and
+   imports: call it 820.
+
+   What keeps it there is phase 2, working as intended. The core
+   plus five entry points is 327 lines because an entry point
+   that keeps a signature, a doc comment, a filename derivation
+   and an `assemble` call has a floor, which phase 2's execution
+   notes already measured; and 470 lines of test is what it
+   costs to have all five writers' entry lists pinned, which
+   before phase 2 they were not. Splitting the core away from
+   the five entry points that call it would put the collapse
+   phase 2 just made provable back across a file boundary.
+
+   The precedent is in the same family of plans:
+   `PLAN-app-split`'s push audit accepted `app/reconnect.rs` at
+   881 lines with a written reason. 820 is inside "roughly 800",
+   it is a sixth of where the file started, and phase 4 takes
+   about 25 lines back off this file specifically -- five
+   `#[allow(clippy::too_many_arguments)]` and the six-argument
+   `Self::assemble` calls in three entry points.
+
+   This is the decision a reviewer is most likely to argue with,
+   and the honest counter-argument is that "roughly 800" is
+   being asked to stretch to 820 by the phase that chose the
+   number. The alternative considered and rejected was an
+   out-of-line `#[cfg(test)] mod tests;` in a sibling
+   `zip/tests.rs`, which would halve every file in the set.
+   There is not one out-of-line test module anywhere in this
+   repository -- `find ryll/src shakenfist-spice-* -name
+   tests.rs` is empty -- so adopting one here would be a
+   repo-wide convention change smuggled inside a phase whose
+   commits have to read as pure moves. If the convention is
+   worth changing, it is worth changing on its own.
+
+2. **The five crate-root helpers park in `bugreport/mod.rs`.**
+   `chrono_now`, `filename_timestamp`, `format_size`,
+   `encode_png` and `encode_region_png` -- 126 lines of code and
+   181 of test -- have no destination in this phase. The master
+   plan is deliberate that they stay out of the move ("keeping
+   it out of the move keeps phase 3's commits pure"), but its
+   layout table lists `png.rs` and `format.rs` at the crate root
+   without saying where the functions live between phase 3 and
+   phase 5. `bugreport/mod.rs` is the holding pen, and phase 5's
+   whole job is to empty it.
+
+   Rejected: a `bugreport/helpers.rs` created only for phase 5
+   to delete, which is the "module named for nothing" the master
+   plan's open question 2 already rejected; and pulling phase 5
+   forward, which would mix a naming change into the move
+   commits.
+
+3. **Re-site the `allow(dead_code)` per module, narrowest
+   first, with the slim lint lane as the oracle.** Start by
+   adding the attribute to no new module. Run
+   `cargo clippy --frozen -p ryll --no-default-features
+   --all-targets -- -D warnings`, and add
+   `#![cfg_attr(not(feature = "gui"), allow(dead_code))]` only
+   to the modules it names, then re-run until clean. Record in
+   the *Execution notes* which modules ended up needing it; that
+   list is a fact about where GUI-only code actually lives, and
+   it is worth having written down.
+
+   The expectation is `bugreport/zip.rs` and probably
+   `bugreport/mod.rs`, and that the traffic and snapshot modules
+   need nothing -- the module docs say the traffic ring buffer is
+   "always active regardless of `--capture`". If that expectation
+   is wrong the lane will say so, which is the point of deciding
+   it this way round rather than copying the attribute into all
+   eleven files and finding out nothing.
+
+4. **Tests are attributed per test, from this table.** Derived
+   in the survey; steps use it rather than re-deriving it, and
+   the reviewer checks against it. Line spans are at `c0aedd8`.
+
+   | Destination | Tests |
+   |---|---|
+   | `traffic/ring.rs` | `test_ring_buffer_push_and_evict`, `test_recent_view_entries`, `traffic_entry_clone_shares_pcap_frame_via_arc`, `traffic_entry_segments_large_message`, `traffic_ring_byte_cap_evicts_segmented_entries` |
+   | `traffic/mod.rs` | `test_traffic_buffers_record`, `test_traffic_buffers_unknown_channel_ignored`, `test_drain_unknown_channel`, `traffic_buffer_per_channel_caps_match_plan`, `traffic_buffer_total_budget_is_50mb`, `traffic_buffer_display_holds_more_than_other_channels` |
+   | `traffic/budget.rs` | the `segments` helper, `newest_within_budget_keeps_everything_that_fits`, `newest_within_budget_leaves_out_the_oldest`, `newest_within_budget_never_keeps_part_of_a_message`, `drain_within_budget_keeps_the_newest_and_says_so`, `report_pcap_budget_is_what_the_other_files_leave`, `display_report_with_a_full_ring_fits_a_github_attachment`, `oversized_for_attachment_reports_only_what_is_over_the_limit` |
+   | `snapshot/mod.rs` | `test_app_snapshot_serialises`, `ui_snapshot_is_null_where_no_gui_keeps_it` |
+   | `snapshot/keyboard.rs` | `keyboard_snapshot_serialises` |
+   | `bugreport/mod.rs` | `test_chrono_now_format`, `test_filename_timestamp`, `test_format_size`, `test_encode_png`, `test_encode_png_1x1`, `test_encode_region_png_clamps_and_skips_degenerate`, `test_encode_region_png_pixels_match_source`, `test_trigger_snapshot_worker_encodes_png` |
+   | `bugreport/metadata.rs` | `test_report_metadata_serialises`, `test_bug_report_type_channel_name`, `test_bug_report_type_pedantic_channel_name`, `test_disconnect_channel_name_routing` |
+   | `bugreport/disconnect.rs` | `test_collect_per_channel_round_trips_keepalive_and_traffic`, `test_collect_per_channel_marks_each_channels_state` |
+   | `bugreport/assemble.rs` | `test_bug_report_assemble_display`, `..._defaults_trigger_to_submit`, `..._propagates_explicit_trigger`, `test_bug_report_uses_precomputed_png_when_provided`, `..._falls_back_to_live_encoding_when_no_precomputed_png`, `..._drops_precomputed_png_for_non_display`, `test_bug_report_writes_region_crop_when_region_present`, `..._no_region_crop_without_region`, `..._no_region_crop_for_non_display`, `test_bug_report_assemble_input`, `..._ui`, `..._cursor`, `..._connection`, `..._audio` |
+   | `bugreport/zip.rs` | `sanitise_for_filename_maps_every_character_class`, `test_write_zip_named_uses_given_filename_and_entry_list`, `test_write_notification_entry_list_and_filename`, `test_bug_report_zip_metadata_has_trigger_fields`, `test_bug_report_runtime_metrics_in_zip`, `test_write_pedantic_produces_zip`, `bug_report_zip_includes_notifications_json`, `test_write_disconnect_produces_zip_with_cause_json`, `test_write_disconnect_sanitises_channel_in_filename` |
+   | `bugreport/pedantic.rs` | none |
+
+   Two attributions are judgement calls and are the ones to
+   argue with if any are wrong.
+   `test_trigger_snapshot_worker_encodes_png` reads like an
+   `app/trigger_snapshot.rs` test from its name, but its own
+   comment says "No egui or RyllApp involved" and its body
+   spawns a thread that calls `encode_png`: it is an
+   `encode_png` test, so it goes where `encode_png` goes. And
+   the three `..._region_crop...` tests assert on the zip's
+   `screenshot-region.png` entry produced through `assemble`,
+   not on `encode_region_png` directly, so they stay with
+   `assemble`.
+
+5. **Rename `testsupport::entry_bytes` to `zip_entry_bytes`, in
+   its own commit, before the split.** Five call sites, all in
+   `ryll/src/bugreport.rs`'s test module, plus the declaration
+   and the import list. It is not a move, so it does not belong
+   in a move commit; doing it first means the move commits carry
+   the final name and nobody has to read the collision twice.
+
+   Rejected: renaming the production `entry_bytes` instead. It
+   is the older name, it is accurate for what it does, and it is
+   production code -- this phase does not rename production
+   code.
+
+6. **Fix `docs/diagnostics.md:239` in the same commit as the
+   re-export deletion**, correcting both the location and the
+   field count. That commit is what makes the sentence a
+   dangling pointer, so the doc fix is part of the change rather
+   than a tidy-up beside it.
+
+7. **Correct the stale facts at their source in the planning
+   commit**, not in a step: the master plan's mission point 4
+   (24/17 to 25/18, five importers to six), its target layout
+   (strike the `bugreport/testsupport.rs` row, correct the
+   `png.rs` and `format.rs` estimates per finding 10, and note
+   that the test columns for `assemble` and `snapshot` were
+   swapped), phase 1's consumer table (add `testsupport.rs` to
+   the `TrafficBuffers`, `AppSnapshot` and `ChannelSnapshots`
+   rows), and a footnote on phase 2's entry-list criterion per
+   finding 11.
+
+8. **Order against the three unpushed branches: `honest-stats`
+   lands first, or its one overlap is re-applied by hand.** See
+   the risk table. This is the one point in the back brief that
+   needs an answer before step 3a runs.
+
+## Step plan
+
+Seven steps, strictly sequential. Every one writes to the same
+worktree and every one runs cargo, so none can run beside
+another, and the order is load-bearing three times over: 3a
+renames a helper whose final name every later step's moved tests
+must carry; 3b and 3c take the two non-bug-report concerns out
+first, so 3d and 3e are carving a 2,400-line file rather than a
+4,300-line one; and 3d takes the three self-contained regions
+before 3e, so 3e's diff is only the two files that need judgement.
+
+| Step | Effort | Model | Isolation | Brief for sub-agent |
+|---|---|---|---|---|
+| 3a | low | haiku | none | Rename `testsupport::entry_bytes` to `zip_entry_bytes` and its five call sites |
+| 3b | high | opus | none | Move the three traffic regions to `ryll/src/traffic/`, with their nineteen tests and their capture gating, and repoint the importers |
+| 3c | medium | sonnet | none | Move the two snapshot regions to `ryll/src/snapshot/` with their three tests, and repoint the importers |
+| 3d | medium | sonnet | none | `git mv` to `bugreport/mod.rs` and carve out `metadata.rs`, `disconnect.rs` and `pedantic.rs` |
+| 3e | high | opus | none | Carve `assemble.rs` and `zip.rs` out of `bugreport/mod.rs`, and re-site the `allow(dead_code)` against the slim lint lane |
+| 3f | medium | sonnet | none | Delete the re-export block, repoint the six `ChannelSnapshots` importers, and fix the `docs/diagnostics.md` sentence |
+| 3g | low | haiku | none | Baseline, `ARCHITECTURE.md`, and every lint and test lane |
+
+Isolation is `none` throughout. If the management session wants
+a step isolated after all -- 3e is the candidate -- the worktree
+is made by hand from the phase head with `git worktree add`, not
+with the Agent tool's `isolation: "worktree"`, which branches
+from the primary clone's `develop` and would silently drop the
+earlier steps.
+
+Every brief in this phase carries the same three sentences, and
+they matter more here than the step-specific detail:
+
+> This is a move. Nothing may change except `use`, `mod` and
+> visibility. Do not reformat, do not rename, do not improve a
+> comment, do not tighten a type, do not add or remove a test,
+> and do not fix anything you notice is wrong -- report it
+> instead. A move commit that also contains an improvement
+> cannot be reviewed as a move and `git blame -C -C` will not
+> follow it.
+
+### Step 3a: one name for one thing
+
+Rename `pub fn entry_bytes` at `ryll/src/testsupport.rs:76` to
+`zip_entry_bytes`, update the import list at
+`ryll/src/bugreport.rs:2342` and the four call sites in that
+file's test module (they are the only ones; `git grep -n
+entry_bytes -- ryll/src` finds them all). Leave the production
+`fn entry_bytes` at `ryll/src/bugreport.rs:114` alone.
+
+Why: two unrelated functions share the name, and inside
+`mod tests` the explicit import shadows the `use super::*` glob
+so the production one is unreachable there. The split puts them
+in different files, where the collision stops being visible
+without stopping being confusing. See survey finding 8.
+
+This is the one step that is not a move, which is why it is
+alone in its commit.
+
+### Step 3b: the traffic module
+
+Create `ryll/src/traffic/mod.rs`, `ryll/src/traffic/ring.rs` and
+`ryll/src/traffic/budget.rs`, add `mod traffic;` to
+`ryll/src/main.rs`'s first module group, and move these regions
+out of `ryll/src/bugreport.rs` unchanged. Line numbers are at
+`c0aedd8`, before step 3a's rename shifts nothing in them.
+
+* `ring.rs` -- lines 45 to 242: `TrafficDirection`,
+  `TrafficEntry`, `TrafficViewEntry`, `fn entry_bytes`,
+  `TrafficRingBuffer` and its `impl`.
+* `budget.rs` -- lines 243 to 399:
+  `GITHUB_ATTACHMENT_LIMIT_BYTES`, `REPORT_TARGET_BYTES`,
+  `REPORT_OVERHEAD_BYTES`, `MIN_REPORT_PCAP_BYTES`,
+  `PCAP_FILE_HEADER_BYTES`, `PCAP_RECORD_HEADER_BYTES`,
+  `TrafficCaptureSummary`, `newest_within_budget`,
+  `write_newest_pcap`, `report_pcap_budget`,
+  `oversized_for_attachment`.
+* `mod.rs` -- lines 400 to 811: the six per-channel byte
+  constants, `TOTAL_TRAFFIC_BUFFER_BYTES`, the `const _: ()
+  assert!`, `CHANNELS`, `TrafficBuffers` and its `impl`, and
+  `impl TrafficSink for TrafficBuffers`.
+
+Move the nineteen tests named for these three files in decision
+4's table. They are **not** contiguous: they are at 2,346-2,421,
+3,574-3,756 and 4,170-4,357, interleaved with tests that stay.
+Take them one at a time, with the comment block above each one.
+
+Non-obvious constraints:
+
+* Fourteen `#[cfg(feature = "capture")]` attributes live in
+  these regions, including the gated `use crate::capture;` at
+  line 28. Each of the three files needs its own gated import;
+  there is nothing to inherit. Eight more are on tests you are
+  moving. Survey finding 3 lists every line number.
+* `TrafficSink` comes from `shakenfist_spice_renderer::traffic`,
+  and `shakenfist_spice_renderer::metrics::RuntimeMetrics` is
+  used by `TrafficCaptureSummary`'s region. Each file imports
+  what it uses; none of them may import what it does not.
+* Do not add `#![cfg_attr(not(feature = "gui")),
+  allow(dead_code))]` to any of the three. Decision 3 says the
+  slim lint lane decides who needs it, and the expectation is
+  that none of these do.
+* Repoint, per phase 1's consumer table: `app/bug_report.rs`,
+  `app/connection.rs`, `app/mod.rs`,
+  `app/notification_snapshots.rs`, `app/ui/traffic_panel.rs`,
+  `auto_snapshot.rs`, `main.rs`, `rdp.rs` and
+  `testsupport.rs` for `TrafficBuffers`;
+  `app/ui/traffic_panel.rs` for `TrafficDirection` and
+  `TrafficViewEntry`; `app/bug_report.rs` for
+  `GITHUB_ATTACHMENT_LIMIT_BYTES` and
+  `oversized_for_attachment`, which go to `traffic::budget`.
+
+Run `make test` and the slim clippy lane
+(`cargo clippy --frozen -p ryll --no-default-features
+--all-targets -- -D warnings`) before reporting. Report the
+ryll binary's test count; it must not have changed.
+
+### Step 3c: the snapshot module
+
+Create `ryll/src/snapshot/mod.rs` and
+`ryll/src/snapshot/keyboard.rs`, add `mod snapshot;` to
+`ryll/src/main.rs`, and move:
+
+* `mod.rs` -- lines 812 to 998: `SurfaceInfo`, `AppSnapshot`,
+  `impl Default for AppSnapshot`, `UiSnapshot`, `UiState`,
+  `OpenUiElement`, `UiChange`. Tests
+  `test_app_snapshot_serialises` and
+  `ui_snapshot_is_null_where_no_gui_keeps_it`.
+* `keyboard.rs` -- lines 999 to 1127: `KeyboardSnapshot`,
+  `HeldKeyRecord`, `KeyLogEntry`, `KeyLogEvent`, `KeyOutcome`,
+  `KeyModifiers`, `SentScancodes`, `impl SentScancodes`,
+  `impl Serialize for SentScancodes`. Test
+  `keyboard_snapshot_serialises`.
+
+Stop at line 1127. Line 1128 is `chrono_now`, which stays in
+`bugreport/` until phase 5 -- decision 2.
+
+Repoint `app/events.rs` (`SurfaceInfo`), `app/ui_state.rs`
+(`OpenUiElement`, `UiChange`, `UiSnapshot`, `UiState`),
+`input_egui.rs` (the seven keyboard names) and `app/mod.rs`,
+`auto_snapshot.rs`, `main.rs`, `rdp.rs`, `testsupport.rs`
+(`AppSnapshot`).
+
+`AppSnapshot` is the region the `honest-stats` branch also
+changes, at lines 868 to 928. If the operator has said that
+branch lands first, this step runs after a rebase and the change
+comes along with the move; if not, see the risk table.
+
+### Step 3d: carve the three self-contained regions
+
+`git mv ryll/src/bugreport.rs ryll/src/bugreport/mod.rs` -- use
+`git mv`, not a copy and delete, so rename detection is
+unambiguous. Then carve out of it:
+
+* `bugreport/metadata.rs` -- lines 1282 to 1409
+  (`NotificationSnapshotState`, `BugReportType` and its `impl`,
+  `ReportRegion`) and 1643 to 1689 (`TriggerTimestamps`,
+  `ReportMetadata`). Two non-adjacent regions into one file.
+  Tests per decision 4.
+* `bugreport/disconnect.rs` -- lines 1410 to 1642
+  (`PerChannelDiagnostics`, `ChannelState`, `ChannelEnd`,
+  `DisconnectCause`, `impl DisconnectCause`,
+  `impl PerChannelDiagnostics`). Two tests.
+* `bugreport/pedantic.rs` -- lines 1267 to 1281
+  (`PedanticConfig`, `PEDANTIC_REPORT_CAP`) and
+  `BugReport::register_pedantic_observer` at 2,273 to 2,336. No
+  tests. The method is an inherent `impl BugReport` block in
+  another module of the same crate, which Rust permits; keep it
+  as `impl BugReport { ... }` in `pedantic.rs`.
+
+What stays in `bugreport/mod.rs` after this step: the module
+docs, the re-export block (3f deletes it), `chrono_now`,
+`filename_timestamp`, `sanitise_for_filename`, `encode_png`,
+`encode_region_png`, `format_size`, `BugReport`, and the `impl
+BugReport` holding `new`, `assemble`, `set_window_screenshot`,
+`write_entries` and the five writers. 3e splits that.
+
+Repoint `app/bug_report.rs`, `app/mod.rs`, `app/ui/dialogs.rs`,
+`app/ui/keys.rs`, `app/ui/stats_bar.rs`, `auto_snapshot.rs`,
+`app/trigger_snapshot.rs` for the metadata names;
+`app/bug_report.rs` and `app/mod.rs` for `ChannelEnd` and
+`DisconnectCause`; `app/mod.rs`, `main.rs`, `rdp.rs` for
+`PedanticConfig`.
+
+### Step 3e: the two that need judgement
+
+Carve `bugreport/assemble.rs` and `bugreport/zip.rs` out of
+`bugreport/mod.rs`, as further `impl BugReport` blocks:
+
+* `assemble.rs` -- `new`, `assemble`, `set_window_screenshot`
+  (lines 1,731 to 1,958 at `c0aedd8`). Fourteen tests per
+  decision 4.
+* `zip.rs` -- `sanitise_for_filename` (1,169 to 1,181),
+  `write_entries` (1,959 to 2,050) and the five entry points
+  `write_zip`, `write_zip_named`, `write_pedantic`,
+  `write_disconnect`, `write_notification` (2,051 to 2,272).
+  Nine tests per decision 4.
+
+`bugreport/mod.rs` is then the module docs, `BugReport` itself,
+and the five helpers parked for phase 5.
+
+The judgement in this step is decision 3, and it is the whole
+reason the step is `high`/`opus`. Do it in this order:
+
+1. Do the carve with no `allow(dead_code)` added anywhere, and
+   with the inner attribute deleted from `bugreport/mod.rs`.
+2. Run `cargo clippy --frozen -p ryll --no-default-features
+   --all-targets -- -D warnings`.
+3. Add `#![cfg_attr(not(feature = "gui"), allow(dead_code))]`
+   only to the modules clippy names, and only those. Re-run
+   until clean.
+4. Report the list of modules that needed it, and the exact
+   diagnostics that put each one there.
+
+Do not short-circuit step 1 by copying the attribute into every
+new file. A blanket suppression in a module that does not need
+one is how real dead code hides, and the list from step 4 is a
+fact worth recording.
+
+Two constraints that are easy to miss. The five
+`#[allow(clippy::too_many_arguments)]` move with the functions
+they annotate -- three land in `zip.rs`, two in `assemble.rs` --
+and the count across `ryll/src/bugreport/` must still be five;
+retiring one is phase 4's. And `zip.rs`'s tests use
+`crate::testsupport`'s `TestSources`, `temp_dir`,
+`entry_names`, `expected_entries`, `entry_text`,
+`zip_entry_bytes` and `stub_metrics`: that module is at crate
+level, so the import is `use crate::testsupport::{...}` and
+nothing needs moving.
+
+### Step 3f: the re-export, and the sentence it made true
+
+Delete lines 33 to 44 of what is now `bugreport/mod.rs`: the
+comment, the `#[allow(unused_imports)]` and the `pub use
+shakenfist_spice_renderer::snapshots::{...}` block of fifteen
+names. Repoint the six files that reach `ChannelSnapshots`
+through it -- `app/connection.rs`, `app/mod.rs`,
+`auto_snapshot.rs`, `main.rs`, `rdp.rs`, `testsupport.rs` -- at
+`shakenfist_spice_renderer::snapshots::ChannelSnapshots`.
+
+Exactly one of the fifteen is used outside the module; survey
+finding 6 checked all fifteen individually. If the build
+disagrees, stop and report rather than re-adding a name.
+
+Also in this commit:
+
+* Rewrite the second paragraph of `bugreport/mod.rs`'s module
+  docs, which currently says "this module re-exports them so
+  callers in `ryll/` can keep importing them from
+  `crate::bugreport::*`". After this commit it does not.
+* Fix `docs/diagnostics.md:239`. It says the `ChannelSnapshots`
+  struct is in `ryll/src/bugreport.rs` and holds "the four
+  channel snapshot `Arc<Mutex<T>>` values". It is declared at
+  `shakenfist-spice-renderer/src/snapshots.rs:1016` and holds
+  seven: `display`, `inputs`, `cursor`, `main`, `playback`,
+  `usbredir`, `webdav`. Correct both. The rest of the sentence
+  -- created alongside `TrafficBuffers` in `run_connection()` --
+  is right; leave it.
+
+### Step 3g: baseline, tree, lanes
+
+* `python3 tools/source-size-ratchet.py --update`, then read the
+  diff: `ryll/src/bugreport.rs` must leave
+  `tools/source-size-baseline` and no `ryll/src/` path may
+  arrive. If one arrives, stop and report -- it means a
+  destination file is over the 1,500-line threshold, which the
+  measurement in survey finding 1 says cannot happen.
+* `ARCHITECTURE.md`: replace the `bugreport.rs` entry in the
+  `ryll/src/` tree (lines 222 to 224) with entries for
+  `bugreport/`, `snapshot/` and `traffic/`, each with its files,
+  in the tree's existing column-aligned comment style. Update
+  the `TrafficSink` implementor row at line 149, which says
+  `bugreport::TrafficBuffers`, to `traffic::TrafficBuffers`.
+* `make lint`, `make test`, and
+  `pre-commit run --all-files`, all to exit 0. Report the ryll
+  binary's test count and confirm `make lint` printed "Slim
+  renderer check passed".
+
+## Risks and mitigations
+
+| Risk | Mitigation |
+|---|---|
+| The `honest-stats-2026-11-29` branch changes `ryll/src/bugreport.rs`, which this phase deletes | Known and measured: 2 hunks, 17 lines, +13 net, entirely inside `AppSnapshot` at lines 868 to 928, which step 3c moves to `snapshot/mod.rs`. It also touches `app/connection.rs`, `app/events.rs`, `app/ui/dialogs.rs`, `app/ui/stats_bar.rs`, `auto_snapshot.rs` and `tools/source-size-baseline`, all of which this phase edits, and `docs/diagnostics.md` at lines 14, 992 and 1004 -- nowhere near the line 239 that step 3f fixes. Back brief question 1 asks the operator which lands first. If this phase goes first, the 17 lines are re-applied by hand into `snapshot/mod.rs` and the risk is a half-hour of care, not a lost change. |
+| The `app-split-audit-findings` branch edits `app/trigger_snapshot.rs` and `app/ui/traffic_panel.rs`, whose `use` lines steps 3b and 3d repoint | One `use` line each, in files whose other hunks are test additions. Whichever lands second resolves a two-line conflict. Recorded rather than sequenced. |
+| `untrusted-value-sweep-phase-03-close-the-gaps` edits `shakenfist-spice-renderer/src/snapshots.rs`, which step 3f points six files at | Low: 3f adds importers of `ChannelSnapshots`, it does not change the type. Only a rename of `ChannelSnapshots` on that branch would conflict, and its scope is sanitising server-supplied text. No action. |
+| A move commit quietly changes behaviour, and `make test` stays green because the test moved with it | The function-name invariant in the *Definition of done* is the mechanical guard: it fails if any function is lost, gained or renamed anywhere in `ryll/src`. Decision 4's table is the guard for tests specifically -- the reviewer checks each destination against it rather than counting. The master plan's own review note applies: `make test` is not evidence on its own. |
+| A sub-agent reformats, renames or improves while moving | Every brief carries the three-sentence prohibition above, and the management session reads each diff for edits that are not the move before committing. This is the failure mode the master plan names for every phase. |
+| `allow(dead_code)` ends up on modules that do not need it, hiding future dead code | Decision 3 inverts the default: add none, let the slim clippy lane name the modules, add only those, and record the list. The lane exists because of phase 2's review round 1; before that there was nothing to ask. |
+| `bugreport/zip.rs` lands over the 800-line target | Decision 1 accepts it with the measurement stated, and the *Definition of done* pins it at no more than 830 so an accident still fails. Phase 4 removes about 25 lines from this file. |
+| The split leaves a `use` cycle between `traffic` and `bugreport` | `traffic/budget.rs` holds `write_newest_pcap` and `report_pcap_budget`, which `bugreport/zip.rs` calls, and nothing in `traffic/` calls into `bugreport/`. Rust permits module cycles anyway; the check is that the dependency stays one-way, and step 3b reports if it cannot. |
+
+## Definition of done
+
+* `ryll/src/bugreport.rs` does not exist, and these eleven files
+  do: `ryll/src/traffic/{mod,ring,budget}.rs`,
+  `ryll/src/snapshot/{mod,keyboard}.rs`,
+  `ryll/src/bugreport/{mod,metadata,disconnect,assemble,zip,pedantic}.rs`.
+* **The function-name invariant.** This prints exactly two
+  lines, `-entry_bytes` and `+zip_entry_bytes`, and nothing
+  else:
+
+  ```
+  names() { git grep -hoP '^\s*(pub(\([a-z():]+\))? )?(async )?fn \K\w+' \
+    $1 -- ryll/src | sort; }
+  diff <(names origin/develop) <(names HEAD)
+  ```
+
+  On `origin/develop` that extraction yields 942 names with md5
+  `30d5e402385081d8414f290060763350`. Every move is name-preserving,
+  so any other line in the diff is a function this phase lost,
+  gained or renamed by accident. This is the criterion that
+  catches a test deleted during a move, which a green `make test`
+  does not.
+* No file under `ryll/src/` exceeds 830 lines, and
+  `ryll/src/bugreport/zip.rs` is the only one over 800:
+
+  ```
+  find ryll/src -name '*.rs' | xargs wc -l | sort -rn | head -5
+  ```
+* `tools/source-size-baseline` contains no `ryll/src/bugreport.rs`
+  entry and no `ryll/src/` entry that was not there before
+  (`git diff origin/develop -- tools/source-size-baseline` shows
+  one deletion and no addition), and
+  `python3 tools/source-size-ratchet.py` exits 0.
+* `grep -rc '#\[allow(clippy::too_many_arguments)\]'
+  ryll/src/bugreport/` totals 5. Fewer means this phase took
+  phase 4's work.
+* `git grep -n 'crate::bugreport' -- ryll/src` mentions only
+  bug-report names and the five parked helpers. Specifically it
+  must not mention `TrafficBuffers`, `TrafficDirection`,
+  `TrafficViewEntry`, `GITHUB_ATTACHMENT_LIMIT_BYTES`,
+  `oversized_for_attachment`, `AppSnapshot`, `SurfaceInfo`,
+  `OpenUiElement`, `UiChange`, `UiSnapshot`, `UiState`,
+  `ChannelSnapshots` or any `Key*`/`SentScancodes` name; it
+  will still mention `chrono_now`, `filename_timestamp`,
+  `format_size`, `encode_png` and `encode_region_png`, which
+  phase 5 moves.
+
+  Consequently **five** of the eight files phase 1 predicted
+  would stop importing from `bugreport` do so here --
+  `app/connection.rs`, `app/events.rs`,
+  `app/notification_snapshots.rs`, `app/ui_state.rs`,
+  `input_egui.rs`. The other three keep one import each until
+  phase 5: `app/screenshots.rs`, `app/ui/traffic_panel.rs` and
+  `capture.rs`. Phase 1's "eight of the seventeen files stop
+  importing from `bugreport` altogether once the split lands" is
+  true of phases 3 and 5 together, not of this phase alone.
+* `git grep -c 'pub use shakenfist_spice_renderer::snapshots'
+  -- ryll/src` is 0, and so is
+  `git grep -c 'allow(unused_imports)' -- ryll/src/bugreport/`.
+* `docs/diagnostics.md` names
+  `shakenfist-spice-renderer/src/snapshots.rs` as
+  `ChannelSnapshots`'s home and says seven, and
+  `git grep -c 'ChannelSnapshots.*ryll/src/bugreport' -- docs/`
+  is 0.
+* `make lint` exits 0, printing "Slim renderer check passed",
+  and includes the `-p ryll --no-default-features --all-targets`
+  lane phase 2 added. `make test` reports no failures
+  workspace-wide, and the ryll binary's unit-test count is
+  unchanged from `develop`.
+* `pre-commit run --all-files` exits 0.
+* No `.git-blame-ignore-revs` is added, and `git blame -C -C`
+  on three spot-checked moved functions -- one in
+  `traffic/ring.rs`, one in `snapshot/keyboard.rs`, one in
+  `bugreport/zip.rs` -- attributes them to their pre-phase
+  commits, not to this phase's. Name the three in the
+  *Execution notes* with the commit each one blames to.
+* `git diff --name-only origin/develop` lists only:
+  `ryll/src/main.rs`, `ryll/src/testsupport.rs`, the eleven new
+  files, the deleted `ryll/src/bugreport.rs`, the repointed
+  consumers under `ryll/src/`, `tools/source-size-baseline`,
+  `ARCHITECTURE.md`, `docs/diagnostics.md`, and files under
+  `docs/plans/`. No `Cargo.toml`, no `Cargo.lock`, no
+  `Makefile`, nothing under `shakenfist-spice-*`.
+* The master plan's mission point 4, target layout and phase 3
+  section are corrected per decision 7, phase 1's consumer table
+  gains `testsupport.rs`, phase 2's entry-list criterion gains
+  the footnote from finding 11, and the *Execution* table
+  records phase 2 as complete with merge commit `c0aedd8`.
+
+Both diff criteria name `origin/develop` rather than `develop`
+for the reason phase 2 recorded: the primary clone keeps
+`develop` checked out, so a worktree's local branch is routinely
+several merges behind.
+
+## Back brief
+
+Three points needed the operator's answer before step 3a runs.
+The first was a genuine fork; the other two were confirmations.
+**Questions 1 and 2 are answered, on 2026-11-30 (AEDT), at
+planning time rather than at the start of implementation.** The
+answers are recorded inline below.
+
+1. **Which lands first, this phase or `honest-stats-2026-11-29`?**
+   That branch is five commits on no remote in
+   `../ryll-wt-honest-stats`, and it changes
+   `ryll/src/bugreport.rs` -- the file this phase deletes. The
+   overlap is small and known: 17 lines in two hunks, both
+   inside `AppSnapshot`, which step 3c moves to
+   `snapshot/mod.rs`. Either order works. Landing `honest-stats`
+   first costs a rebase and nothing else; landing this phase
+   first costs a hand re-application of two hunks into a file
+   that did not exist when they were written, and five smaller
+   conflicts in files both touch. The recommendation is
+   `honest-stats` first, because it is the smaller change and
+   the one that is already finished.
+
+   **Answered: `honest-stats` lands first.** So step 3a does not
+   begin until that branch is on `develop` and this branch has
+   been rebased onto it. The rebase moves the `AppSnapshot`
+   region this phase splits, so re-measure the line numbers step
+   3c cites -- 812 to 998 for `snapshot/mod.rs` -- before 3c
+   runs rather than trusting them: `honest-stats` adds 13 net
+   lines inside that span, and every line number in this plan is
+   measured at `c0aedd8`, which is before it.
+
+2. **Decision 1, accepting `bugreport/zip.rs` at about 820
+   lines.** The master plan's target is "no resulting file
+   exceeds roughly 800 lines" and it gives this phase the choice
+   between a further split and a stated reason. The reason is
+   stated, the alternative -- out-of-line test modules -- would
+   change a repo-wide convention inside a move phase, and phase
+   4 takes about 25 lines back off this file. Confirm, or say
+   which further split you want.
+
+   **Answered: accepted at about 820 with the stated reason.**
+   Neither alternative was taken -- not splitting the core from
+   its five entry points, and not adopting out-of-line test
+   modules. The *Definition of done* pins the file at no more
+   than 830, so an accidental overrun still fails.
+
+3. **May this session push and open the pull request when the
+   phase is implemented?** Phase 2's answer was yes, and the
+   standing rule is that a push is not permission to open a PR.
+   Asking now rather than at the end.
+
+Everything else is settled above. No step touches a live system,
+no secret or token is needed, and the phase needs no network
+beyond the existing offline cargo cache.
