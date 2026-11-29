@@ -294,7 +294,13 @@ pub enum ChannelEvent {
         surface_id: u32,
     },
 
-    /// Image data ready to display
+    /// Image data ready to display.
+    ///
+    /// `pixels` is tightly packed: row `y` starts at `y * width * 4`,
+    /// with no padding between rows and no stride of its own. A
+    /// producer that narrows `width` without repacking the buffer
+    /// shears the image, because every consumer derives the source
+    /// stride from `width` (see [`crate::display::DisplaySurface::blit`]).
     ImageReady {
         display_channel_id: u8,
         surface_id: u32,
@@ -316,6 +322,8 @@ pub enum ChannelEvent {
     ///
     /// Pixels whose lower-24-bit RGB equals `chroma_rgba[0..3]`
     /// leave the destination untouched.
+    ///
+    /// `pixels` is tightly packed as in [`ChannelEvent::ImageReady`].
     ImageReadyChroma {
         display_channel_id: u8,
         surface_id: u32,
@@ -334,6 +342,8 @@ pub enum ChannelEvent {
     /// Image-bearing paint with constant-alpha blending
     /// (DRAW_ALPHA_BLEND).  Straight (non-premultiplied) alpha;
     /// per-pixel source alpha multiplies through the constant.
+    ///
+    /// `pixels` is tightly packed as in [`ChannelEvent::ImageReady`].
     ImageReadyAlpha {
         display_channel_id: u8,
         surface_id: u32,
