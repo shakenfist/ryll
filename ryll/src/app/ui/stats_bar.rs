@@ -368,6 +368,13 @@ impl RyllApp {
             if ui.checkbox(&mut webdav_open, "Folders").changed() {
                 self.webdav.set_open(webdav_open);
             }
+            // The protocol-gap window used to be reached from a
+            // `Gaps: N` status-bar button, which the notifications
+            // work replaced with the bell. The bell shows gap
+            // notifications as they arrive; this window shows the
+            // sorted table of distinct `warn_once` keys for the
+            // session, which nothing else surfaces.
+            ui.checkbox(&mut self.gaps_popup_open, "Protocol gaps");
             // Disabled during region selection, as
             // their F8 and F12 shortcuts are.
             let menu_enabled = !self.region_select_active;
