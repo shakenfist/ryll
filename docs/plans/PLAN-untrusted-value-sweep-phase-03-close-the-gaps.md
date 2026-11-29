@@ -536,3 +536,104 @@ is more plumbing than the diagnostic is worth inside this phase. The
 refusal before the first accepted list leaves the session with main
 alone and no picture, so a bug report carries the counter, the warning
 and the explanation even though the timeout message does not.
+
+### Step 3h: mutation check
+
+Run with the `mutation-check` skill's helper (`~/bin/mutation-check`),
+28 mutants, each applied to the worktree one at a time and restored
+before the next. Every mutant ran the **whole workspace** suite —
+`cargo test --frozen --workspace --no-fail-fast --features
+shakenfist-spice-compression/encode,ryll/rdp`, which is `make test`
+plus `--no-fail-fast` so that a failure in one test binary does not
+stop the binary holding the expected test — inside the devcontainer,
+under `timeout --signal=KILL 1500` in the container and the helper's
+own 1800 s per-mutant timeout outside it. No mutant timed out. The
+helper verified afterwards that every file was byte-for-byte as it
+found it.
+
+**21 killed, 0 timed out, 7 survived.**
+
+| # | Mutant | Outcome | Killed by |
+|---|--------|---------|-----------|
+| 1 | `ChannelsList::MAX_CHANNEL_ENTRIES` 64 → 8 | **SURVIVED** | — |
+| 2 | `linkable`: `<=` → `<` | killed | `messages::main::tests::channels_list_is_linkable_up_to_the_entry_cap`, `channels::main_channel::tests::channel::a_channel_list_at_the_cap_is_handed_on` |
+| 3 | `linkable`: `<=` → `>=` | killed | `messages::main::tests::channels_list_is_linkable_up_to_the_entry_cap`, `channels::main_channel::tests::channel::an_over_long_channel_list_is_refused_before_it_is_handed_on` |
+| 4 | `session.rs` `MAX_HEADS` 16 → 4 | **SURVIVED** | — |
+| 5 | `Playback` leaves the `seen_single` arm (every playback channel links) | killed | `session::tests::only_one_playback_channel_is_linked` |
+| 6 | `STREAM_REPORT_MIN_WINDOW_SIZE` 5 → 2 | killed | `channels::display::tests::clamp_raises_every_window_below_the_floor` |
+| 7 | `clamp_stream_report_params`: `.max()` replaced by the old zero-only substitution | killed | `channels::display::tests::clamp_raises_a_window_of_one_to_the_floor`, `clamp_raises_every_window_below_the_floor`, `a_clamped_window_of_one_does_not_report_on_every_frame`, `an_activate_report_below_the_window_floor_is_clamped_and_counted` |
+| 8 | `handle_data_out`: `received > remaining` → `>=` | killed | `usb::virtual_msc::tests::data_out_of_exactly_the_declared_length_writes`, `data_out_split_across_packets_still_writes`, `channels::usbredir::tests::a_well_formed_data_out_leaves_the_counter_alone` |
+| 9 | `handle_data_out`: `received > remaining + 1` | killed | `usb::virtual_msc::tests::data_out_overshooting_the_declared_length_writes_nothing`, `a_refused_data_out_leaves_the_device_ready`, `channels::usbredir::tests::an_overshooting_data_out_is_counted_in_the_snapshot` |
+| 10 | the refusal writes `write_buf` anyway before clearing it | killed | `usb::virtual_msc::tests::data_out_overshooting_the_declared_length_writes_nothing`, `a_refused_data_out_leaves_the_device_ready` |
+| 11 | GLZ budget made per reference (`get_or_insert_with` → `insert`) | killed | `glz::tests::many_cross_refs_to_an_unknown_id_cost_one_timeout_for_the_image` |
+| 12 | GLZ budget made process-global (a `static Mutex<Option<Instant>>`) | killed | `glz::tests::many_cross_refs_to_an_unknown_id_cost_one_timeout_for_the_image`, `cross_ref_to_unknown_id_still_waits`, `cross_reference_to_a_cleared_id_waits_instead_of_short_circuiting`, `timed_out_cross_reference_longer_than_the_output_is_skipped_whole`, `concurrent_insert_resolves_after_an_earlier_image_spent_its_budget` |
+| 13 | webdav `try_send` failure drops the bytes and keeps the client | killed | `channels::webdav::tests::a_full_request_queue_drops_the_client` |
+| 14 | `MuxClient::abort` forgets `writer_handle.abort()` | killed | `channels::webdav::tests::a_full_request_queue_drops_the_client`, `a_guest_close_aborts_every_client_task`, `a_finished_client_aborts_every_client_task`, `stopping_the_share_aborts_every_client_task` |
+| 15 | `"ryll"` removed from `RYLL_LOG_TARGETS` | killed | `tests::verbose_puts_every_ryll_target_at_debug` |
+| 16 | `"shakenfist_spice_compression"` removed | **SURVIVED** | — |
+| 17 | `"shakenfist_spice_protocol"` removed | **SURVIVED** | — |
+| 18 | `"shakenfist_spice_rdp"` removed | **SURVIVED** | — |
+| 19 | `"shakenfist_spice_renderer"` removed | killed | `tests::verbose_puts_every_ryll_target_at_debug` |
+| 20 | `"shakenfist_spice_usbredir"` removed | **SURVIVED** | — |
+| 21 | `"shakenfist_spice_webrtc"` removed | **SURVIVED** | — |
+| 22 | `"dav_server"` added to `RYLL_LOG_TARGETS` | killed | `tests::verbose_keeps_dependencies_off_debug` |
+| 23 | `channel_lists_refused.saturating_add(1)` removed | killed | `channels::main_channel::tests::channel::an_over_long_channel_list_is_refused_before_it_is_handed_on` |
+| 24 | `activate_reports_clamped.saturating_add(1)` removed | killed | `channels::display::tests::an_activate_report_below_the_window_floor_is_clamped_and_counted`, `an_activate_report_with_both_values_clamped_counts_once` |
+| 25 | `bulk_writes_refused.saturating_add(1)` removed | killed | `usb::virtual_msc::tests::data_out_overshooting_the_declared_length_writes_nothing`, `a_refused_data_out_leaves_the_device_ready`, `channels::usbredir::tests::an_overshooting_data_out_is_counted_in_the_snapshot` |
+| 26 | `decompressed_size_limit_exceeded_count.saturating_add(1)` removed | killed | `channels::usbredir::tests::an_oversized_declared_decompression_is_counted_in_the_snapshot` |
+| 27 | `GlzDictionary::note_cross_ref_abandoned`'s `fetch_add` removed | killed | `glz::tests::many_cross_refs_to_an_unknown_id_cost_one_timeout_for_the_image` |
+| 28 | `mux_clients_dropped_backpressure.saturating_add(1)` removed | killed | `channels::webdav::tests::a_full_request_queue_drops_the_client` |
+
+Every refusal, every predicate, every branch and all six counters are
+killed, each by a test written for it. No mutant was killed only by an
+unrelated test: in every row above the test named in the mutant's
+`expect` is among the failures.
+
+#### The seven survivors
+
+All seven are the *value* of a constant, not a predicate or a refusal
+path, and they fall into two groups. Neither is a missing refusal —
+the code that uses each constant is pinned — but in both the number
+itself could be changed without the suite noticing.
+
+* **Mutants 1 and 4 — `MAX_CHANNEL_ENTRIES` and `MAX_HEADS` have no
+  test of their value.** Every test refers to the constant
+  symbolically (`MAX_CHANNEL_ENTRIES + 1`, `(0..=MAX_HEADS)`), which
+  is deliberate and is what makes mutants 2, 3 and 5 land, but it
+  means 64 and 16 could become 8 and 4 — numbers *below* a real
+  configuration, which is exactly the risk this plan's risk table
+  names — and `make test` would stay green. The documented reasoning
+  for each number lives in its doc comment and in
+  `docs/spice-protocol.md`; nothing executable holds it. By contrast
+  `STREAM_REPORT_MIN_WINDOW_SIZE` is pinned both ways (mutant 6 dies),
+  because `clamp_raises_every_window_below_the_floor` names the
+  literal `4` and `clamp_leaves_sane_activate_report_values_alone`
+  names the literal `5`. That is the pattern the other two lack.
+* **Mutants 16, 17, 18, 20 and 21 — five of the seven `--verbose` log
+  targets can be dropped silently.**
+  `verbose_puts_every_ryll_target_at_debug` iterates
+  `RYLL_LOG_TARGETS`, so removing a member removes its assertion along
+  with it; only `ryll` and `shakenfist_spice_renderer` are spot-checked
+  by name against the filter, which is why mutants 15 and 19 die. The
+  iteration is there on purpose — it makes adding a workspace member
+  to the list impossible to half-do — but on its own it cannot notice
+  a *removal*. The security property in group 4 is the other
+  direction (`dav_server` must not be admitted) and mutant 22 shows
+  that one is guarded.
+
+#### One flaky test, which no verdict rests on
+
+`channels::webdav::tests::a_request_still_reaches_the_dav_server_and_its_response_the_guest`
+failed in 4 of the 28 mutant runs (5, 22, 24, 25), none of which
+touches webdav, and failed two full-workspace baselines before the
+recorded run. It passed 25/25 in isolation and 8/8 in `--lib`-only
+whole-workspace runs, so it is load-dependent rather than wrong: the
+test drives a real hyper/dav-server over a duplex with a 10 s
+`TEST_TIMEOUT`. No verdict above depends on it — in all four runs the
+mutant's own expected test failed too — but it is the only test of the
+webdav happy path after step 3e's restructure, and a test that fails
+~15% of the time under load is one that will eventually be waved
+through as noise.
+
+Scripts and logs were written to this session's scratchpad, which is
+not durable; the table above is the record.
