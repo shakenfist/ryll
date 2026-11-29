@@ -518,20 +518,29 @@ feature-coupled tests reached review; see the execution notes.
   reaches. It is not relaxed further than that: 4,300 still
   fails if a later change to this phase adds bulk.
 
-  **It then fired, and is left failing.** Review round 1 took the
-  file to 4,309, nine lines over, and the bound is deliberately
-  not moved a second time. The 35 lines it added are a
+  **It then fired twice, and is left failing.** The two review
+  rounds took the file to 4,309 and then 4,357, 57 lines over,
+  and the bound is deliberately not moved to follow them. Every
+  line of the 83 they added is test or comment: round 1 added a
   table-driven unit test for `sanitise_for_filename` (22), the
-  reworded PNG comment (4) and the note explaining why the
-  `write_zip_named` test uses a literal filename (5) -- all test
-  and comment, none of it production bulk, and all of it asked
-  for by the review. The bound is a proxy for "did the dedup
-  actually happen", which 4,274 answered at the point the
-  phase's own work ended; it is not a cap on test coverage, and
-  the right response to it catching a required test is to say so
-  rather than to raise it again. `tools/source-size-baseline` is
-  a separate mechanism that has to track reality, so its entry
-  is hand-raised to 4,309 in the review-round commit.
+  reworded PNG comment (4) and the note on the
+  `write_zip_named` test's literal filename (5); round 2 added a
+  second entry-list assertion pinning the production
+  auto-snapshot archive (20), the `extra`-collision
+  `debug_assert!` with the fixed-name list it checks against
+  (26) and the corrected provenance comment (2). The bound is a
+  proxy for "did the dedup actually happen", which 4,274
+  answered at the point the phase's own work ended; it is not a
+  cap on test coverage, and the right response to it catching
+  tests the review asked for is to say so rather than to keep
+  raising it. `tools/source-size-baseline` is a separate
+  mechanism that has to track reality, so its entry is
+  hand-raised in each review-round commit and ends at 4,357.
+
+  The honest summary of the arithmetic: the dedup saved 181
+  lines, the two review rounds spent 83 of that on tests and
+  comments, and the file lands 98 lines below where this phase
+  found it. Phase 3 is what takes it down structurally.
 * `git diff --name-only origin/develop` lists only
   `ryll/src/bugreport.rs`, `ryll/src/main.rs`,
   `ryll/src/testsupport.rs`, `tools/source-size-baseline`,
@@ -696,8 +705,7 @@ automatic paths.
 Three of the four `consider` items were taken because they are
 small and about code this phase wrote: a direct table-driven
 test for `sanitise_for_filename`, whose `_` arm no writer test
-reaches although it is what stops a server-chosen channel name
-or gap key reaching the filesystem intact; a `testsupport.rs`
+reaches; a `testsupport.rs`
 line in `ARCHITECTURE.md`'s file tree; and switching the
 `write_zip_named` test to `BugReportType::AutoSnapshot`, the
 only type its production caller passes, so the test exercises
@@ -712,6 +720,82 @@ serialised before the zip is created rather than after six
 instead of a partial one. That is a real difference from the
 phase's "nothing observable changed" claim, in the safer
 direction, on an error path `DisconnectCause` cannot reach.
+
+### Review round 2 (2026-11-29, AEDT)
+
+No `fix` items: 1 `document`, 8 `consider`, 2 `none`. Four taken,
+five declined, and the round is the last one -- see the trajectory
+note at the end.
+
+Three of the four taken are defects in code the previous round
+added, which is the test the triage rule actually applies:
+
+* **The round 1 note above claimed the sanitiser's `_` arm stops a
+  *server-chosen* channel name or gap key reaching the filesystem.
+  That was wrong, and it is corrected here and in the test's own
+  comment.** A gap key is a `&'static str` from the gap registry
+  (`register_pedantic_observer` takes `key: &'static str`), and a
+  disconnect channel comes from `ChannelType::name()`, also
+  `&'static str`. Both inputs are internal constants today, so the
+  arm is defence in depth against a future caller, not a live
+  sanitisation boundary. The distinction matters beyond pedantry:
+  `PLAN-untrusted-value-sweep` is auditing exactly this question,
+  and a wrong provenance claim in a comment is the kind of thing
+  that audit would have to undo. The sanitiser also imposes no
+  length bound, which the comment now says, so a future
+  server-derived key wants a cap at the same time.
+* Round 1 moved the `write_zip_named` test to
+  `BugReportType::AutoSnapshot` to match its production caller, but
+  left it setting a window screenshot that caller never sets, so the
+  entry list a real auto-snapshot carries was pinned by no test. The
+  test now asserts `entry_names` twice, before and after
+  `set_window_screenshot`: the production list, then the optional
+  PNG slot's position.
+* `write_entries` appends `extra` without checking it against the
+  nine fixed names. The zip crate accepts a duplicate and writes a
+  second entry, leaving `by_name` to pick one and extraction order
+  to decide which wins. Unreachable from `write_disconnect`'s single
+  literal, but `extra` is a slice precisely so a second one needs no
+  redesign, so the extension point now carries the invariant as a
+  `debug_assert!`.
+
+The `document` item was the ratchet convention: `source-size-baseline`'s
+own header asks the *pull request description* to say why a file
+grows, and the PR body said it only for the phase as a whole. The
+body now covers both moved entries.
+
+Declined, with reasons, because each is either pre-existing shape or
+speculative:
+
+* `expected_entries`' capture-off branch runs in no CI lane. True,
+  and the same residual gap round 1 already recorded: no lane runs
+  ryll's tests outside the default features. It was executed by
+  hand in both slim configurations, and adding a second full test
+  matrix is still not this phase's work.
+* `temp_dir()` shadows `std::env::temp_dir`'s name while returning a
+  drop guard. Renaming touches every call site in a module phase 3
+  moves wholesale; it buys nothing now.
+* Multiple-extras ordering is untested. No caller passes two, and
+  the `debug_assert!` above covers the invariant that a second one
+  would actually need.
+* `TestSources::new()` has no `Default`. `clippy::new_without_default`
+  does not fire here and the type is `cfg(test)`-only.
+* `make lint`'s `sh -c` chains six commands. Pre-existing shape that
+  this phase extended by one lane; splitting the target up is its
+  own change.
+
+Both `none` items are informational. One is worth carrying forward:
+`docs/diagnostics.md`'s `ChannelSnapshots` sentence is still wrong,
+which predates this plan and belongs to whoever fixes that file.
+
+**Trajectory, and why this is the last round.** Round 1: 2 `fix`, 1
+`document`, 4 `consider`, 3 `none`. Round 2: 0 `fix`, 1 `document`,
+8 `consider`, 2 `none`. The `fix` count reached zero while
+`consider` doubled, and six of the eight are about code rounds 1
+and 2 wrote rather than about the collapse this phase exists for.
+That is the generator pattern `respond-to-review` names, so the
+phase stops here with no `fix` item open: the reviewer has not run
+out of things to say, and it will not.
 
 ## Back brief
 

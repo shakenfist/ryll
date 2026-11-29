@@ -1961,6 +1961,31 @@ impl BugReport {
         use zip::write::SimpleFileOptions;
         use zip::ZipWriter;
 
+        // `extra` names must not collide with the fixed entries below.
+        // The zip crate accepts a duplicate name and writes a second
+        // entry, leaving `by_name` to pick one of them and extraction
+        // order to decide which wins. No caller can reach that today --
+        // `write_disconnect` passes one literal -- but `extra` is a
+        // slice so that a second one needs no redesign, and this is the
+        // invariant that extension point has to carry. This list has
+        // to stay in step with the entries written below; going stale
+        // weakens the check but cannot make it fire wrongly.
+        const FIXED_ENTRIES: [&str; 9] = [
+            "metadata.json",
+            "session.json",
+            "channel-state.json",
+            "traffic.pcap",
+            "screenshot.png",
+            "screenshot-region.png",
+            "window-screenshot.png",
+            "notifications.json",
+            "runtime-metrics.json",
+        ];
+        debug_assert!(
+            !extra.iter().any(|(name, _)| FIXED_ENTRIES.contains(name)),
+            "an extra zip entry duplicates a fixed entry name"
+        );
+
         let file = std::fs::File::create(path)?;
         let mut zip = ZipWriter::new(file);
         let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
@@ -2523,11 +2548,15 @@ mod tests {
         assert!(ts.ends_with('Z'));
     }
 
-    // The `_` arm is what stops a server-chosen channel name or gap
-    // key reaching the filesystem intact, and no writer test reaches
-    // it: `write_disconnect` and `write_pedantic` between them only
-    // exercise the hyphen arm. Pin the whole mapping here instead, now
-    // that both writers share one copy of it.
+    // No writer test reaches the `_` arm: `write_disconnect` and
+    // `write_pedantic` between them only exercise the hyphen arm. Both
+    // of their inputs are internal constants today -- a gap key is a
+    // `&'static str` from the gap registry, and a disconnect channel
+    // comes from `ChannelType::name()`, also `&'static str` -- so the
+    // arm is defence in depth against a future caller rather than a
+    // live sanitisation boundary. Pin the whole mapping here anyway,
+    // now that both writers share one copy of it. A server-derived key
+    // would want a length cap as well as this mapping; there is none.
     #[test]
     fn sanitise_for_filename_maps_every_character_class() {
         // Separators and spaces become hyphens, so nothing the caller
@@ -2614,12 +2643,6 @@ mod tests {
         )
         .unwrap();
 
-        // Auto-snapshot reports carry no window screenshot in practice;
-        // set one so the writer's optional-PNG position is pinned too.
-        // The Display-only screenshot.png and screenshot-region.png are
-        // absent because this is not a Display report.
-        report.set_window_screenshot(b"\x89PNG".to_vec());
-
         let tmp = temp_dir();
 
         // A literal rather than a call to `auto_snapshot_filename`:
@@ -2628,13 +2651,38 @@ mod tests {
         // given, which a literal pins just as well. The generator's own
         // format has its own tests in auto_snapshot.rs.
         let filename = "ryll-auto-snapshot-2026-05-18T20-37-42Z-T+47.3s.zip";
+
+        // First the list a real auto-snapshot carries. The production
+        // caller in auto_snapshot.rs writes the report it was handed and
+        // never reaches `set_window_screenshot`, so no PNG appears: the
+        // two screenshot fields are `Display`-only and this is not a
+        // `Display` report.
         let path = report.write_zip_named(tmp.path(), filename).unwrap();
         assert_eq!(path, tmp.path().join(filename));
         assert!(path.exists(), "named zip does not exist: {:?}", path);
 
-        let names = entry_names(&path);
         assert_eq!(
-            names,
+            entry_names(&path),
+            expected_entries(&[
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "notifications.json",
+                "runtime-metrics.json",
+            ])
+        );
+
+        // Then set a window screenshot and write again, so the optional
+        // PNG slot's position between channel-state.json and
+        // notifications.json is pinned too. Only the GUI reaches this
+        // setter in production, and only for a `Ui` report, but the
+        // position is the writer's to keep whatever fills it.
+        report.set_window_screenshot(b"\x89PNG".to_vec());
+        let path = report.write_zip_named(tmp.path(), filename).unwrap();
+
+        assert_eq!(
+            entry_names(&path),
             expected_entries(&[
                 "metadata.json",
                 "session.json",

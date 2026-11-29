@@ -437,11 +437,16 @@ intentional, is the whole of the work.
 
 Still one file at the end of this phase. **Measured outcome:
 the dedup took `bugreport.rs` from 4,455 lines to 4,274, a net
-`-181`; the pull request's review round then added 35 lines of
-test and comment, so the file lands at 4,309 and the phase's net
-is `-146`.** The 35 are a unit test for the extracted sanitiser,
-a corrected comment, and a note on a test's literal filename --
-see the phase plan's *Execution notes* for why each was taken.
+`-181`; the pull request's two review rounds then added 83 lines
+of test and comment, so the file lands at 4,357 and the phase's
+net is `-98`.** The 83 are a unit test for the extracted
+sanitiser, a second entry-list assertion pinning the production
+auto-snapshot archive, a `debug_assert!` guarding the writer's
+`extra` extension point, and three corrected comments -- see the
+phase plan's *Execution notes* for why each was taken. The
+lesson for phases 3 to 5 is that review rounds on a
+characterisation-heavy phase spend part of the saving back, and
+a phase whose target is a line count should budget for that.
 Two estimates stood here before and both were wrong, in the same
 direction. The first, `-400` of code and 3,855, phase 2's survey
 found impossible: 400 lines is the whole span of the five
