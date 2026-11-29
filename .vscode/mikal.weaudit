@@ -858,6 +858,18 @@
     {
       "path": "docs/development-macos.md",
       "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/notifications.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/lifecycle.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/testsupport.rs",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

@@ -193,6 +193,10 @@
       "sha": "870a8185150d6e98e73ba93e2f4c0129f4e90aaf",
       "date": "2026-11-22"
     },
+    "ryll/src/testsupport.rs": {
+      "sha": "55474189f3b06db6258f57424ae630689b5da1ba",
+      "date": "2026-11-30"
+    },
     "ryll/src/web/assets.rs": {
       "sha": "14bf58b6af695a60888196dc18be4d8f69c2ed8c",
       "date": "2026-09-18"
@@ -220,6 +224,14 @@
     "ryll/src/web/cursor.rs": {
       "sha": "d90e2349477fd7aabd3e8f299acb6b09821fb867",
       "date": "2026-08-18"
+    },
+    "ryll/src/web/lifecycle.rs": {
+      "sha": "967ab380e98263eb90f84ca1310741b13a9d5c7b",
+      "date": "2026-11-30"
+    },
+    "ryll/src/web/notifications.rs": {
+      "sha": "ad37da6b6ee2c4107a1c14039dff3b8c72869965",
+      "date": "2026-11-30"
     },
     "scripts/check-rust.sh": {
       "sha": "6b134226743b654c751c04352cc9072f20476bb9",
