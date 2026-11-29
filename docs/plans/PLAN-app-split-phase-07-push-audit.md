@@ -220,7 +220,7 @@ performs is the one most likely to be silently inverted by this.
 | 7d | medium-to-high | sonnet (2a/2b/2c), opus (2d) | none | The four wave 2 judgement agents from `PUSH-AUDIT.md`, run in parallel, each against `/tmp/plan-audit.patch` rather than a revision range: **2a code quality**, **2b test review**, **2c documentation review**, **2d security review** (opus, high effort). Use each brief in `PUSH-AUDIT.md` verbatim, with three additions. (i) The patch spans 2026-10-10 to 2026-11-26; report what the patch shows and do not check it against the current tree — that is step 7e's job and four agents doing it would be four times redundant. (ii) For 2a, the highest-value target is the seam the plan created: eleven files under `ryll/src/app/ui/` and three panel sub-structs, all `pub(in crate::app)`. Look for state that is now reachable two ways, draw-order assumptions moved between files, and the `UsbPanelOutcome` return type replacing two out-params. (iii) For 2c, `docs/device-redirection.md`'s stale `usb_device_description` reference is already known and fixed in this phase's close-out — do not re-report it. |
 | 7e | high | opus | none | Triage. Take every surviving finding from 7b, 7c and 7d and classify each against **current `develop`** as `still-present`, `already-fixed` or `moved`, giving the current file and line for anything `still-present`. The patch is up to seven weeks old, so this step decides what the findings pull request actually contains: be conservative, and a finding you cannot locate is `already-fixed` only if you can point at the commit that fixed it, otherwise it stays `still-present` for a human look. Add the two findings already in hand from the survey — `reconnect.rs` at 881 lines, and the `index.md` line count — to the list before triaging. Output one table: finding, source agent, severity, status, current location. |
 | 7f | low | sonnet | none | The two extra checks this plan's phase 7 section requires, beyond the standard waves. (i) No file under `ryll/src/app/` has become a new oversize file: run `find ryll/src/app -name '*.rs' ! -name mod.rs -exec wc -l {} + \| awk '$1 > 800 && $2 != "total"'` and confirm `reconnect.rs` (881) is the only hit. Any second hit is a finding. (ii) Every `#[expect(clippy::too_many_lines)]` reason still holds: grep **`too_many_lines`**, not `expect(clippy::too_many_lines` — the attribute is multi-line and the single-line pattern returns zero matches and looks like a clean result. Expect thirteen, against `too-many-lines-threshold = 200`. For each, measure the function's actual length and read its `reason`: a reason that describes a structure the function no longer has is a finding, and so is an annotation on a function now under 200 lines (`#[expect]` fails the build when unfulfilled, so this would already be red — confirm rather than assume). Only one is under `app/`: `RyllApp::new` at `mod.rs:467`. |
-| 7g | medium | opus | none | Management step, not a sub-agent step: review the 7e table plus 7f's results, decide fix-or-decline for each finding, and record the outcome in the master plan under a new *Items deferred from the push audit* heading. Every finding is fixed or declined **in writing**, with the reason where it is declined. If the audit found nothing, record that in one sentence — it is a real result. Then set phase 7's `Status` to `Complete` in the Execution table and the plan's row in `docs/plans/index.md` to `Complete`, recording no `Merged` cell for this row: it is the one row permitted to omit one. |
+| 7g | medium | opus | none | Management step, not a sub-agent step: review the 7e table plus 7f's results, decide fix-or-decline for each finding, and record the outcome in the master plan under a new *Items deferred from the push audit* heading. Every finding is fixed or declined **in writing**, with the reason where it is declined. If the audit found nothing, record that in one sentence — it is a real result, and only then do phase 7's `Status` and the plan's index row both go to `Complete` in this pull request with no `Merged` cell. **Where the audit does raise findings, the `plan-phase-landing` shared block puts it the other way round:** the plan is not complete until each finding is resolved or declined, those land as their own pull request, and that pull request is the carrier for phase 7's `Merged` cell and for the index row. In that case set phase 7's `Status` to `Complete` here, leave its `Merged` cell for the carrier, and leave the plan's index row at `In progress`. |
 
 Steps 7c and 7d may run in parallel once 7b has passed. Steps 7a,
 7b and 7f are independent of the judgement work and 7f can run at
@@ -383,3 +383,69 @@ unrelated work sit inside the outer range, which was 425 minus
 the bad 142. The comparison is only meaningful between distinct
 file counts: 425 against 72, so **353** distinct files in that
 range are not in the patch.
+
+### 2026-11-29 (UTC) — the audit ran
+
+Steps ran 7a and 7f in parallel, then 7b alone, then 7c, then the gate,
+then 7d's four agents in parallel, then 7e and 7g in the management
+session. 7b ran alone deliberately: it drives a Docker build, lint and
+test cycle, and 7f was reading the same worktree.
+
+| Step | Result |
+|------|--------|
+| 7a | Patch built. Disproved this plan's own file-entry count; see above. |
+| 7b | Wave 1 exit 0. 1 845 tests over 23 targets. Five advisory long lines. |
+| 7c | Wave 2 mechanical + style. 204 hits dropped as outside the patch. |
+| 7d | 2a 0/2/7, 2b 0/3/3, 2c 0/6/4, 2d 0 high, 0 medium, 1 low, 3 informational. |
+| 7f | Both extra checks clean. One finding on a `reason` text. |
+| 7e | Triage. Two findings confirmed by two agents each; two agent claims rejected. |
+| 7g | Record written to the master plan. |
+
+**The gate before 7d held and passed**, on both its conditions: 7a's
+measurement matched the plan once the plan was corrected, and 7c's
+filter had demonstrably run. The second condition earned its place —
+7c dropped 204 of its hits, and 209 documentation files in the script's
+range reduced to the 23 actually in the patch.
+
+**The first condition did not earn its place, and the criterion was
+weak.** It compared a sub-agent's measurement against a figure this
+plan had produced by the same wrong method, so a genuine range error
+and an arithmetic slip in the plan were indistinguishable. What
+actually caught the problem was 7a's brief telling its agent to stop
+and report a mismatch rather than diagnose it. A better criterion would
+name the command as well as the number, which step 7a's brief now does.
+
+#### Two agent claims were rejected on verification
+
+`egui::SidePanel::right` becoming `egui::Panel::right` in
+`docs/device-redirection.md` was reported as a possibly-careless rename.
+It is correct: four panel modules use `egui::Panel::right` because egui
+0.35 unified the panel types, so the edit fixed a stale name.
+
+`docs/design-decisions.md`'s "the mode is checked on every pointer
+move" was reported as stale wording that the refactor had made vaguer.
+The wording is accurate — `app/ui/surface.rs` passes the cached mode
+into the pointer motion helper on each motion event, while
+`app/events.rs` only refreshes that cache per frame. The vague pointer
+is a finding; the accuracy complaint is not.
+
+Both came from the agent that reported the most findings, which is
+worth remembering when reading a long list: ten reported, two did not
+survive checking.
+
+#### What the agents declared they had not done
+
+Every one of the five declared a gap, and in two cases the gap was
+where the content turned out to be. 7f marked all thirteen `#[expect]`
+reasons as holding and then said it had spot-checked rather than traced
+them; sent back to trace six, it found the usbredir reason. 7b inferred
+a clean result for the unguarded-`log_message` check from the script
+printing nothing, without reading the script; that one held up, because
+`tools/audit/wave1.sh` exits 7 when the check cannot find its subject,
+so exit 0 means it genuinely had no hits. 2a could produce only
+patch-file line numbers and said so, so its findings were mapped to
+tree locations before being recorded.
+
+The lesson for the next audit is to read the declared-gaps section
+first. It is where an agent tells you which parts of its own report it
+does not stand behind.
