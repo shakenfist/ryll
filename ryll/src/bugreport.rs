@@ -1163,6 +1163,19 @@ pub(crate) fn filename_timestamp() -> String {
     chrono_now().replace(':', "-")
 }
 
+/// Make `s` safe to embed in a filename: colons, slashes,
+/// backslashes and spaces become hyphens, and anything else
+/// outside `[A-Za-z0-9_.-]` becomes an underscore.
+fn sanitise_for_filename(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            ':' | '/' | '\\' | ' ' => '-',
+            c if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' => c,
+            _ => '_',
+        })
+        .collect::<String>()
+}
+
 // ── PNG encoding ───────────────────────────────────────────
 
 /// Encode RGBA pixels to PNG bytes in memory.
@@ -1937,19 +1950,43 @@ impl BugReport {
         self.window_screenshot_png = Some(png);
     }
 
-    /// Write the bug report as a zip file to `dir`.
-    /// Creates `dir` if it does not exist.
-    /// Returns the path of the written file.
-    pub fn write_zip(&self, dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+    /// Write this report's zip entries to `path`, followed by any
+    /// `extra` entries in the order given.
+    ///
+    /// The caller owns the destination filename and the creation of
+    /// its parent directory; everything after that is the same for
+    /// every kind of report, so the entry order lives here.
+    fn write_entries(&self, path: &std::path::Path, extra: &[(&str, &[u8])]) -> anyhow::Result<()> {
         use std::io::Write;
         use zip::write::SimpleFileOptions;
         use zip::ZipWriter;
 
-        std::fs::create_dir_all(dir)?;
+        // `extra` names must not collide with the fixed entries below.
+        // The zip crate accepts a duplicate name and writes a second
+        // entry, leaving `by_name` to pick one of them and extraction
+        // order to decide which wins. No caller can reach that today --
+        // `write_disconnect` passes one literal -- but `extra` is a
+        // slice so that a second one needs no redesign, and this is the
+        // invariant that extension point has to carry. This list has
+        // to stay in step with the entries written below; going stale
+        // weakens the check but cannot make it fire wrongly.
+        const FIXED_ENTRIES: [&str; 9] = [
+            "metadata.json",
+            "session.json",
+            "channel-state.json",
+            "traffic.pcap",
+            "screenshot.png",
+            "screenshot-region.png",
+            "window-screenshot.png",
+            "notifications.json",
+            "runtime-metrics.json",
+        ];
+        debug_assert!(
+            !extra.iter().any(|(name, _)| FIXED_ENTRIES.contains(name)),
+            "an extra zip entry duplicates a fixed entry name"
+        );
 
-        let filename = format!("ryll-bugreport-{}.zip", filename_timestamp());
-        let path = dir.join(&filename);
-        let file = std::fs::File::create(&path)?;
+        let file = std::fs::File::create(path)?;
         let mut zip = ZipWriter::new(file);
         let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
 
@@ -1967,6 +2004,16 @@ impl BugReport {
             zip.write_all(pcap)?;
         }
 
+        // All three PNG fields are `None` on the three automatic
+        // paths, so the next three blocks write nothing there rather
+        // than being dead code. `assemble` fills the two screenshot
+        // fields only for `BugReportType::Display`, and starts
+        // `window_screenshot_png` at `None` for every type: the only
+        // thing that fills it is `set_window_screenshot`, which needs
+        // `&mut self` and is reached only from the GUI, where it puts
+        // `window-screenshot.png` in a `Ui` report. The automatic
+        // writers hold their report in an immutable local, so none of
+        // them can reach that setter.
         if let Some(ref png) = self.screenshot_png {
             zip.start_file("screenshot.png", opts)?;
             zip.write_all(png)?;
@@ -1989,7 +2036,24 @@ impl BugReport {
         zip.start_file("runtime-metrics.json", opts)?;
         zip.write_all(metrics_json.as_bytes())?;
 
+        for (name, bytes) in extra {
+            zip.start_file(*name, opts)?;
+            zip.write_all(bytes)?;
+        }
+
         zip.finish()?;
+        Ok(())
+    }
+
+    /// Write the bug report as a zip file to `dir`.
+    /// Creates `dir` if it does not exist.
+    /// Returns the path of the written file.
+    pub fn write_zip(&self, dir: &std::path::Path) -> anyhow::Result<std::path::PathBuf> {
+        std::fs::create_dir_all(dir)?;
+
+        let filename = format!("ryll-bugreport-{}.zip", filename_timestamp());
+        let path = dir.join(&filename);
+        self.write_entries(&path, &[])?;
         Ok(path)
     }
 
@@ -2006,54 +2070,10 @@ impl BugReport {
         dir: &std::path::Path,
         filename: &str,
     ) -> anyhow::Result<std::path::PathBuf> {
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-        use zip::ZipWriter;
-
         std::fs::create_dir_all(dir)?;
 
         let path = dir.join(filename);
-        let file = std::fs::File::create(&path)?;
-        let mut zip = ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-
-        zip.start_file("metadata.json", opts)?;
-        zip.write_all(self.metadata_json.as_bytes())?;
-
-        zip.start_file("session.json", opts)?;
-        zip.write_all(self.session_json.as_bytes())?;
-
-        zip.start_file("channel-state.json", opts)?;
-        zip.write_all(self.channel_state_json.as_bytes())?;
-
-        if let Some(ref pcap) = self.pcap_bytes {
-            zip.start_file("traffic.pcap", opts)?;
-            zip.write_all(pcap)?;
-        }
-
-        if let Some(ref png) = self.screenshot_png {
-            zip.start_file("screenshot.png", opts)?;
-            zip.write_all(png)?;
-        }
-
-        if let Some(ref png) = self.screenshot_region_png {
-            zip.start_file("screenshot-region.png", opts)?;
-            zip.write_all(png)?;
-        }
-
-        if let Some(ref png) = self.window_screenshot_png {
-            zip.start_file("window-screenshot.png", opts)?;
-            zip.write_all(png)?;
-        }
-
-        zip.start_file("notifications.json", opts)?;
-        zip.write_all(self.notifications_json.as_bytes())?;
-
-        let metrics_json = serde_json::to_string_pretty(&self.runtime_metrics)?;
-        zip.start_file("runtime-metrics.json", opts)?;
-        zip.write_all(metrics_json.as_bytes())?;
-
-        zip.finish()?;
+        self.write_entries(&path, &[])?;
         Ok(path)
     }
 
@@ -2077,10 +2097,6 @@ impl BugReport {
         runtime_metrics: RuntimeMetrics,
         trigger: Option<TriggerTimestamps>,
     ) -> anyhow::Result<std::path::PathBuf> {
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-        use zip::ZipWriter;
-
         // Pedantic reports never carry a precomputed PNG — the
         // observer fires inside a protocol handler, not the GUI,
         // and pedantic reports use the non-Display branch of
@@ -2105,44 +2121,11 @@ impl BugReport {
         std::fs::create_dir_all(dir)?;
 
         // Encode the gap_key into the filename so it's human-readable
-        // without opening the zip.  Colons become hyphens; slashes and
-        // other characters that are unsafe in filenames become underscores.
-        let safe_key = gap_key
-            .chars()
-            .map(|c| match c {
-                ':' | '/' | '\\' | ' ' => '-',
-                c if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' => c,
-                _ => '_',
-            })
-            .collect::<String>();
+        // without opening the zip.
+        let safe_key = sanitise_for_filename(gap_key);
         let filename = format!("ryll-pedantic-{}-{}.zip", safe_key, filename_timestamp());
         let path = dir.join(&filename);
-        let file = std::fs::File::create(&path)?;
-        let mut zip = ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-
-        zip.start_file("metadata.json", opts)?;
-        zip.write_all(report.metadata_json.as_bytes())?;
-
-        zip.start_file("session.json", opts)?;
-        zip.write_all(report.session_json.as_bytes())?;
-
-        zip.start_file("channel-state.json", opts)?;
-        zip.write_all(report.channel_state_json.as_bytes())?;
-
-        if let Some(ref pcap) = report.pcap_bytes {
-            zip.start_file("traffic.pcap", opts)?;
-            zip.write_all(pcap)?;
-        }
-
-        zip.start_file("notifications.json", opts)?;
-        zip.write_all(report.notifications_json.as_bytes())?;
-
-        let metrics_json = serde_json::to_string_pretty(&report.runtime_metrics)?;
-        zip.start_file("runtime-metrics.json", opts)?;
-        zip.write_all(metrics_json.as_bytes())?;
-
-        zip.finish()?;
+        report.write_entries(&path, &[])?;
         Ok(path)
     }
 
@@ -2170,10 +2153,6 @@ impl BugReport {
         notifications: &Mutex<NotificationStore>,
         runtime_metrics: RuntimeMetrics,
     ) -> anyhow::Result<std::path::PathBuf> {
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-        use zip::ZipWriter;
-
         let description = format!(
             "auto: connection lost on {} ({})",
             cause.channel, cause.error_message
@@ -2197,51 +2176,16 @@ impl BugReport {
 
         std::fs::create_dir_all(dir)?;
 
-        let safe_channel = cause
-            .channel
-            .chars()
-            .map(|c| match c {
-                ':' | '/' | '\\' | ' ' => '-',
-                c if c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.' => c,
-                _ => '_',
-            })
-            .collect::<String>();
+        let safe_channel = sanitise_for_filename(&cause.channel);
         let filename = format!(
             "ryll-disconnect-{}-{}.zip",
             safe_channel,
             filename_timestamp()
         );
         let path = dir.join(&filename);
-        let file = std::fs::File::create(&path)?;
-        let mut zip = ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-
-        zip.start_file("metadata.json", opts)?;
-        zip.write_all(report.metadata_json.as_bytes())?;
-
-        zip.start_file("session.json", opts)?;
-        zip.write_all(report.session_json.as_bytes())?;
-
-        zip.start_file("channel-state.json", opts)?;
-        zip.write_all(report.channel_state_json.as_bytes())?;
-
-        if let Some(ref pcap) = report.pcap_bytes {
-            zip.start_file("traffic.pcap", opts)?;
-            zip.write_all(pcap)?;
-        }
-
-        zip.start_file("notifications.json", opts)?;
-        zip.write_all(report.notifications_json.as_bytes())?;
-
-        let metrics_json = serde_json::to_string_pretty(&report.runtime_metrics)?;
-        zip.start_file("runtime-metrics.json", opts)?;
-        zip.write_all(metrics_json.as_bytes())?;
 
         let cause_json = serde_json::to_string_pretty(&cause)?;
-        zip.start_file("disconnect-cause.json", opts)?;
-        zip.write_all(cause_json.as_bytes())?;
-
-        zip.finish()?;
+        report.write_entries(&path, &[("disconnect-cause.json", cause_json.as_bytes())])?;
         Ok(path)
     }
 
@@ -2271,9 +2215,6 @@ impl BugReport {
         runtime_metrics: RuntimeMetrics,
     ) -> anyhow::Result<std::path::PathBuf> {
         use shakenfist_spice_protocol::NotifySeverity;
-        use std::io::Write;
-        use zip::write::SimpleFileOptions;
-        use zip::ZipWriter;
 
         let sev_label = match notification.severity {
             NotifySeverity::Info => "info",
@@ -2313,32 +2254,7 @@ impl BugReport {
             filename_timestamp(),
         );
         let path = dir.join(&filename);
-        let file = std::fs::File::create(&path)?;
-        let mut zip = ZipWriter::new(file);
-        let opts = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
-
-        zip.start_file("metadata.json", opts)?;
-        zip.write_all(report.metadata_json.as_bytes())?;
-
-        zip.start_file("session.json", opts)?;
-        zip.write_all(report.session_json.as_bytes())?;
-
-        zip.start_file("channel-state.json", opts)?;
-        zip.write_all(report.channel_state_json.as_bytes())?;
-
-        if let Some(ref pcap) = report.pcap_bytes {
-            zip.start_file("traffic.pcap", opts)?;
-            zip.write_all(pcap)?;
-        }
-
-        zip.start_file("notifications.json", opts)?;
-        zip.write_all(report.notifications_json.as_bytes())?;
-
-        let metrics_json = serde_json::to_string_pretty(&report.runtime_metrics)?;
-        zip.start_file("runtime-metrics.json", opts)?;
-        zip.write_all(metrics_json.as_bytes())?;
-
-        zip.finish()?;
+        report.write_entries(&path, &[])?;
         Ok(path)
     }
 
@@ -2423,7 +2339,9 @@ impl BugReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::notifications::NotificationStore;
+    use crate::testsupport::{
+        entry_bytes, entry_names, entry_text, expected_entries, stub_metrics, temp_dir, TestSources,
+    };
     use serde_json::json;
 
     #[test]
@@ -2630,6 +2548,36 @@ mod tests {
         assert!(ts.ends_with('Z'));
     }
 
+    // No writer test reaches the `_` arm: `write_disconnect` and
+    // `write_pedantic` between them only exercise the hyphen arm. Both
+    // of their inputs are internal constants today -- a gap key is a
+    // `&'static str` from the gap registry, and a disconnect channel
+    // comes from `ChannelType::name()`, also `&'static str` -- so the
+    // arm is defence in depth against a future caller rather than a
+    // live sanitisation boundary. Pin the whole mapping here anyway,
+    // now that both writers share one copy of it. A server-derived key
+    // would want a length cap as well as this mapping; there is none.
+    #[test]
+    fn sanitise_for_filename_maps_every_character_class() {
+        // Separators and spaces become hyphens, so nothing the caller
+        // supplies can introduce a path component.
+        assert_eq!(sanitise_for_filename("a:b/c\\d e"), "a-b-c-d-e");
+        // Letters, digits, underscore, hyphen and dot pass through.
+        assert_eq!(sanitise_for_filename("Ab9_-."), "Ab9_-.");
+        // A dot passes through, so `..` survives -- harmless only
+        // because every separator has already become a hyphen, leaving
+        // it nothing to traverse with.
+        assert_eq!(sanitise_for_filename("../etc"), "..-etc");
+        // Everything else becomes an underscore: non-ASCII, control
+        // characters, and percent-encoding or shell punctuation.
+        assert_eq!(sanitise_for_filename("caf\u{e9}"), "caf_");
+        assert_eq!(sanitise_for_filename("a\tb\nc\0d"), "a_b_c_d");
+        assert_eq!(sanitise_for_filename("%2e%2e"), "_2e_2e");
+        assert_eq!(sanitise_for_filename("a;b|c$(d)"), "a_b_c__d_");
+        // Empty in, empty out.
+        assert_eq!(sanitise_for_filename(""), "");
+    }
+
     #[test]
     fn test_encode_png() {
         // 2x2 red RGBA image
@@ -2675,17 +2623,132 @@ mod tests {
         assert!(json.contains("\"traffic_capture\": null"));
     }
 
-    /// Stub metrics used by tests to avoid a 2-second sleep.
-    fn stub_metrics() -> RuntimeMetrics {
-        RuntimeMetrics::unavailable("stub metrics for testing")
+    #[test]
+    fn test_write_zip_named_uses_given_filename_and_entry_list() {
+        let src = TestSources::new();
+
+        let mut report = BugReport::assemble(
+            BugReportType::AutoSnapshot,
+            "named zip".to_string(),
+            None,
+            "10.0.0.1:5900",
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
+            None,
+            stub_metrics(),
+            None,
+            None,
+        )
+        .unwrap();
+
+        let tmp = temp_dir();
+
+        // A literal rather than a call to `auto_snapshot_filename`:
+        // `mod auto_snapshot` is gated on the `gui` feature, and what
+        // this test pins is that the zip lands at whatever name it was
+        // given, which a literal pins just as well. The generator's own
+        // format has its own tests in auto_snapshot.rs.
+        let filename = "ryll-auto-snapshot-2026-05-18T20-37-42Z-T+47.3s.zip";
+
+        // First the list a real auto-snapshot carries. The production
+        // caller in auto_snapshot.rs writes the report it was handed and
+        // never reaches `set_window_screenshot`, so no PNG appears: the
+        // two screenshot fields are `Display`-only and this is not a
+        // `Display` report.
+        let path = report.write_zip_named(tmp.path(), filename).unwrap();
+        assert_eq!(path, tmp.path().join(filename));
+        assert!(path.exists(), "named zip does not exist: {:?}", path);
+
+        assert_eq!(
+            entry_names(&path),
+            expected_entries(&[
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "notifications.json",
+                "runtime-metrics.json",
+            ])
+        );
+
+        // Then set a window screenshot and write again, so the optional
+        // PNG slot's position between channel-state.json and
+        // notifications.json is pinned too. Only the GUI reaches this
+        // setter in production, and only for a `Ui` report, but the
+        // position is the writer's to keep whatever fills it.
+        report.set_window_screenshot(b"\x89PNG".to_vec());
+        let path = report.write_zip_named(tmp.path(), filename).unwrap();
+
+        assert_eq!(
+            entry_names(&path),
+            expected_entries(&[
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "window-screenshot.png",
+                "notifications.json",
+                "runtime-metrics.json",
+            ])
+        );
+    }
+
+    #[test]
+    fn test_write_notification_entry_list_and_filename() {
+        use crate::notifications::{NotificationEntry, NotificationSource};
+        use shakenfist_spice_protocol::NotifySeverity;
+
+        let src = TestSources::new();
+        let entry = NotificationEntry::new(NotifySeverity::Warn, NotificationSource::Gap, "a-gap");
+
+        let tmp = temp_dir();
+
+        for (state, tag) in [
+            (NotificationSnapshotState::AtFire, "atfire"),
+            (NotificationSnapshotState::PostEventOnly, "postevent"),
+        ] {
+            let path = BugReport::write_notification(
+                tmp.path(),
+                &entry,
+                state,
+                "10.0.0.1:5900",
+                &src.traffic,
+                &src.snapshots,
+                &src.app_snapshot,
+                &src.notifications,
+                stub_metrics(),
+            )
+            .unwrap();
+
+            let filename = path.file_name().unwrap().to_string_lossy().into_owned();
+            let prefix = format!("ryll-notification-{}-{}-", entry.id, tag);
+            assert!(
+                filename.starts_with(&prefix) && filename.ends_with(".zip"),
+                "unexpected filename: {}",
+                filename
+            );
+
+            let names = entry_names(&path);
+            // Automatic reports never carry a PNG entry.
+            assert_eq!(
+                names,
+                expected_entries(&[
+                    "metadata.json",
+                    "session.json",
+                    "channel-state.json",
+                    "traffic.pcap",
+                    "notifications.json",
+                    "runtime-metrics.json",
+                ])
+            );
+        }
     }
 
     #[test]
     fn test_bug_report_assemble_display() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         // 2x2 red RGBA pixels
         let pixels = vec![
@@ -2702,10 +2765,10 @@ mod tests {
                 bottom: 2,
             }),
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             Some((&pixels, 2, 2)),
             stub_metrics(),
             None,
@@ -2714,41 +2777,38 @@ mod tests {
         .unwrap();
 
         // Write zip to a temp directory
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-display");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let path = report.write_zip(&tmp).unwrap();
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
         assert!(path.exists());
 
         // Open and verify contents
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
-        assert!(names.contains(&"metadata.json".to_string()));
-        assert!(names.contains(&"session.json".to_string()));
-        assert!(names.contains(&"channel-state.json".to_string()));
-        assert!(names.contains(&"screenshot.png".to_string()));
+        let names = entry_names(&path);
+        assert_eq!(
+            names,
+            expected_entries(&[
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "screenshot.png",
+                "screenshot-region.png",
+                "notifications.json",
+                "runtime-metrics.json",
+            ])
+        );
 
         // Verify metadata contains expected fields
         {
-            let mut meta_file = archive.by_name("metadata.json").unwrap();
-            let mut meta_str = String::new();
-            std::io::Read::read_to_string(&mut meta_file, &mut meta_str).unwrap();
+            let meta_str = entry_text(&path, "metadata.json");
             assert!(meta_str.contains("\"report_type\": \"Display\""));
             assert!(meta_str.contains("\"description\": \"corruption test\""));
         }
 
         // Verify screenshot starts with PNG magic
         {
-            let mut png_file = archive.by_name("screenshot.png").unwrap();
-            let mut png_bytes = Vec::new();
-            std::io::Read::read_to_end(&mut png_file, &mut png_bytes).unwrap();
+            let png_bytes = entry_bytes(&path, "screenshot.png");
             assert_eq!(&png_bytes[..4], b"\x89PNG");
         }
-
-        // Cleanup
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     // When no explicit TriggerTimestamps are supplied, assemble()
@@ -2756,20 +2816,17 @@ mod tests {
     // downstream tooling can treat them as always present.
     #[test]
     fn test_bug_report_assemble_defaults_trigger_to_submit() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let report = BugReport::assemble(
             BugReportType::Input,
             "no trigger supplied".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             None,
@@ -2791,10 +2848,7 @@ mod tests {
     // metadata without being overwritten by the submit-time values.
     #[test]
     fn test_bug_report_assemble_propagates_explicit_trigger() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let trigger = TriggerTimestamps {
             triggered_at: "2020-01-01T00:00:00Z".to_string(),
@@ -2806,10 +2860,10 @@ mod tests {
             "explicit trigger".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             Some(trigger),
@@ -2832,20 +2886,17 @@ mod tests {
     // contains both new fields once it survives ZipWriter + serde.
     #[test]
     fn test_bug_report_zip_metadata_has_trigger_fields() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let report = BugReport::assemble(
             BugReportType::Input,
             "zip round-trip".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             Some(TriggerTimestamps {
@@ -2856,23 +2907,16 @@ mod tests {
         )
         .unwrap();
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-trigger-zip");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let path = report.write_zip(&tmp).unwrap();
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
 
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let mut meta_file = archive.by_name("metadata.json").unwrap();
-        let mut meta_str = String::new();
-        std::io::Read::read_to_string(&mut meta_file, &mut meta_str).unwrap();
+        let meta_str = entry_text(&path, "metadata.json");
         let meta: serde_json::Value = serde_json::from_str(&meta_str).unwrap();
         assert_eq!(
             meta["triggered_at"].as_str().unwrap(),
             "2021-06-06T06:06:06Z"
         );
         assert_eq!(meta["triggered_uptime_secs"].as_f64().unwrap(), 12.25);
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     // When the caller supplies a precomputed PNG, assemble() must
@@ -2882,10 +2926,7 @@ mod tests {
     // it as-is instead of encoding the potentially-changed surface.
     #[test]
     fn test_bug_report_uses_precomputed_png_when_provided() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         // Raw 2x2 RGBA that would produce a very different PNG if
         // re-encoded vs. the sentinel bytes we hand in.
@@ -2901,10 +2942,10 @@ mod tests {
             "precomputed png path".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             Some((&raw, 2, 2)),
             stub_metrics(),
             None,
@@ -2921,10 +2962,7 @@ mod tests {
     // observers, tests) or hasn't finished by submit time.
     #[test]
     fn test_bug_report_falls_back_to_live_encoding_when_no_precomputed_png() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let raw = vec![
             255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
@@ -2935,10 +2973,10 @@ mod tests {
             "live encode fallback".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             Some((&raw, 2, 2)),
             stub_metrics(),
             None,
@@ -2957,10 +2995,7 @@ mod tests {
     // the PNG when the submitted type is Display".
     #[test]
     fn test_bug_report_drops_precomputed_png_for_non_display() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let sentinel = b"sentinel-precomputed-png-bytes".to_vec();
 
@@ -2969,10 +3004,10 @@ mod tests {
             "non-display drops png".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             None,
@@ -3022,10 +3057,7 @@ mod tests {
     // second PNG cropped from the submit-time surface.
     #[test]
     fn test_bug_report_writes_region_crop_when_region_present() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         // 2x2 RGBA — enough to produce a non-empty crop.
         let pixels = vec![
@@ -3042,10 +3074,10 @@ mod tests {
                 bottom: 2,
             }),
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             Some((&pixels, 2, 2)),
             stub_metrics(),
             None,
@@ -3053,33 +3085,21 @@ mod tests {
         )
         .unwrap();
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-region");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let path = report.write_zip(&tmp).unwrap();
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
 
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
+        let names = entry_names(&path);
         assert!(names.contains(&"screenshot.png".to_string()));
         assert!(names.contains(&"screenshot-region.png".to_string()));
 
-        let mut region_file = archive.by_name("screenshot-region.png").unwrap();
-        let mut region_bytes = Vec::new();
-        std::io::Read::read_to_end(&mut region_file, &mut region_bytes).unwrap();
+        let region_bytes = entry_bytes(&path, "screenshot-region.png");
         assert_eq!(&region_bytes[..4], b"\x89PNG");
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     // Display report without a region: only the full screenshot.
     #[test]
     fn test_bug_report_no_region_crop_without_region() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let pixels = vec![
             255u8, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255,
@@ -3090,10 +3110,10 @@ mod tests {
             "no region".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             Some((&pixels, 2, 2)),
             stub_metrics(),
             None,
@@ -3110,10 +3130,7 @@ mod tests {
     // report-type guard in `assemble`.
     #[test]
     fn test_bug_report_no_region_crop_for_non_display() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let report = BugReport::assemble(
             BugReportType::Input,
@@ -3125,10 +3142,10 @@ mod tests {
                 bottom: 2,
             }),
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             None,
@@ -3240,20 +3257,17 @@ mod tests {
 
     #[test]
     fn test_bug_report_assemble_input() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let report = BugReport::assemble(
             BugReportType::Input,
             "keyboard not working".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             None,
@@ -3261,31 +3275,20 @@ mod tests {
         )
         .unwrap();
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-input");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let path = report.write_zip(&tmp).unwrap();
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
         assert!(path.exists());
 
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
+        let names = entry_names(&path);
         assert!(names.contains(&"metadata.json".to_string()));
         assert!(names.contains(&"session.json".to_string()));
         assert!(names.contains(&"channel-state.json".to_string()));
         // No screenshot for input reports
         assert!(!names.contains(&"screenshot.png".to_string()));
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn test_bug_report_assemble_ui() {
-        use std::io::Read;
-
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
         let open = UiState {
             at_secs: 41.5,
             open: vec![OpenUiElement {
@@ -3294,20 +3297,22 @@ mod tests {
             }],
             ..Default::default()
         };
-        let app_snap = Mutex::new(AppSnapshot {
-            ui: Some(UiSnapshot {
-                updates_seen: 3,
-                now: open.clone(),
-                at_report_trigger: Some(open),
-                recent_changes: vec![UiChange {
-                    at_secs: 40.25,
-                    element: "notifications_panel",
-                    open: true,
-                }],
+        let src = TestSources {
+            app_snapshot: Mutex::new(AppSnapshot {
+                ui: Some(UiSnapshot {
+                    updates_seen: 3,
+                    now: open.clone(),
+                    at_report_trigger: Some(open),
+                    recent_changes: vec![UiChange {
+                        at_secs: 40.25,
+                        element: "notifications_panel",
+                        open: true,
+                    }],
+                }),
+                ..Default::default()
             }),
-            ..Default::default()
-        });
-        let notifications = Mutex::new(NotificationStore::new());
+            ..TestSources::new()
+        };
         let guest_png = encode_png(&[0, 0, 0, 255], 1, 1).unwrap();
 
         let mut report = BugReport::assemble(
@@ -3315,10 +3320,10 @@ mod tests {
             "notifications panel opened unasked".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             None,
@@ -3328,42 +3333,22 @@ mod tests {
         let window_png = encode_png(&[255, 255, 255, 255], 1, 1).unwrap();
         report.set_window_screenshot(window_png.clone());
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-ui");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let path = report.write_zip(&tmp).unwrap();
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
 
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
+        let names = entry_names(&path);
         // The whole window, not the guest surface.
         assert!(names.contains(&"window-screenshot.png".to_string()));
         assert!(!names.contains(&"screenshot.png".to_string()));
-        let mut written = Vec::new();
-        archive
-            .by_name("window-screenshot.png")
-            .unwrap()
-            .read_to_end(&mut written)
-            .unwrap();
+        let written = entry_bytes(&path, "window-screenshot.png");
         assert_eq!(written, window_png);
 
-        let mut metadata = String::new();
-        archive
-            .by_name("metadata.json")
-            .unwrap()
-            .read_to_string(&mut metadata)
-            .unwrap();
+        let metadata = entry_text(&path, "metadata.json");
         let metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
         assert_eq!(metadata["report_type"], json!("Ui"));
         assert_eq!(metadata["channel"], json!("inputs"));
 
-        let mut session = String::new();
-        archive
-            .by_name("session.json")
-            .unwrap()
-            .read_to_string(&mut session)
-            .unwrap();
+        let session = entry_text(&path, "session.json");
         let session: serde_json::Value = serde_json::from_str(&session).unwrap();
         let ui = &session["ui"];
         assert_eq!(ui["updates_seen"], json!(3));
@@ -3377,8 +3362,6 @@ mod tests {
             ui["recent_changes"],
             json!([{"at_secs": 40.25, "element": "notifications_panel", "open": true}])
         );
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -3428,20 +3411,17 @@ mod tests {
 
     #[test]
     fn test_bug_report_assemble_cursor() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let report = BugReport::assemble(
             BugReportType::Cursor,
             "cursor disappeared".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             None,
@@ -3449,46 +3429,34 @@ mod tests {
         )
         .unwrap();
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-cursor");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let path = report.write_zip(&tmp).unwrap();
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
         assert!(path.exists());
 
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
+        let names = entry_names(&path);
         assert!(names.contains(&"metadata.json".to_string()));
         assert!(names.contains(&"channel-state.json".to_string()));
         assert!(!names.contains(&"screenshot.png".to_string()));
 
         {
-            let mut meta_file = archive.by_name("metadata.json").unwrap();
-            let mut meta_str = String::new();
-            std::io::Read::read_to_string(&mut meta_file, &mut meta_str).unwrap();
+            let meta_str = entry_text(&path, "metadata.json");
             assert!(meta_str.contains("\"report_type\": \"Cursor\""));
         }
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn test_bug_report_assemble_connection() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let report = BugReport::assemble(
             BugReportType::Connection,
             "session dropped".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             None,
@@ -3496,51 +3464,39 @@ mod tests {
         )
         .unwrap();
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-connection");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let path = report.write_zip(&tmp).unwrap();
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
         assert!(path.exists());
 
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
+        let names = entry_names(&path);
         assert!(names.contains(&"metadata.json".to_string()));
         assert!(names.contains(&"channel-state.json".to_string()));
         assert!(!names.contains(&"screenshot.png".to_string()));
 
         {
-            let mut meta_file = archive.by_name("metadata.json").unwrap();
-            let mut meta_str = String::new();
-            std::io::Read::read_to_string(&mut meta_file, &mut meta_str).unwrap();
+            let meta_str = entry_text(&path, "metadata.json");
             assert!(meta_str.contains("\"report_type\": \"Connection\""));
         }
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn test_bug_report_assemble_audio() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
+        let src = TestSources::new();
         {
-            let mut playback = snapshots.playback.lock().unwrap();
+            let mut playback = src.snapshots.playback.lock().unwrap();
             playback.output_error = Some("no audio output device found".to_string());
             playback.data_packets_received = 42;
         }
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
 
         let report = BugReport::assemble(
             BugReportType::Audio,
             "no sound".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             None,
@@ -3548,31 +3504,22 @@ mod tests {
         )
         .unwrap();
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-audio");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let path = report.write_zip(&tmp).unwrap();
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
 
         {
-            let mut meta_file = archive.by_name("metadata.json").unwrap();
-            let mut meta_str = String::new();
-            std::io::Read::read_to_string(&mut meta_file, &mut meta_str).unwrap();
+            let meta_str = entry_text(&path, "metadata.json");
             assert!(meta_str.contains("\"report_type\": \"Audio\""));
             assert!(meta_str.contains("\"channel\": \"playback\""));
         }
         {
             // channel-state.json is the playback snapshot, not main's.
-            let mut state_file = archive.by_name("channel-state.json").unwrap();
-            let mut state_str = String::new();
-            std::io::Read::read_to_string(&mut state_file, &mut state_str).unwrap();
+            let state_str = entry_text(&path, "channel-state.json");
             let v: serde_json::Value = serde_json::from_str(&state_str).unwrap();
             assert_eq!(v["output_error"], "no audio output device found");
             assert_eq!(v["data_packets_received"], 42);
             assert!(v.get("device_xrun_count").is_some());
         }
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -3580,10 +3527,7 @@ mod tests {
         // Verify that runtime-metrics.json is present in the ZIP and
         // contains the expected JSON shape when a stub metrics value
         // is injected (no actual 2-second sleep).
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let metrics = RuntimeMetrics::unavailable("stub metrics for testing");
         let report = BugReport::assemble(
@@ -3591,10 +3535,10 @@ mod tests {
             "runtime metrics test".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             metrics,
             None,
@@ -3602,15 +3546,10 @@ mod tests {
         )
         .unwrap();
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-metrics");
-        let _ = std::fs::remove_dir_all(&tmp);
-        let path = report.write_zip(&tmp).unwrap();
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
 
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
+        let names = entry_names(&path);
 
         // runtime-metrics.json must be present.
         assert!(
@@ -3621,9 +3560,7 @@ mod tests {
 
         // Verify the expected JSON shape.
         {
-            let mut metrics_file = archive.by_name("runtime-metrics.json").unwrap();
-            let mut metrics_str = String::new();
-            std::io::Read::read_to_string(&mut metrics_file, &mut metrics_str).unwrap();
+            let metrics_str = entry_text(&path, "runtime-metrics.json");
             assert!(
                 metrics_str.contains("\"available\": false"),
                 "expected 'available: false' in metrics JSON"
@@ -3633,8 +3570,6 @@ mod tests {
                 "expected 'reason' field in metrics JSON"
             );
         }
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -3746,27 +3681,25 @@ mod tests {
     #[cfg(feature = "capture")]
     #[test]
     fn display_report_with_a_full_ring_fits_a_github_attachment() {
-        let traffic = TrafficBuffers::new();
+        let src = TestSources::new();
         // 30 MB of large display messages, each split into two
         // segments, all of which the 32 MiB ring keeps.
         for _ in 0..300 {
-            traffic.record_received("display", 302, "draw_copy", &vec![7u8; 100_000]);
+            src.traffic
+                .record_received("display", 302, "draw_copy", &vec![7u8; 100_000]);
         }
-        assert!(traffic.display.lock().unwrap().total_bytes() > REPORT_TARGET_BYTES);
+        assert!(src.traffic.display.lock().unwrap().total_bytes() > REPORT_TARGET_BYTES);
 
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
         let pixels = vec![0u8; 4 * 4 * 4];
         let report = BugReport::assemble(
             BugReportType::Display,
             "full ring".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             Some((&pixels, 4, 4)),
             stub_metrics(),
             None,
@@ -3780,7 +3713,7 @@ mod tests {
         assert!(capture["packets_omitted"].as_u64().unwrap() > 0);
         assert!(capture["written_bytes"].as_u64().unwrap() > MIN_REPORT_PCAP_BYTES as u64);
 
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = temp_dir();
         let path = report.write_zip(tmp.path()).unwrap();
         let size = std::fs::metadata(&path).unwrap().len();
         assert!(size <= REPORT_TARGET_BYTES as u64, "zip is {size} bytes");
@@ -3789,11 +3722,7 @@ mod tests {
         // Every packet the summary counts is in the pcap and parses,
         // including each message's first, full-size segment, which a
         // 65535-byte snaplen used to make the writer drop.
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let mut pcap = Vec::new();
-        std::io::Read::read_to_end(&mut archive.by_name("traffic.pcap").unwrap(), &mut pcap)
-            .unwrap();
+        let pcap = entry_bytes(&path, "traffic.pcap");
         let mut reader = pcap_file::pcap::PcapReader::new(&pcap[..]).unwrap();
         let mut packets = 0u64;
         while let Some(packet) = reader.next_packet() {
@@ -3807,7 +3736,7 @@ mod tests {
 
     #[test]
     fn oversized_for_attachment_reports_only_what_is_over_the_limit() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = temp_dir();
         let tmp = dir.path();
 
         let small = tmp.join("small.zip");
@@ -3900,23 +3829,19 @@ mod tests {
 
     #[test]
     fn test_write_pedantic_produces_zip() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
         let metrics = stub_metrics();
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-pedantic");
-        let _ = std::fs::remove_dir_all(&tmp);
+        let tmp = temp_dir();
 
         let path = BugReport::write_pedantic(
-            &tmp,
+            tmp.path(),
             "display:unimpl:draw_rop3",
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             metrics,
             None,
         )
@@ -3940,31 +3865,29 @@ mod tests {
         );
 
         // Verify the zip contains expected files.
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
-        assert!(names.contains(&"metadata.json".to_string()));
-        assert!(names.contains(&"session.json".to_string()));
-        assert!(names.contains(&"channel-state.json".to_string()));
-        assert!(names.contains(&"runtime-metrics.json".to_string()));
+        let names = entry_names(&path);
         // Pedantic reports do not include a screenshot.
-        assert!(!names.contains(&"screenshot.png".to_string()));
+        assert_eq!(
+            names,
+            expected_entries(&[
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "notifications.json",
+                "runtime-metrics.json",
+            ])
+        );
 
         // Verify metadata identifies this as a Pedantic report.
         {
-            let mut meta_file = archive.by_name("metadata.json").unwrap();
-            let mut meta_str = String::new();
-            std::io::Read::read_to_string(&mut meta_file, &mut meta_str).unwrap();
+            let meta_str = entry_text(&path, "metadata.json");
             assert!(
                 meta_str.contains("\"description\": \"pedantic: display:unimpl:draw_rop3\""),
                 "metadata missing expected description: {}",
                 meta_str
             );
         }
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
@@ -3972,14 +3895,11 @@ mod tests {
         use crate::notifications::{NotificationEntry, NotificationSource};
         use shakenfist_spice_protocol::{ChannelType, NotifySeverity};
 
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
+        let src = TestSources::new();
 
         // Push two distinct entries into the store.
-        let notifications = Mutex::new(NotificationStore::new());
         {
-            let mut s = notifications.lock().unwrap();
+            let mut s = src.notifications.lock().unwrap();
             s.push(NotificationEntry::new(
                 NotifySeverity::Warn,
                 NotificationSource::Gap,
@@ -4000,10 +3920,10 @@ mod tests {
             "notifications zip test".to_string(),
             None,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             None,
             stub_metrics(),
             None,
@@ -4011,18 +3931,11 @@ mod tests {
         )
         .unwrap();
 
-        let tmp = tempfile::tempdir().unwrap();
+        let tmp = temp_dir();
         let path = report.write_zip(tmp.path()).unwrap();
 
         // Read the zip back, find notifications.json, deserialise.
-        let f = std::fs::File::open(&path).unwrap();
-        let mut zip = zip::ZipArchive::new(f).unwrap();
-        let mut nf = zip
-            .by_name("notifications.json")
-            .expect("notifications.json missing from zip");
-        let mut json = String::new();
-        use std::io::Read;
-        nf.read_to_string(&mut json).unwrap();
+        let json = entry_text(&path, "notifications.json");
         let entries: Vec<NotificationEntry> = serde_json::from_str(&json).unwrap();
 
         assert_eq!(entries.len(), 2);
@@ -4143,14 +4056,11 @@ mod tests {
 
     #[test]
     fn test_write_disconnect_produces_zip_with_cause_json() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
+        let src = TestSources::new();
         {
-            let mut s = snapshots.main.lock().unwrap();
+            let mut s = src.snapshots.main.lock().unwrap();
             s.bytes_in = 4096;
         }
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
         let metrics = stub_metrics();
 
         let cause = DisconnectCause {
@@ -4160,20 +4070,19 @@ mod tests {
             disconnect_kind: "KeepaliveTimeout".to_string(),
             keepalive_timeout_fired: true,
             session_uptime_secs: 10.0,
-            per_channel: DisconnectCause::collect_per_channel(&snapshots, &BTreeMap::new()),
+            per_channel: DisconnectCause::collect_per_channel(&src.snapshots, &BTreeMap::new()),
         };
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-disconnect");
-        let _ = std::fs::remove_dir_all(&tmp);
+        let tmp = temp_dir();
 
         let path = BugReport::write_disconnect(
-            &tmp,
+            tmp.path(),
             cause,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             metrics,
         )
         .unwrap();
@@ -4186,22 +4095,23 @@ mod tests {
             filename
         );
 
-        let file = std::fs::File::open(&path).unwrap();
-        let mut archive = zip::ZipArchive::new(file).unwrap();
-        let names: Vec<String> = (0..archive.len())
-            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
-            .collect();
-        assert!(names.contains(&"metadata.json".to_string()));
-        assert!(names.contains(&"session.json".to_string()));
-        assert!(names.contains(&"channel-state.json".to_string()));
-        assert!(names.contains(&"runtime-metrics.json".to_string()));
-        assert!(names.contains(&"disconnect-cause.json".to_string()));
+        let names = entry_names(&path);
+        assert_eq!(
+            names,
+            expected_entries(&[
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "notifications.json",
+                "runtime-metrics.json",
+                "disconnect-cause.json",
+            ])
+        );
 
         // disconnect-cause.json should round-trip the fields we set,
         // including keepalive_timeout_fired and the per-channel map.
-        let mut cf = archive.by_name("disconnect-cause.json").unwrap();
-        let mut json = String::new();
-        std::io::Read::read_to_string(&mut cf, &mut json).unwrap();
+        let json = entry_text(&path, "disconnect-cause.json");
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["channel"], "main");
         assert_eq!(parsed["error_message"], "test disconnect");
@@ -4219,16 +4129,11 @@ mod tests {
             .as_object()
             .unwrap()
             .contains_key("webdav"));
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn test_write_disconnect_sanitises_channel_in_filename() {
-        let traffic = TrafficBuffers::new();
-        let snapshots = ChannelSnapshots::new();
-        let app_snap = Mutex::new(AppSnapshot::default());
-        let notifications = Mutex::new(NotificationStore::new());
+        let src = TestSources::new();
 
         let cause = DisconnectCause {
             channel: "weird/name with:colons".to_string(),
@@ -4237,20 +4142,19 @@ mod tests {
             disconnect_kind: "Error".to_string(),
             keepalive_timeout_fired: false,
             session_uptime_secs: 0.0,
-            per_channel: DisconnectCause::collect_per_channel(&snapshots, &BTreeMap::new()),
+            per_channel: DisconnectCause::collect_per_channel(&src.snapshots, &BTreeMap::new()),
         };
 
-        let tmp = std::env::temp_dir().join("ryll-test-bugreport-disconnect-sanitise");
-        let _ = std::fs::remove_dir_all(&tmp);
+        let tmp = temp_dir();
 
         let path = BugReport::write_disconnect(
-            &tmp,
+            tmp.path(),
             cause,
             "10.0.0.1:5900",
-            &traffic,
-            &snapshots,
-            &app_snap,
-            &notifications,
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
             stub_metrics(),
         )
         .unwrap();
@@ -4262,8 +4166,6 @@ mod tests {
             filename
         );
         assert!(filename.starts_with("ryll-disconnect-weird-name-with-colons-"));
-
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     // ── Per-channel ring-buffer caps ───────────────────────

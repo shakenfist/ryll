@@ -10,13 +10,13 @@
 # pull request description why the file should grow rather than split.
 # Comments here are not preserved when the tool rewrites this file.
 
-4455 ryll/src/bugreport.rs
+4357 ryll/src/bugreport.rs
 1789 ryll/src/capture.rs
 1703 ryll/src/config.rs
 1746 ryll/src/input_egui.rs
 2319 shakenfist-spice-compression/src/jpeg.rs
 1918 shakenfist-spice-compression/src/quic.rs
-1962 shakenfist-spice-protocol/src/client.rs
+1961 shakenfist-spice-protocol/src/client.rs
 2044 shakenfist-spice-protocol/src/link.rs
 3153 shakenfist-spice-protocol/src/messages/display.rs
 2011 shakenfist-spice-rdp/src/display.rs

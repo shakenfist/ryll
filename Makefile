@@ -339,6 +339,17 @@ test-crates: fetch
 # lane already covers every ryll target, so this one needs no
 # --all-targets.
 #
+# The third clippy is the only lane that compiles ryll's
+# `cfg(test)` code outside the default feature set. The two lanes
+# above both build ryll with default features, and the
+# `--no-default-features` builds elsewhere are `cargo check`
+# without `--all-targets`, so they compile the binary and not its
+# tests: #829 added a test calling a `gui`-gated module and nothing
+# noticed. It builds no heavy codecs, so it costs little. Note that
+# it catches a test that does not compile without the default
+# features, not one that compiles there and then fails: nothing
+# runs ryll's tests outside the default set.
+#
 # The rustdoc step denies broken intra-doc links only. Moving an item
 # to another module leaves every `[`Thing`]` link to it unresolved,
 # and nothing else here notices: two such links went unnoticed for a
@@ -349,7 +360,7 @@ test-crates: fetch
 # unclosed-HTML-tag comments here, and widening to --workspace wants
 # four `[32]`-shaped array links fixed in
 # shakenfist-spice-usbredir first. The
-# third clippy builds the encoders the way a server-role consumer
+# fourth clippy builds the encoders the way a server-role consumer
 # does, with no decoders. The final step
 # (tools/check-slim-renderer.sh) builds shakenfist-spice-renderer
 # with no default features, feature by feature, and fails if a gated
@@ -357,7 +368,7 @@ test-crates: fetch
 lint: fetch
 	$(DOCKER_RUN_OFFLINE) \
 		$(RYLL_IMAGE) \
-		sh -c "cargo fmt --all --check && cargo clippy --frozen --workspace --all-targets --features shakenfist-spice-compression/encode,ryll/rdp -- -D warnings && cargo clippy --frozen -p ryll --features gui,digest-decode -- -D warnings && RUSTDOCFLAGS=\"-D rustdoc::broken_intra_doc_links\" cargo doc --frozen --no-deps --document-private-items -p ryll && cargo clippy --frozen -p shakenfist-spice-compression --no-default-features --features encode -- -D warnings && tools/check-slim-renderer.sh"
+		sh -c "cargo fmt --all --check && cargo clippy --frozen --workspace --all-targets --features shakenfist-spice-compression/encode,ryll/rdp -- -D warnings && cargo clippy --frozen -p ryll --features gui,digest-decode -- -D warnings && cargo clippy --frozen -p ryll --no-default-features --all-targets -- -D warnings && RUSTDOCFLAGS=\"-D rustdoc::broken_intra_doc_links\" cargo doc --frozen --no-deps --document-private-items -p ryll && cargo clippy --frozen -p shakenfist-spice-compression --no-default-features --features encode -- -D warnings && tools/check-slim-renderer.sh"
 
 # Run linting with auto-fix
 lint-fix: fetch
