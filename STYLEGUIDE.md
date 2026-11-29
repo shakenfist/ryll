@@ -159,7 +159,7 @@ The structured logging helpers (`logging::log_message`,
 | `debug!` | Per-message details when not in verbose mode, draw operations |
 | `warn_once!` | Anything a server can send again and again: malformed messages, decode failures, cache misses (see "warn_once for protocol gaps") |
 | `warn!` | Recoverable errors a server cannot repeat at will (a failed audio device, a local I/O error) |
-| `error!` | Only via `tracing::error!` in `ryll/src/app/` for fatal connection errors |
+| `error!` | Only via `tracing::error!` in `ryll/src/app/` and `ryll/src/main.rs`, for fatal connection errors |
 
 ### Adding a new message type
 
@@ -460,8 +460,8 @@ When adding a new channel or modifying message handling:
   `send()` method.
 - Call `capture.packet_received(channel, &bytes)` at the
   top of every message read loop iteration.
-- Video frames are captured in `ryll/src/app/` on `DisplayMark`
-  events via `capture.frame(0, pixels, w, h)`.
+- Video frames are captured in `ryll/src/app/events.rs` on
+  `DisplayMark` events via `capture.frame(0, pixels, w, h)`.
 
 ### Zero overhead when disabled
 
