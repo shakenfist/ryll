@@ -39,6 +39,21 @@ use super::{RyllApp, EVENT_CHANNEL_SIZE, INPUT_CHANNEL_SIZE};
 /// about how fast the previous ones actually finish.
 pub(super) const MAX_RETIRING_AUTO_SNAPSHOT_THREADS: usize = 4;
 
+/// Whether `retiring` outstanding auto-snapshot threads means the next
+/// respawn must be refused.
+///
+/// The count is taken *after* the outgoing handle has joined the
+/// retiring set, so the comparison is `>=`: the cap is the number of
+/// threads permitted to be outstanding, and reaching it is what the
+/// constant's doc comment describes as the host already being far
+/// behind. Comparing `>` instead admitted a fifth thread and then
+/// logged `5 ... (cap 4)`, which is how the off-by-one was found.
+///
+/// Pure so the boundary can be tested without a `RyllApp`.
+pub(super) fn retiring_cap_reached(retiring: usize) -> bool {
+    retiring >= MAX_RETIRING_AUTO_SNAPSHOT_THREADS
+}
+
 /// Build the per-connection tokio runtime, honouring the
 /// `--debug-single-thread-runtime` flag. The current_thread
 /// flavour runs every spawned task on the calling thread,
@@ -306,7 +321,7 @@ impl RyllApp {
         if let Some(handle) = self.auto_snapshot_thread.take() {
             self.auto_snapshot_retiring.push(handle);
         }
-        if self.auto_snapshot_retiring.len() > MAX_RETIRING_AUTO_SNAPSHOT_THREADS {
+        if retiring_cap_reached(self.auto_snapshot_retiring.len()) {
             warn!(
                 "app: {} auto-snapshot threads are still retiring (cap {}); \
                  not spawning another for this session",
@@ -597,5 +612,31 @@ impl RyllApp {
         // existed. Say what happened instead.
         self.reconnect_state = new_state;
         self.last_modal_at = Some(Instant::now());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{retiring_cap_reached, MAX_RETIRING_AUTO_SNAPSHOT_THREADS};
+
+    /// The count passed to `retiring_cap_reached` already includes the
+    /// handle the retire just pushed, so the cap is reached at the
+    /// constant and not one past it. `>` instead of `>=` admitted a
+    /// fifth thread and then logged `5 ... (cap 4)`; see issue #716.
+    #[test]
+    fn cap_is_reached_at_the_constant_not_one_past_it() {
+        const CAP: usize = MAX_RETIRING_AUTO_SNAPSHOT_THREADS;
+        assert_eq!(CAP, 4);
+
+        // Below the cap a respawn is permitted.
+        assert!(!retiring_cap_reached(0));
+        assert!(!retiring_cap_reached(CAP - 1));
+
+        // At the cap it is refused, so the warn can never name a
+        // count larger than the cap it quotes.
+        assert!(retiring_cap_reached(CAP));
+
+        // And past it, for the reap-raced case.
+        assert!(retiring_cap_reached(CAP + 1));
     }
 }
