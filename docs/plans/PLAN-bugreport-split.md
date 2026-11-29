@@ -379,7 +379,7 @@ duplication" -- which is the symptom, not the fix.
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
 | 1. Relocate the renderer's tests | [PLAN-bugreport-split-phase-01-renderer-tests.md](PLAN-bugreport-split-phase-01-renderer-tests.md) | Complete | `297da90` |
-| 2. Collapse the duplication | [PLAN-bugreport-split-phase-02-dedup.md](PLAN-bugreport-split-phase-02-dedup.md) | In progress | |
+| 2. Collapse the duplication | [PLAN-bugreport-split-phase-02-dedup.md](PLAN-bugreport-split-phase-02-dedup.md) | Complete | `c0aedd8` |
 | 3. Three modules | PLAN-bugreport-split-phase-03-modules.md | Not started | |
 | 4. `ReportSources` | PLAN-bugreport-split-phase-04-sources.md | Not started | |
 | 5. Crate-root helpers | PLAN-bugreport-split-phase-05-helpers.md | Not started | |
