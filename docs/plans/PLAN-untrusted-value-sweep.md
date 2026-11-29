@@ -281,12 +281,91 @@ the U+FFF9 to U+FFFB annotation marks). Decide whether hiding text
 from a reader of a log or bug report is in the threat model, and if
 so which of them to refuse without mangling localised text.
 
+**The three things this section asked are answered.** The
+inventory is 223 rows — 77 `bounded`, 134 `narrow`, 12 `open` —
+measured on `develop` at `cc7c7f6`, and it is in
+[PLAN-untrusted-value-sweep-phase-02-inventory.md](PLAN-untrusted-value-sweep-phase-02-inventory.md)
+with a worklist for Phase 3, a list of the rows that are held and
+what holds each, and a list of the properties Phase 5's guard has
+to catch.
+
+* **Is hiding text in the threat model? No, and the refused set is
+  not widened.** The three harms the sanitiser exists to stop are
+  forging a record, driving a terminal and reordering what a human
+  sees; hiding text does none of them, and the raw bytes stay on
+  `Notify::message` for a reader who needs to know exactly what
+  arrived, including the bug-report capture, which records them
+  verbatim. Against that, a filter wide enough to catch hiding
+  characters catches `U+200D` ZERO WIDTH JOINER and `U+200C` ZERO
+  WIDTH NON-JOINER, which are load-bearing in Persian, Hindi and
+  every multi-person emoji sequence. Mangling a localised notify
+  to defend against a server that can already lie in plain text is
+  the wrong trade, and not mangling localised text is the property
+  the current set was designed around. Two deprecated ranges would
+  cost no legitimate text and go to *Future work* rather than to
+  Phase 3.
+* **`PlaybackStart::format` turns out to be `narrow`.** It is read
+  once and used only in an `info!`: the decoder comes from the
+  separate `MODE` message, and the RAW path is S16-LE by
+  construction, so no `format` value can make it read out of
+  bounds or allocate more than the payload. The real question the
+  field raises is audio correctness rather than a boundary, and it
+  is in *Future work*.
+* **The 64 KiB `NOTIFY` is a volume problem and not a value
+  one.** The log-volume half belongs to issue #436, as *Future
+  work* already says: a rate limit is a different mechanism from
+  value validation. The notification-store half, which Phase 1 did
+  not name, turned out to be closed already — the store is capped
+  at 500 entries with a 30-second duplicate fold, so a server
+  repeating one `NOTIFY` adds no entries at all, and the `open`
+  row this plan provided for does not exist.
+
 ### Phase 3: Close the gaps
 
-Apply the Phase 1 convention to whatever Phase 2 found, one commit
-per message type, each with its refusal test and its `warn_once!`
-key. If Phase 2 finds nothing open, this phase says so in one
-sentence and closes — a clean inventory is a real result.
+Apply the Phase 1 convention to what Phase 2 found. A clean
+inventory would have been a real result, and this phase would then
+have said so in one sentence and closed — but the inventory is not
+clean. It ended at 12 `open` rows out of 223, and Phase 3 takes
+the seven of them that are actionable now. The other five are
+held: four are gateway rows that Phase 4 owns, and the fifth is
+the guest clipboard, which open question 4 holds.
+
+**This phase is not one commit per message type, which is how this
+section used to read.** Phase 2 found that framing too narrow:
+only three of the seven rows are a message value wanting a named
+predicate and a refusal in the arm that parsed it. So the commits
+group by the shape of the fix instead, in the order the phase 2
+plan's *Worklist for phase 3* sets out:
+
+1. **Message-value refusals** (three rows), each in the
+   `PlaybackStart::playable` / `starts_refused` shape Phase 1
+   established — a named predicate on the message type, a refusal
+   of the whole message, a `warn_once!` key, a refusal test and a
+   snapshot counter: `CHANNELS_LIST`'s channel count, which today
+   buys one TCP connection, task and image-cache budget per
+   repeated entry; `STREAM_ACTIVATE_REPORT`'s `max_window_size`,
+   whose clamp is off by one against the behaviour its own comment
+   says it exists to prevent; and the virtual mass-storage write
+   whose length is the bulk packet's rather than the SCSI
+   transfer's. This group goes first, because it is the one the
+   convention already covers.
+2. **A dictionary-membership check in the GLZ decompressor** (one
+   row): a cross-image reference to an id that was never inserted
+   must fail at once rather than waiting 100 ms per reference on
+   the display channel's task. There is no message field here to
+   hang a predicate on.
+3. **Concurrency** (one row): the webdav channel task awaits a
+   guest-sized write inline, ahead of the response queue it is the
+   only drainer of, with no timeout anywhere in the cycle.
+4. **Dependency configuration** (two rows, one fix): ryll's
+   `--verbose` log directive and the `tracing-log` bridge put
+   `dav-server`'s `debug!` of the guest's WebDAV request target
+   into ryll's own log, where rule 2's accessor cannot reach it
+   because ryll never holds the string.
+
+Phase 3 also carries the migration of the surviving bounds into
+`docs/spice-protocol.md`'s "Values a server chooses" section, per
+decision 1 of the Phase 2 plan.
 
 ### Phase 4: Gateway validation
 
@@ -769,7 +848,34 @@ status column in `index.md` to *Complete*.
   same gateway position for the same messages.
 * Per-channel message size caps (#436) are the volume half of the
   same story: this plan bounds what a value *means*, not how often
-  it arrives.
+  it arrives. Phase 2 found several more instances of the same
+  lever — a `warn!` or `debug!` per message in `MULTI_MEDIA_TIME`,
+  in `MONITORS_CONFIG`'s per-head logging, in both channels' LZ4
+  refusals and in webdav's unknown-mux-client path — and sent all
+  of them there, including the 64 KiB `NOTIFY`'s one line per
+  message, which is why this plan does not treat `NOTIFY` volume
+  as its own work.
+* The two deprecated character ranges `sanitise_untrusted` passes,
+  `U+FFF9`–`U+FFFB` (the interlinear annotation marks) and
+  `U+E0001` (LANGUAGE TAG). Phase 2's decision 3 declined to
+  refuse them because they hide text rather than forging a record,
+  driving a terminal or reordering the rendering — but they are
+  deprecated for interchange, appear in no living script, and so
+  would cost no legitimate text. A two-line change to `is_refused`
+  and one test if they are ever wanted.
+* The `format`/`MODE` audio-correctness question (Phase 2's
+  decision 4): ryll picks its decoder from `MODE` and ignores
+  `PlaybackStart::format`, so a server that declares a RAW format
+  which is not S16 gets noise rendered rather than a refusal. Not
+  a boundary bug; the honest fix is to refuse a `MODE`/`format`
+  combination ryll cannot play.
+* Incidental gaps the inventory found that are out of this plan's
+  scope and are candidates for issues: `STREAM_CLIP` is parsed and
+  discarded, so a stream's clip is never applied at all; several
+  `STREAM_CREATE` and `STREAM_DATA_SIZED` fields are parsed and
+  never read; `CURSOR_INIT`'s trail fields likewise; and usbredir
+  does not count its LZ4 size refusal in a snapshot counter where
+  webdav does.
 
 ### Bugs fixed during this work
 
