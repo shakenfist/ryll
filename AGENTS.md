@@ -93,8 +93,8 @@ that table is an incomplete change.
 ### Adding a new CLI option
 
 1. Add to `Args` struct in `ryll/src/config.rs`
-2. Pass through to relevant code in `ryll/src/main.rs` or
-   `ryll/src/app/`
+2. Pass through to relevant code in `ryll/src/main.rs` or to
+   `RyllApp::new` in `ryll/src/app/mod.rs`
 
 ### Adding a new statistic
 
