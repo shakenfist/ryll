@@ -3442,6 +3442,7 @@ impl DisplayChannel {
         snap.glz_dictionary_cap_bytes = self.glz_dictionary.cap_bytes() as u64;
         snap.glz_dictionary_evictions_total = self.glz_dictionary.evictions_total();
         snap.glz_dictionary_evicted_bytes_total = self.glz_dictionary.evicted_bytes_total();
+        snap.glz_dictionary_cross_refs_abandoned = self.glz_dictionary.cross_refs_abandoned();
         snap.recent_decodes = self.recent_decodes.clone();
 
         // Cumulative decode counters and recent-window decode duration

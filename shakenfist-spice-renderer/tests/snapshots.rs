@@ -276,6 +276,7 @@ fn test_display_snapshot_serialises() {
     snap.glz_dictionary_cap_bytes = 268_435_456;
     snap.glz_dictionary_evictions_total = 5;
     snap.glz_dictionary_evicted_bytes_total = 1_048_576;
+    snap.glz_dictionary_cross_refs_abandoned = 7;
     let text = serde_json::to_string_pretty(&snap).unwrap();
     let with_caps: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(with_caps["image_cache_evictions_total"], json!(42));
@@ -292,6 +293,7 @@ fn test_display_snapshot_serialises() {
         with_caps["glz_dictionary_evicted_bytes_total"],
         json!(1_048_576u64)
     );
+    assert_eq!(with_caps["glz_dictionary_cross_refs_abandoned"], json!(7));
 }
 
 #[test]

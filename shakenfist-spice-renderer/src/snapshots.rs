@@ -348,6 +348,18 @@ pub struct DisplaySnapshot {
     /// Cumulative bytes freed by GLZ-dictionary cap-driven
     /// evictions since session start.
     pub glz_dictionary_evicted_bytes_total: u64,
+    /// Cross-image GLZ references skipped without waiting because
+    /// the image that referenced them had already spent its share
+    /// of the cross-reference timeout. Nothing is refused: the
+    /// reference is unsatisfied and is skipped exactly as a
+    /// reference to a cap-evicted id is, it simply does not pay a
+    /// second timeout to find that out. Non-zero means some image
+    /// referenced ids the dictionary did not have — either a server
+    /// encoding against a window this session has already dropped,
+    /// or a server trying to make one image hold the display
+    /// channel's task. Counted on the shared dictionary, so it
+    /// spans every display channel in the session.
+    pub glz_dictionary_cross_refs_abandoned: u64,
     /// Min H.264 decode duration (µs) over the most recent
     /// `MAX_RECENT_DECODES` calls. Zero when no H.264 frame
     /// has been decoded this session.

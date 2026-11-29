@@ -23,7 +23,7 @@
 2011 shakenfist-spice-rdp/src/display.rs
 1661 shakenfist-spice-rdp/tests/loopback.rs
 1543 shakenfist-spice-renderer/src/channels/cursor.rs
-6499 shakenfist-spice-renderer/src/channels/display.rs
+6500 shakenfist-spice-renderer/src/channels/display.rs
 3210 shakenfist-spice-renderer/src/channels/inputs.rs
 4061 shakenfist-spice-renderer/src/channels/main_channel.rs
 2444 shakenfist-spice-renderer/src/channels/playback.rs
