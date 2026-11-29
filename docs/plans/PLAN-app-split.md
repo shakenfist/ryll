@@ -689,22 +689,40 @@ which carried phase 7's `Merged` cell and this plan's index row to
    dispatch was phase 1's purpose and the GUI's behaviour is
    deliberate. Worth an issue if headless log volume ever bites.
 
-### Pre-existing, to be filed as issues rather than findings
+### Pre-existing, filed as issues rather than findings
 
-7. `UsbPanel` and `WebdavPanel` duplicate roughly sixty lines of
-   skeleton, including the ten-second error auto-clear.
-8. `connection.rs`'s `reconnect()` still hand-lists about forty reset
-   fields as a parallel copy of `RyllApp::new`.
-9. `WebdavPanel::show` is a single long function while
-   `UsbPanel::show` is split into helpers.
+Each was re-verified against the tree before it was filed, because
+three of the audit's recorded figures had already proved wrong. Item 12
+did not survive that check and is not filed; the rest are #833 to #838.
+
+7. `UsbPanel` and `WebdavPanel` duplicate their panel skeleton,
+   including the ten-second error auto-clear, which is an identical
+   `error_time.elapsed() > Duration::from_secs(10)` in each `show`.
+   Filed as #833.
+8. `connection.rs`'s `reconnect()` still hand-lists its reset fields
+   as a parallel copy of a subset of `RyllApp::new`: 34
+   `self.<field> = ...` assignments over 184 lines, against the
+   constructor's 97 field initialisers. The audit said "about forty",
+   which was loose. Filed as #834.
+9. `WebdavPanel::show` is a single 118-line function with no helpers
+   while `UsbPanel::show` is 56 lines delegating to seven `draw_*`
+   helpers. Neither is over the 200-line threshold, so nothing flags
+   it. Filed as #835.
 10. The GUI draw order has no automated test. The plans acknowledge
     this openly; the only check in existence is a manual guest run,
-    last recorded on 2026-11-15.
+    last recorded on 2026-11-15. Filed as #836.
 11. USB `is_connected` compares a formatted description string against
     a device label, so a label format change would silently break the
-    Disconnect button. Moved unchanged by this plan.
-12. `SurfaceMirror::surfaces` is unbounded; a server may create
-    surfaces without destroying them. Unchanged by this plan.
+    Disconnect button. Moved unchanged by this plan. Filed as #837.
+12. **Withdrawn: `SurfaceMirror::surfaces` is not unbounded.** The
+    audit recorded it as unbounded, and it is not. `refusal()` in
+    `shakenfist-spice-renderer/src/surface_mirror.rs` turns away any
+    create whose id is not below `MAX_SURFACE_ID` (1024, matching
+    spice-server's `NUM_SURFACES`) or that would take the mirror past
+    `MAX_TOTAL_SURFACE_PIXELS`, and returns a `Refused` outcome for
+    each. Both bounds landed in d9fa5f9 on 2026-11-12, seventeen days
+    before the audit ran, so this was an error in the audit rather
+    than a record that went stale. No issue filed.
 13. The traffic viewer's "WebDAV" filter checkbox cannot affect
     anything. `recent_view_entries` walks `bugreport.rs`'s `CHANNELS`,
     which has no `webdav` entry and no ring buffer for one, so
@@ -715,7 +733,7 @@ which carried phase 7's `Merged` cell and this plan's index row to
     `filter_webdav` predates this plan's first phase, and the plan
     moved it unchanged. Whether to drop the checkbox or give the
     webdav channel a ring buffer of its own is a decision for the
-    issue, not for a findings pull request.
+    issue, not for a findings pull request. Filed as #838.
 
 ### What the audit found correct
 
