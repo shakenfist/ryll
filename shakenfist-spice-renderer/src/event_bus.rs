@@ -10,6 +10,7 @@
 //! event through [`SurfaceMirror::apply_event`] on the shared mirror.
 //! [`EventBus`] owns both so the frontends do not each hand-write them.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use tokio::sync::{broadcast, mpsc, Mutex};
@@ -37,6 +38,7 @@ pub struct EventBus {
     // Subscribed in `new` so the mirror cannot miss an event sent
     // between construction and `start`.
     mirror_rx: broadcast::Receiver<ChannelEvent>,
+    frames_drawn: Arc<AtomicU64>,
 }
 
 impl EventBus {
@@ -48,6 +50,7 @@ impl EventBus {
             tx,
             mirror: Arc::new(Mutex::new(SurfaceMirror::new())),
             mirror_rx,
+            frames_drawn: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -75,6 +78,23 @@ impl EventBus {
         self.mirror.clone()
     }
 
+    /// Draw ops that changed pixels on the mirror, counted by the
+    /// mirror task.
+    ///
+    /// This is the frames-received quantity for every mode with a
+    /// bus, defined by [`DrawOutcome::changed_pixels`] so it means
+    /// the same thing as the GUI's own count rather than being
+    /// `ImageReady` events off the bus. A counter rather than a
+    /// return value because the mirror task owns the apply loop and
+    /// its readers (the headless stats line, a control-socket client)
+    /// are elsewhere. See issue #479.
+    ///
+    /// Monotonic for the life of the bus, and `Relaxed`: it is read
+    /// for display, never to order anything.
+    pub fn frames_drawn(&self) -> Arc<AtomicU64> {
+        self.frames_drawn.clone()
+    }
+
     /// Spawn the forwarder and the mirror-apply task. `label` names
     /// the mode ("web", "headless") in log lines.
     ///
@@ -92,6 +112,7 @@ impl EventBus {
             tx,
             mirror,
             mut mirror_rx,
+            frames_drawn,
         } = self;
 
         // Forwarder: `broadcast::Sender::send` is non-blocking. An
@@ -130,7 +151,9 @@ impl EventBus {
                 match mirror_rx.recv().await {
                     Ok(event) => {
                         let mut m = mirror.lock().await;
-                        m.apply_event(&event);
+                        if m.apply_event(&event).changed_pixels() {
+                            frames_drawn.fetch_add(1, Ordering::Relaxed);
+                        }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         warn!(
@@ -207,6 +230,64 @@ mod tests {
         let s = m.primary_surface().expect("surface created");
         assert_eq!(s.size(), (2, 2));
         assert_eq!(&s.pixels()[0..4], &[255, 255, 255, 255]);
+    }
+
+    fn fill_rect(surface_id: u32, rect: (u32, u32, u32, u32)) -> ChannelEvent {
+        ChannelEvent::FillRect {
+            display_channel_id: 0,
+            surface_id,
+            rect,
+            colour: [1, 2, 3, 255],
+            clip: Vec::new(),
+            produced_at_secs: 0.0,
+        }
+    }
+
+    /// `frames_drawn` counts every draw that changed pixels, not just
+    /// the `ImageReady`s, and the bus's count agrees with applying the
+    /// same events to a bare mirror and asking `changed_pixels`.
+    ///
+    /// The headless drain used to count `ImageReady` events off the
+    /// bus while the GUI counted every landed draw op, so a
+    /// FillRect-heavy workload reported far fewer frames headless
+    /// than in the GUI under the same name. See issue #479.
+    #[tokio::test]
+    async fn frames_drawn_counts_every_landed_draw() {
+        let bus = EventBus::new(32);
+        let frames = bus.frames_drawn();
+        let (tx, rx) = mpsc::channel(32);
+        let handles = bus.start(rx, "test");
+
+        let events = vec![
+            // Not a draw: creates the surface the draws land on.
+            surface_created(4, 4),
+            // Lands.
+            image_ready(0, 0, 2, 2),
+            // Lands, and is the arm the headless count missed.
+            fill_rect(0, (0, 0, 2, 2)),
+            fill_rect(0, (2, 2, 4, 4)),
+            // Names a surface the mirror does not hold, so nothing
+            // changed and nothing is counted.
+            fill_rect(7, (0, 0, 2, 2)),
+        ];
+        for event in &events {
+            tx.send(event.clone()).await.unwrap();
+        }
+        drop(tx);
+        handles.forwarder.await.unwrap();
+        handles.mirror.await.unwrap();
+
+        assert_eq!(frames.load(Ordering::Relaxed), 3);
+
+        // The same events against a bare mirror: the predicate the
+        // GUI counts with gives the same total, which is the whole
+        // point of sharing it.
+        let mut reference = SurfaceMirror::new();
+        let expected = events
+            .iter()
+            .filter(|event| reference.apply_event(event).changed_pixels())
+            .count();
+        assert_eq!(expected as u64, frames.load(Ordering::Relaxed));
     }
 
     #[tokio::test]
