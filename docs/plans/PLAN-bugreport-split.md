@@ -435,14 +435,25 @@ intentional, is the whole of the work.
   a temp-directory helper, and a "list the entries in this zip"
   helper, and every test moved onto them.
 
-Still one file at the end of this phase. Expected: roughly
-`-175` lines of code and `-200` of tests, so `bugreport.rs`
-around 4,080. The earlier figure here was `-400` of code and
-3,855, which phase 2's survey found impossible: 400 lines is the
-whole span of the five writers, so saving that much would mean
-replacing them with nothing. The corrected figure works from
-their measured spans against a core of about 45 lines, five thin
-entry points, and the sanitiser helper.
+Still one file at the end of this phase. **Measured outcome:
+`bugreport.rs` went from 4,455 lines to 4,274, a net `-181`.**
+Two estimates stood here before and both were wrong, in the same
+direction. The first, `-400` of code and 3,855, phase 2's survey
+found impossible: 400 lines is the whole span of the five
+writers, so saving that much would mean replacing them with
+nothing. The second, `-175` of code and `-200` of tests for
+around 4,080, was closer but still optimistic twice over. The
+collapse saved 113 lines of code rather than 175, because five
+entry points that each keep a signature, a doc comment, a
+filename derivation and an `assemble` call cannot shrink to
+nothing. And the `-200` of tests counted only the saving: the
+characterisation tests that make the collapse provable cost 142
+lines, so the test side netted `-68`, not `-200`.
+
+The lesson for phases 3 to 5 is that a dedup phase's line
+estimate should be the saving minus the tests the saving needs,
+and that an entry point's fixed overhead is a floor no collapse
+reaches past.
 
 ### Phase 3: Three modules
 
