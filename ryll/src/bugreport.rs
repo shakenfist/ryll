@@ -2680,6 +2680,126 @@ mod tests {
         RuntimeMetrics::unavailable("stub metrics for testing")
     }
 
+    /// Names of every entry in the zip at `path`, in archive order.
+    fn zip_entry_names(path: &std::path::Path) -> Vec<String> {
+        let file = std::fs::File::open(path).unwrap();
+        let mut archive = zip::ZipArchive::new(file).unwrap();
+        (0..archive.len())
+            .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn test_write_zip_named_uses_given_filename_and_entry_list() {
+        let traffic = TrafficBuffers::new();
+        let snapshots = ChannelSnapshots::new();
+        let app_snap = Mutex::new(AppSnapshot::default());
+        let notifications = Mutex::new(NotificationStore::new());
+
+        let mut report = BugReport::assemble(
+            BugReportType::Input,
+            "named zip".to_string(),
+            None,
+            "10.0.0.1:5900",
+            &traffic,
+            &snapshots,
+            &app_snap,
+            &notifications,
+            None,
+            stub_metrics(),
+            None,
+            None,
+        )
+        .unwrap();
+
+        // Auto-snapshot reports carry no window screenshot in practice;
+        // set one so the writer's optional-PNG position is pinned too.
+        // The Display-only screenshot.png and screenshot-region.png are
+        // absent because this is not a Display report.
+        report.set_window_screenshot(b"\x89PNG".to_vec());
+
+        let tmp = std::env::temp_dir().join("ryll-test-bugreport-zip-named");
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        let filename = crate::auto_snapshot::auto_snapshot_filename(47.3);
+        let path = report.write_zip_named(&tmp, &filename).unwrap();
+        assert_eq!(path, tmp.join(&filename));
+        assert!(path.exists(), "named zip does not exist: {:?}", path);
+
+        let names = zip_entry_names(&path);
+        assert_eq!(
+            names,
+            vec![
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "window-screenshot.png",
+                "notifications.json",
+                "runtime-metrics.json",
+            ]
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn test_write_notification_entry_list_and_filename() {
+        use crate::notifications::{NotificationEntry, NotificationSource};
+        use shakenfist_spice_protocol::NotifySeverity;
+
+        let traffic = TrafficBuffers::new();
+        let snapshots = ChannelSnapshots::new();
+        let app_snap = Mutex::new(AppSnapshot::default());
+        let notifications = Mutex::new(NotificationStore::new());
+        let entry = NotificationEntry::new(NotifySeverity::Warn, NotificationSource::Gap, "a-gap");
+
+        let tmp = std::env::temp_dir().join("ryll-test-bugreport-notification");
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        for (state, tag) in [
+            (NotificationSnapshotState::AtFire, "atfire"),
+            (NotificationSnapshotState::PostEventOnly, "postevent"),
+        ] {
+            let path = BugReport::write_notification(
+                &tmp,
+                &entry,
+                state,
+                "10.0.0.1:5900",
+                &traffic,
+                &snapshots,
+                &app_snap,
+                &notifications,
+                stub_metrics(),
+            )
+            .unwrap();
+
+            let filename = path.file_name().unwrap().to_string_lossy().into_owned();
+            let prefix = format!("ryll-notification-{}-{}-", entry.id, tag);
+            assert!(
+                filename.starts_with(&prefix) && filename.ends_with(".zip"),
+                "unexpected filename: {}",
+                filename
+            );
+
+            let names = zip_entry_names(&path);
+            // Automatic reports never carry a PNG entry.
+            assert_eq!(
+                names,
+                vec![
+                    "metadata.json",
+                    "session.json",
+                    "channel-state.json",
+                    "traffic.pcap",
+                    "notifications.json",
+                    "runtime-metrics.json",
+                ]
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
     #[test]
     fn test_bug_report_assemble_display() {
         let traffic = TrafficBuffers::new();
@@ -2725,10 +2845,19 @@ mod tests {
         let names: Vec<String> = (0..archive.len())
             .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
-        assert!(names.contains(&"metadata.json".to_string()));
-        assert!(names.contains(&"session.json".to_string()));
-        assert!(names.contains(&"channel-state.json".to_string()));
-        assert!(names.contains(&"screenshot.png".to_string()));
+        assert_eq!(
+            names,
+            vec![
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "screenshot.png",
+                "screenshot-region.png",
+                "notifications.json",
+                "runtime-metrics.json",
+            ]
+        );
 
         // Verify metadata contains expected fields
         {
@@ -3945,12 +4074,18 @@ mod tests {
         let names: Vec<String> = (0..archive.len())
             .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
-        assert!(names.contains(&"metadata.json".to_string()));
-        assert!(names.contains(&"session.json".to_string()));
-        assert!(names.contains(&"channel-state.json".to_string()));
-        assert!(names.contains(&"runtime-metrics.json".to_string()));
         // Pedantic reports do not include a screenshot.
-        assert!(!names.contains(&"screenshot.png".to_string()));
+        assert_eq!(
+            names,
+            vec![
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "notifications.json",
+                "runtime-metrics.json",
+            ]
+        );
 
         // Verify metadata identifies this as a Pedantic report.
         {
@@ -4191,11 +4326,18 @@ mod tests {
         let names: Vec<String> = (0..archive.len())
             .map(|i| archive.by_index(i).unwrap().name().unwrap().into_owned())
             .collect();
-        assert!(names.contains(&"metadata.json".to_string()));
-        assert!(names.contains(&"session.json".to_string()));
-        assert!(names.contains(&"channel-state.json".to_string()));
-        assert!(names.contains(&"runtime-metrics.json".to_string()));
-        assert!(names.contains(&"disconnect-cause.json".to_string()));
+        assert_eq!(
+            names,
+            vec![
+                "metadata.json",
+                "session.json",
+                "channel-state.json",
+                "traffic.pcap",
+                "notifications.json",
+                "runtime-metrics.json",
+                "disconnect-cause.json",
+            ]
+        );
 
         // disconnect-cause.json should round-trip the fields we set,
         // including keepalive_timeout_fired and the per-channel map.
