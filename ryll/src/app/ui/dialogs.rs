@@ -156,7 +156,8 @@ impl RyllApp {
     }
 
     pub(in crate::app) fn draw_protocol_gaps_window(&mut self, ctx: &egui::Context) {
-        // Protocol gaps floating window (toggled by the Gaps: N button)
+        // Protocol gaps floating window, toggled from the `☰` panel
+        // menu (`stats_bar.rs`, `draw_panel_menu`).
         egui::Window::new("Protocol gaps")
             .open(&mut self.gaps_popup_open)
             .resizable(true)
