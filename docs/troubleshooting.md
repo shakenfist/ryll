@@ -986,8 +986,11 @@ ryll --file connection.vv --auto-snapshot-interval 60 \
 
 At session start, an `Info` notification confirms auto-snapshot mode is enabled
 with the interval, cap, and target path. The status bar shows
-`Auto-snapshot: N/{cap}` while the mode runs; the counter increments every N
-seconds. No per-snapshot notifications are sent so the panel doesn't spam.
+`Auto-snapshot: N/{cap}` while the mode runs, where N is the number of zips in
+the directory: it rises with each write until the cap is reached and then stays
+there, because pruning keeps it bounded. Hover the line for how many this
+session wrote and pruned. No per-snapshot notifications are sent so the panel
+doesn't spam.
 
 ### Finding and reading auto-snapshot files
 

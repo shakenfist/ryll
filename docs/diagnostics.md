@@ -998,8 +998,14 @@ Key design points:
 - A startup `NotifySeverity::Info` notification confirms the mode
   is active: `"Auto-snapshot mode enabled — every {N}s, max {cap}
   snapshots / {byte cap} MiB, saving to {path}"`.
-- The stats panel renders `"Auto-snapshot: {saved}/{cap}"` when
-  the mode is active; the line is hidden when disabled.
+- The stats panel renders `"Auto-snapshot: {on disk}/{cap}"` when
+  the mode is active; the line is hidden when disabled. The
+  numerator is `auto_snapshots_on_disk`, which the prune records
+  from its own listing of the directory, so both numbers are the
+  same quantity and the `/` reads as the ratio it looks like.
+  Rendering the lifetime `auto_snapshots_saved` there instead gave
+  an operator `97/20`, which they reasonably read as pruning having
+  failed when the directory held exactly 20 zips (issue #433).
 - Rolling cap: after each successful write, `prune_to_cap` lists
   `ryll-auto-snapshot-*.zip` in the output dir, sorts
   lexicographically (= chronologically by filename construction),
@@ -1010,7 +1016,10 @@ Key design points:
   `traffic.pcap` is stored uncompressed and merges all six rings,
   so a busy session's zip approaches the 50 MiB ring budget and
   20 of those are roughly a gigabyte. `auto_snapshots_pruned` in
-  `AppSnapshot` tracks the total deleted.
+  `AppSnapshot` tracks the total this session deleted, and
+  `auto_snapshots_on_disk` what the last prune counted as left --
+  which includes zips an earlier run against the same directory
+  wrote, so it is not derivable from this session's counters.
 - Write failures: `warn!` always; a `NotifySeverity::Warn`
   notification is pushed at most once per 5-minute cool-down so a
   persistent disk error does not spam the panel. The interval task
