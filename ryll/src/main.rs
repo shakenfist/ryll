@@ -11,6 +11,8 @@ mod rdp;
 mod reconnect_policy;
 #[cfg(feature = "gui")]
 mod streaming_state;
+#[cfg(test)]
+mod testsupport;
 mod web;
 #[cfg(not(feature = "capture"))]
 mod capture {
