@@ -508,6 +508,14 @@ compatibility.
 ryll --file test.vv -v 2>&1 | tee debug.log
 ```
 
+`--verbose` raises ryll's own crates to `debug` and leaves every
+dependency at `info`. Debug output from a dependency, such as the
+embedded WebDAV server's request logging, needs `RUST_LOG=debug` (or a
+directive naming that crate). Asking for it admits text the guest chose
+from crates ryll does not own into the log, unsanitised, so an escape
+sequence in a file name can drive the terminal you read it in; read such
+a log in a pager or with `cat -v`.
+
 ### Check what channels connected
 
 Look for lines like:
@@ -862,6 +870,48 @@ IDs and per-device byte counts) and `device_connect_total` /
 `device_disconnect_total` (connection event counts). For file-share issues,
 the `webdav` section includes `http_requests_received` (HTTP request count)
 and `active_session_count` (currently-open connections).
+
+## Counters for values a server chose
+
+Ryll bounds several values a server picks (see "Values a server
+chooses" in [`spice-protocol.md`](spice-protocol.md)) and counts each
+time a bound had to act. None of these counters is in the control
+socket's `stats` result; read them from the `channel-state.json` of
+the channel's bug report. A real server leaves all of them at zero, so
+a non-zero value means something upstream is malformed or hostile, not
+that ryll is misconfigured. The log carries the first occurrence only;
+the counter carries the rest.
+
+- **`channel_lists_refused` > 0** (main): a `CHANNELS_LIST` held more
+  than 64 entries and was dropped whole. The session carries on with
+  whatever list it had already accepted, so if the refused list was
+  the first the symptom is a connected session with no picture. Check
+  the server, not ryll's options; there is no setting to raise the cap.
+- **`activate_reports_clamped` > 0** (display): a
+  `STREAM_ACTIVATE_REPORT` asked for a window under 5 frames or a
+  timeout outside 100 to 60,000 ms and ryll used the bound instead.
+  Video is unaffected; ryll simply reports less often than the server
+  asked.
+- **`glz_dictionary_cross_refs_abandoned` > 0** (display): an image's
+  GLZ stream referenced ids the dictionary did not hold, and after the
+  first such reference spent its 100 ms wait the rest were skipped. The
+  pixels those references would have copied are missing, so look for
+  corrupted regions at the same time. A server encoding against a
+  larger window than ryll keeps (`--glz-dictionary-cap-mib`) is the
+  benign cause; see "Glz dictionary pressure" below.
+- **`bulk_writes_refused` > 0** (usbredir): a mass-storage write
+  delivered more bytes than its command declared and was refused with
+  nothing written. The guest saw a failed command and may report an
+  I/O error on the shared disk; the image is intact.
+- **`decompressed_size_limit_exceeded_count` > 0** (usbredir, and
+  separately webdav, which has a counter of the same name): a
+  `COMPRESSED_DATA` frame declared more than 64 MiB uncompressed and was
+  dropped. Read the one in the channel you are debugging.
+- **`mux_clients_dropped_backpressure` > 0** (webdav): a shared-folder
+  client's request queue filled, or its writer had gone, and the client
+  was closed. The guest reconnects, so the visible symptom is a
+  transfer that restarted. An ordinary file transfer does not do this;
+  look at what the host disk or the WebDAV directory was doing.
 
 ## Guest agent diagnostics
 
