@@ -1262,6 +1262,22 @@ enum ChannelLink {
     Skip(&'static str),
 }
 
+/// The most display channels, and the most cursor channels, one
+/// session links. A guest lists one of each per head, so this is the
+/// head count the client will serve.
+///
+/// Each linked display costs a TCP connection, a read task and a share
+/// of the image-cache and GLZ-dictionary budgets, and each cursor a
+/// connection and a task, so the list's length is what a server spends
+/// the client's memory and file descriptors with. Sixteen heads is an
+/// order of magnitude past any desktop in use and well past what the
+/// guest agent's monitor config describes, so a list that needs more
+/// is a hostile list rather than a video wall. Entries past the cap
+/// are skipped rather than de-duplicated: a four-monitor guest
+/// legitimately lists four displays with distinct ids, and dropping
+/// repeats would break it.
+const MAX_HEADS: usize = 16;
+
 /// Decide, for every entry of the server's CHANNELS_LIST, whether
 /// `run_connection` links it.
 ///
@@ -1269,38 +1285,54 @@ enum ChannelLink {
 /// sits: a server may list its channels in any order (andris lists
 /// inputs before cursor), and an entry the client can't serve is
 /// skipped without stopping the walk, so every channel after it is
-/// still considered. Inputs, usbredir and webdav are each served by the
-/// one receiver the host hands in, so the first of each kind is linked
-/// and any later one is skipped. The main channel is already linked by
-/// the time the list arrives. A channel whose handler is compiled out
-/// (usbredir without `usbredir`, webdav without `webdav`) is skipped
-/// with a reason saying so, as is playback to a `Local` output in a
-/// build without `audio`. Playback to a `Sink` is linked in every
-/// build.
+/// still considered. Inputs, playback, usbredir and webdav are each
+/// served by the one receiver the host hands in, so the first of each
+/// kind is linked and any later one is skipped; display and cursor are
+/// linked one per head up to [`MAX_HEADS`] each. The main channel is
+/// already linked by the time the list arrives. A channel whose handler
+/// is compiled out (usbredir without `usbredir`, webdav without
+/// `webdav`) is skipped with a reason saying so, as is playback to a
+/// `Local` output in a build without `audio`. Playback to a `Sink` is
+/// linked in every build.
 fn plan_channel_links(
     channels: &[(ChannelType, u8)],
     playback: &PlaybackOutput,
 ) -> Vec<(ChannelType, u8, ChannelLink)> {
     let mut seen_single = Vec::new();
+    let mut displays_linked = 0usize;
+    let mut cursors_linked = 0usize;
     channels
         .iter()
         .map(|&(channel_type, channel_id)| {
             let link = match channel_type {
-                ChannelType::Display | ChannelType::Cursor => ChannelLink::Open,
-                ChannelType::Playback => match playback {
-                    PlaybackOutput::Sink(_) => ChannelLink::Open,
-                    PlaybackOutput::Local if cfg!(feature = "audio") => ChannelLink::Open,
-                    PlaybackOutput::Local => {
-                        ChannelLink::Skip("audio feature disabled at compile time")
+                ChannelType::Display | ChannelType::Cursor => {
+                    let linked = if channel_type == ChannelType::Display {
+                        &mut displays_linked
+                    } else {
+                        &mut cursors_linked
+                    };
+                    if *linked >= MAX_HEADS {
+                        ChannelLink::Skip("too many heads")
+                    } else {
+                        *linked += 1;
+                        ChannelLink::Open
                     }
-                },
+                }
+                ChannelType::Playback
+                    if matches!(playback, PlaybackOutput::Local) && !cfg!(feature = "audio") =>
+                {
+                    ChannelLink::Skip("audio feature disabled at compile time")
+                }
                 ChannelType::Usbredir if !cfg!(feature = "usbredir") => {
                     ChannelLink::Skip("usbredir feature disabled at compile time")
                 }
                 ChannelType::Webdav if !cfg!(feature = "webdav") => {
                     ChannelLink::Skip("webdav feature disabled at compile time")
                 }
-                ChannelType::Inputs | ChannelType::Usbredir | ChannelType::Webdav => {
+                ChannelType::Inputs
+                | ChannelType::Playback
+                | ChannelType::Usbredir
+                | ChannelType::Webdav => {
                     if seen_single.contains(&channel_type) {
                         ChannelLink::Skip("only one supported")
                     } else {
@@ -1528,6 +1560,59 @@ mod tests {
         assert_eq!(
             opened(&plan_channel_links(&list, &PlaybackOutput::Local)),
             list.to_vec()
+        );
+    }
+
+    /// Every display and cursor past `MAX_HEADS` is skipped, and the two
+    /// types are counted apart: a session with the cap in displays still
+    /// links its cursors.
+    #[test]
+    fn displays_and_cursors_are_capped_at_the_head_count() {
+        for capped in [ChannelType::Display, ChannelType::Cursor] {
+            let list: Vec<(ChannelType, u8)> = (0..=MAX_HEADS)
+                .map(|head| (capped, head as u8))
+                .chain(std::iter::once((ChannelType::Inputs, 0)))
+                .collect();
+            let plan = plan_channel_links(&list, &PlaybackOutput::Local);
+            assert_eq!(
+                opened(&plan),
+                list[..MAX_HEADS]
+                    .iter()
+                    .copied()
+                    .chain(std::iter::once((ChannelType::Inputs, 0)))
+                    .collect::<Vec<_>>(),
+                "{capped:?} should link {MAX_HEADS} and skip the rest"
+            );
+            assert_eq!(
+                plan[MAX_HEADS],
+                (capped, MAX_HEADS as u8, ChannelLink::Skip("too many heads"))
+            );
+        }
+
+        // The counts are per type, so filling one does not close the other.
+        let list: Vec<(ChannelType, u8)> = (0..MAX_HEADS)
+            .map(|head| (ChannelType::Display, head as u8))
+            .chain(std::iter::once((ChannelType::Cursor, 0)))
+            .collect();
+        let plan = plan_channel_links(&list, &PlaybackOutput::Local);
+        assert_eq!(opened(&plan), list);
+    }
+
+    /// More than one playback channel is meaningless — there is one
+    /// audio output — so the second is skipped like a second inputs
+    /// channel, in a build with or without `audio`.
+    #[test]
+    fn only_one_playback_channel_is_linked() {
+        let list = [(ChannelType::Playback, 0), (ChannelType::Playback, 1)];
+        let plan = plan_channel_links(&list, &PlaybackOutput::Sink(Arc::new(NullPlaybackSink)));
+        assert_eq!(opened(&plan), vec![(ChannelType::Playback, 0)]);
+        assert_eq!(
+            plan[1],
+            (
+                ChannelType::Playback,
+                1,
+                ChannelLink::Skip("only one supported")
+            )
         );
     }
 

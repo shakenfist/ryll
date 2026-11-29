@@ -499,6 +499,10 @@ pub struct MainChannel {
     /// (ChannelType, channel_id) tuples the server advertised,
     /// which the orchestrator uses to spawn secondary channels.
     channels_avail_signal: Option<oneshot::Sender<Vec<(ChannelType, u8)>>>,
+    /// Cumulative count of `CHANNELS_LIST` messages refused because
+    /// they held more entries than [`ChannelsList::linkable`] accepts.
+    /// Mirrored into `MainSnapshot::channel_lists_refused`.
+    channel_lists_refused: u64,
     /// Count of pcap-capture packets rejected by the writer task's
     /// queue. Mirrored into `MainSnapshot::writer_dropped_count`.
     capture_dropped_count: u64,
@@ -621,6 +625,7 @@ impl MainChannel {
             mouse_mode_request_pending: false,
             session_init_signal: Some(session_init_signal),
             channels_avail_signal: Some(channels_avail_signal),
+            channel_lists_refused: 0,
             capture_dropped_count: 0,
             server_mouse_mode: None,
             opcodes: OpcodeCounters::new(message_names::main_server, message_names::main_client),
@@ -1143,6 +1148,25 @@ impl MainChannel {
                     list.channels.len()
                 );
 
+                // Refused before anything else sees the list: both the
+                // orchestrator signal and the `ChannelsAvailable` event
+                // below hand it onward, and whoever takes it opens a TCP
+                // connection and spawns a task per entry. Refused rather
+                // than truncated — a list cut down to its first entries
+                // is not the session the server described, and the
+                // client has no way to know which of them mattered.
+                if !list.linkable() {
+                    self.channel_lists_refused = self.channel_lists_refused.saturating_add(1);
+                    warn_once!(
+                        "main:channels_list:unlinkable",
+                        "main: refusing CHANNELS_LIST: {} channels is more than the {} a \
+                         session can link",
+                        list.channels.len(),
+                        ChannelsList::MAX_CHANNEL_ENTRIES,
+                    );
+                    return Ok(());
+                }
+
                 let channels: Vec<(ChannelType, u8)> = list
                     .channels
                     .iter()
@@ -1423,6 +1447,7 @@ impl MainChannel {
         snap.pong_send_count = self.pong_send_count;
         snap.last_ping_recv_ts_secs = self.last_ping_recv_ts_secs;
         snap.writer_dropped_count = self.capture_dropped_count;
+        snap.channel_lists_refused = self.channel_lists_refused;
         snap.server_mouse_mode = self.server_mouse_mode;
         // The sink records the drop as an Instant (it has no session
         // clock); convert to session-relative seconds against the traffic
@@ -2696,6 +2721,7 @@ mod tests {
         use shakenfist_spice_protocol::constants::vd_agent::{
             VD_AGENT_CLIPBOARD_SELECTION_PRIMARY, VD_AGENT_MAX_DATA_SIZE,
         };
+        use shakenfist_spice_protocol::messages::ChannelEntry;
         use shakenfist_spice_protocol::MOUSE_MODE_SERVER;
         use tokio::io::AsyncWriteExt;
 
@@ -2848,6 +2874,112 @@ mod tests {
                 .await
                 .expect("send");
             assert_eq!(&peers.read_sent(2).await, &[105, 0], "MOUSE_MODE_REQUEST");
+        }
+
+        /// A CHANNELS_LIST of `n` display entries with distinct ids —
+        /// the shape a multi-head guest sends, at whatever length the
+        /// caller asks for.
+        fn channels_list_bytes(n: usize) -> Vec<u8> {
+            let mut payload = Vec::new();
+            ChannelsList {
+                channels: (0..n)
+                    .map(|i| ChannelEntry {
+                        channel_type: ChannelType::Display as u8,
+                        channel_id: (i % 256) as u8,
+                    })
+                    .collect(),
+            }
+            .write(&mut payload);
+            payload
+        }
+
+        /// Every `ChannelEvent` the channel has queued, drained.
+        fn queued_events(peers: &mut TestChannelPeers) -> Vec<ChannelEvent> {
+            let mut events = Vec::new();
+            while let Ok(event) = peers.events.try_recv() {
+                events.push(event);
+            }
+            events
+        }
+
+        /// The parse bound leaves about 32,000 entries in a 64 KiB
+        /// message, each of which the session would turn into a
+        /// connection and a task. The refusal has to land before the
+        /// orchestrator signal and the `ChannelsAvailable` event, since
+        /// both hand the list to whatever does that.
+        #[tokio::test]
+        async fn an_over_long_channel_list_is_refused_before_it_is_handed_on() {
+            let (mut channel, mut peers) = test_main_channel().await;
+            let (channels_tx, mut channels_rx) = oneshot::channel();
+            channel.channels_avail_signal = Some(channels_tx);
+
+            channel
+                .handle_message(
+                    main_server::CHANNELS_LIST,
+                    &channels_list_bytes(ChannelsList::MAX_CHANNEL_ENTRIES + 1),
+                )
+                .await
+                .expect("an over-long CHANNELS_LIST is refused, not fatal");
+
+            assert_eq!(channel.channel_lists_refused, 1);
+            channel.update_snapshot();
+            assert_eq!(
+                channel
+                    .snapshot
+                    .lock()
+                    .expect("lock poisoned")
+                    .channel_lists_refused,
+                1
+            );
+            assert_eq!(
+                channels_rx.try_recv(),
+                Err(oneshot::error::TryRecvError::Empty),
+                "the refused list reached the session orchestrator"
+            );
+            assert!(
+                channel.channels_avail_signal.is_some(),
+                "the orchestrator signal was spent on a refused list"
+            );
+            let events = queued_events(&mut peers);
+            assert!(
+                !events
+                    .iter()
+                    .any(|e| matches!(e, ChannelEvent::ChannelsAvailable(_))),
+                "the refused list reached the frontend: {events:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn a_channel_list_at_the_cap_is_handed_on() {
+            let (mut channel, mut peers) = test_main_channel().await;
+            let (channels_tx, mut channels_rx) = oneshot::channel();
+            channel.channels_avail_signal = Some(channels_tx);
+
+            channel
+                .handle_message(
+                    main_server::CHANNELS_LIST,
+                    &channels_list_bytes(ChannelsList::MAX_CHANNEL_ENTRIES),
+                )
+                .await
+                .expect("CHANNELS_LIST");
+
+            assert_eq!(channel.channel_lists_refused, 0);
+            assert_eq!(
+                channels_rx
+                    .try_recv()
+                    .expect("the orchestrator was signalled")
+                    .len(),
+                ChannelsList::MAX_CHANNEL_ENTRIES
+            );
+            let events = queued_events(&mut peers);
+            assert!(
+                events.iter().any(|e| matches!(
+                    e,
+                    ChannelEvent::ChannelsAvailable(channels)
+                        if channels.len() == ChannelsList::MAX_CHANNEL_ENTRIES
+                )),
+                "the list did not reach the frontend: {events:?}"
+            );
         }
 
         #[tokio::test]

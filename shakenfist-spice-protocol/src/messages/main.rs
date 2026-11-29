@@ -75,6 +75,37 @@ pub struct ChannelsList {
     pub channels: Vec<ChannelEntry>,
 }
 
+impl ChannelsList {
+    /// The most entries a linkable channel list has.
+    ///
+    /// A server lists one main channel, one display and one cursor per
+    /// head, and one each of inputs, playback, usbredir and webdav, so a
+    /// dozen entries is already a large session. 64 is headroom rather
+    /// than a real configuration: it is the point past which a count is
+    /// a hostile number rather than a session.
+    pub const MAX_CHANNEL_ENTRIES: usize = 64;
+
+    /// Whether this list is one a client can connect the channels of.
+    ///
+    /// Parsing bounds the entry count by the body and nothing else:
+    /// each entry is two bytes, so a 64 KiB message carries about
+    /// 32,000 of them, and every one of those is a well-formed entry.
+    /// They are not inert — a client turns each into a TCP connection,
+    /// a task and a per-channel memory budget — so a client checks the
+    /// count here, before the list reaches whatever opens those
+    /// connections, and treats a list that fails as one it cannot
+    /// honour.
+    ///
+    /// The entries themselves are not checked: an unknown channel type
+    /// or a repeated id costs nothing until something tries to link it,
+    /// and which entries are worth serving is the link planner's
+    /// decision rather than the wire format's.
+    #[must_use]
+    pub fn linkable(&self) -> bool {
+        self.channels.len() <= Self::MAX_CHANNEL_ENTRIES
+    }
+}
+
 impl WireType for ChannelsList {
     /// # Errors
     ///
@@ -358,6 +389,28 @@ mod tests {
             })
         );
         assert!(ChannelsList::decode(&[1, 0, 0]).is_err());
+    }
+
+    /// A list of `n` entries, all of the same type with distinct ids.
+    fn channels_list_of(n: usize) -> ChannelsList {
+        ChannelsList {
+            channels: (0..n)
+                .map(|i| ChannelEntry {
+                    channel_type: 2,
+                    channel_id: (i % 256) as u8,
+                })
+                .collect(),
+        }
+    }
+
+    /// The parse bound is the body length, which for a 64 KiB message
+    /// leaves about 32,000 entries. `linkable` is what refuses a count
+    /// no session has.
+    #[test]
+    fn channels_list_is_linkable_up_to_the_entry_cap() {
+        assert!(channels_list_of(1).linkable());
+        assert!(channels_list_of(ChannelsList::MAX_CHANNEL_ENTRIES).linkable());
+        assert!(!channels_list_of(ChannelsList::MAX_CHANNEL_ENTRIES + 1).linkable());
     }
 
     // --- MainMouseMode tests ---

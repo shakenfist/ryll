@@ -533,6 +533,14 @@ pub struct MainSnapshot {
     pub keepalive_timeout_fired: bool,
     /// See `DisplaySnapshot::writer_dropped_count`.
     pub writer_dropped_count: u64,
+    /// Cumulative count of `CHANNELS_LIST` messages refused because
+    /// they advertised more channels than a session can link. Non-zero
+    /// means the server offered a list the client would otherwise have
+    /// turned into thousands of connections and tasks; the message was
+    /// dropped whole, so the session ran on with whatever list it had
+    /// already accepted — and if the refused list was the first, with
+    /// main alone and no picture.
+    pub channel_lists_refused: u64,
     /// Total `ChannelEvent`s the main channel discarded because the
     /// renderer's event queue stayed full for longer than
     /// `MAIN_EVENT_SEND_TIMEOUT`. Non-zero means the UI stopped draining
