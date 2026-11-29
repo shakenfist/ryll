@@ -248,6 +248,17 @@ pub struct DisplaySnapshot {
     /// non-zero value means the server asked for more concurrent
     /// video streams than the client will carry decoders for.
     pub streams_rejected_total: u64,
+    /// Cumulative count of `STREAM_ACTIVATE_REPORT` messages whose
+    /// trigger values were clamped into the range the STREAM_REPORT
+    /// send predicate can safely use — the frame-window floor, or the
+    /// report timeout's floor or ceiling. One per clamped message, not
+    /// one per clamped field. Nothing is refused: the stream still
+    /// reports, on the client's own cadence rather than the one asked
+    /// for, so the server can still adapt its bitrate. Non-zero means
+    /// the server asked for a cadence that would have made the send
+    /// trigger fire on every inbound frame; the matching warning names
+    /// the stream and both values.
+    pub activate_reports_clamped: u64,
     /// Currently-open SPICE video streams (one entry per active
     /// `STREAM_CREATE`). Empty when the server has not promoted
     /// any region to a stream. See `StreamSnapshot`.
