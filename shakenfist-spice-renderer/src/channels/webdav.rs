@@ -4,7 +4,11 @@
 /// (channel type 11). This carries multiplexed HTTP traffic between
 /// the guest's spice-webdavd daemon and the client's embedded WebDAV
 /// server. Each mux client gets a DuplexStream pair connecting the
-/// mux layer to a per-client hyper/dav-server instance.
+/// mux layer to a per-client hyper/dav-server instance, and three
+/// tasks of its own: the dav-server, a reader that carries responses
+/// back to the channel task, and a writer that carries requests into
+/// the duplex. The channel task never waits for any of them — see
+/// `spawn_client_writer` for the cycle that would otherwise close.
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -37,17 +41,92 @@ struct MuxResponse {
     data: Vec<u8>, // empty = client connection finished
 }
 
+/// Bytes buffered in each direction of a client's `DuplexStream`
+/// before a write to it blocks.
+const DUPLEX_BUFFER_BYTES: usize = 65536;
+
+/// Most mux clients served at once, to bound the tasks, duplex buffers
+/// and outbound queues a guest can ask the channel to hold.
+const MAX_CONCURRENT_CLIENTS: usize = 64;
+
+/// Chunks of request data one client's outbound queue holds before the
+/// client is dropped.
+///
+/// The queue only has to cover the time a client's server task spends
+/// on a request before it reads from the duplex again — a disk write,
+/// a directory walk, a scheduler hiccup — not to buffer a whole
+/// upload: the duplex behind it already holds
+/// `DUPLEX_BUFFER_BYTES`. Thirty-two chunks of at most
+/// `mux::MAX_MUX_SIZE` bytes each bounds one client at about 2 MiB,
+/// and the whole channel at about 128 MiB with
+/// `MAX_CONCURRENT_CLIENTS` clients stalled at once — the same order
+/// as the 64 MiB this channel already accepts for one compressed
+/// message. Deeper would buy a stalled client a longer grace period at
+/// a cost a guest can ask for sixty-four times over; shallower would
+/// start dropping clients for ordinary disk latency.
+const CLIENT_WRITE_QUEUE_DEPTH: usize = 32;
+
 /// Per-client state for a mux-multiplexed HTTP connection.
 struct MuxClient {
     /// Bytes of HTTP request data received so far.
     bytes_received: u64,
-    /// Write half of the client end of the DuplexStream.
-    /// Request data from the guest is written here.
-    write_half: WriteHalf<tokio::io::DuplexStream>,
+    /// Request data from the guest, on its way to the write half of
+    /// the client end of the DuplexStream. The write half belongs to
+    /// the writer task rather than to the channel task, for the reason
+    /// `spawn_client_writer` gives.
+    write_tx: mpsc::Sender<Vec<u8>>,
     /// Handle for the hyper server task.
     server_handle: tokio::task::JoinHandle<()>,
     /// Handle for the response reader task.
     reader_handle: tokio::task::JoinHandle<()>,
+    /// Handle for the request writer task.
+    writer_handle: tokio::task::JoinHandle<()>,
+}
+
+impl MuxClient {
+    /// Abort every task this client owns.
+    ///
+    /// Every teardown path goes through here rather than aborting
+    /// handles one at a time, so a task added later cannot be left
+    /// running by the one path that forgot it.
+    fn abort(self) {
+        self.server_handle.abort();
+        self.reader_handle.abort();
+        self.writer_handle.abort();
+    }
+}
+
+/// Spawn the task that owns one client's duplex write half and writes
+/// the guest's request data into it.
+///
+/// This write cannot be awaited on the channel task. A client's
+/// hyper/dav-server task stops reading its duplex while it is blocked
+/// writing a response, and it blocks there when `response_tx` is full
+/// — and the channel task is the only thing that drains
+/// `response_tx`. Awaiting `write_all` on the channel task therefore
+/// closes a cycle: the duplex fills, the channel task blocks in the
+/// write, nothing drains the response queue, the client's server task
+/// never moves again, and the channel stops answering even a `PING`.
+/// Nothing in that cycle times out. With the write on a task of its
+/// own the channel task only ever `try_send`s, so a wedged client
+/// costs its own queue and nothing else.
+fn spawn_client_writer(
+    client_id: i64,
+    mut write_half: WriteHalf<tokio::io::DuplexStream>,
+    mut requests: mpsc::Receiver<Vec<u8>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(data) = requests.recv().await {
+            if let Err(e) = write_half.write_all(&data).await {
+                warn!("webdav: failed to write to client {}: {}", client_id, e);
+                break;
+            }
+        }
+        // Returning drops the write half, which gives hyper EOF — so
+        // dropping a client's `write_tx` is enough to end its
+        // connection, and the aborts on the teardown paths are a
+        // safety net rather than the mechanism.
+    })
 }
 
 pub struct WebdavChannel {
@@ -90,6 +169,7 @@ pub struct WebdavChannel {
     last_request_ts_secs: Option<f64>,
     last_response_ts_secs: Option<f64>,
     decompressed_size_limit_exceeded_count: u64,
+    mux_clients_dropped_backpressure: u64,
 
     // Sharing state
     shared_dir: Option<ShareDirConfig>,
@@ -155,6 +235,7 @@ impl WebdavChannel {
             last_request_ts_secs: None,
             last_response_ts_secs: None,
             decompressed_size_limit_exceeded_count: 0,
+            mux_clients_dropped_backpressure: 0,
             shared_dir: auto_share_dir,
             demuxer: MuxDemuxer::new(),
             clients: HashMap::new(),
@@ -411,10 +492,10 @@ impl WebdavChannel {
             // Client disconnect
             if let Some(client) = self.clients.remove(&frame.client_id) {
                 debug!("webdav: client {} disconnected by guest", frame.client_id);
-                // Dropping write_half causes hyper to see EOF.
-                // Abort tasks as a safety net.
-                client.server_handle.abort();
-                client.reader_handle.abort();
+                // Dropping write_tx ends the writer task, which drops
+                // the duplex write half and so causes hyper to see
+                // EOF. Abort tasks as a safety net.
+                client.abort();
             } else {
                 debug!(
                     "webdav: client {} disconnect for unknown client (stale close)",
@@ -422,18 +503,25 @@ impl WebdavChannel {
                 );
             }
         } else if let Some(client) = self.clients.get_mut(&frame.client_id) {
-            // Existing client — forward data to its DuplexStream
+            // Existing client — hand the data to its writer task.
+            // Never awaited; `spawn_client_writer` says why.
             client.bytes_received += frame.data.len() as u64;
-            if let Err(e) = client.write_half.write_all(&frame.data).await {
-                warn!(
-                    "webdav: failed to write to client {}: {}",
-                    frame.client_id, e
-                );
-                // Remove the broken client
+            if let Err(e) = client.write_tx.try_send(frame.data) {
+                let reason = match e {
+                    mpsc::error::TrySendError::Full(_) => "its request queue is full",
+                    mpsc::error::TrySendError::Closed(_) => "its writer task is gone",
+                };
+                warn!("webdav: dropping client {}: {}", frame.client_id, reason);
+                // The client goes, not the bytes: a gap in the middle
+                // of an HTTP request corrupts that request, where
+                // closing the connection ends it cleanly and the guest
+                // reconnects.
                 if let Some(client) = self.clients.remove(&frame.client_id) {
-                    client.server_handle.abort();
-                    client.reader_handle.abort();
+                    client.abort();
                 }
+                self.mux_clients_dropped_backpressure =
+                    self.mux_clients_dropped_backpressure.saturating_add(1);
+                self.update_snapshot();
             }
         } else {
             // New client — create DuplexStream pair and spawn tasks
@@ -445,8 +533,10 @@ impl WebdavChannel {
                 return Ok(());
             };
 
-            // Cap concurrent clients to prevent resource exhaustion
-            if self.clients.len() >= 64 {
+            // Cap concurrent clients to prevent resource exhaustion.
+            // Checked before any task is spawned, so a rejected client
+            // has nothing to tear down.
+            if self.clients.len() >= MAX_CONCURRENT_CLIENTS {
                 warn!(
                     "webdav: rejecting client {} — too many concurrent clients ({})",
                     frame.client_id,
@@ -461,8 +551,8 @@ impl WebdavChannel {
                 frame.data.len(),
             );
 
-            let (client_end, server_end) = tokio::io::duplex(65536);
-            let (read_half, mut write_half) = tokio::io::split(client_end);
+            let (client_end, server_end) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+            let (read_half, write_half) = tokio::io::split(client_end);
 
             // Spawn server task: hyper + dav-server on the server end
             let server_clone = server.clone();
@@ -508,26 +598,34 @@ impl WebdavChannel {
                 }
             });
 
-            // Write initial request data
-            if let Err(e) = write_half.write_all(&frame.data).await {
+            // Spawn writer task: owns the duplex write half and writes
+            // the guest's request data into it, off the channel task.
+            let (write_tx, write_rx) = mpsc::channel(CLIENT_WRITE_QUEUE_DEPTH);
+            let writer_handle = spawn_client_writer(frame.client_id, write_half, write_rx);
+
+            let client = MuxClient {
+                bytes_received: frame.data.len() as u64,
+                write_tx,
+                server_handle,
+                reader_handle,
+                writer_handle,
+            };
+
+            // Queue the initial request data. The queue is empty and
+            // its writer was spawned a moment ago, so this cannot
+            // fail; it is handled rather than unwrapped because the
+            // alternative is a client in the map whose first bytes
+            // never arrive.
+            if let Err(e) = client.write_tx.try_send(frame.data) {
                 warn!(
-                    "webdav: failed to write initial data for client {}: {}",
+                    "webdav: failed to queue initial data for client {}: {}",
                     frame.client_id, e
                 );
-                server_handle.abort();
-                reader_handle.abort();
+                client.abort();
                 return Ok(());
             }
 
-            self.clients.insert(
-                frame.client_id,
-                MuxClient {
-                    bytes_received: frame.data.len() as u64,
-                    write_half,
-                    server_handle,
-                    reader_handle,
-                },
-            );
+            self.clients.insert(frame.client_id, client);
 
             // Count this new connection as an HTTP request received
             // and record when it arrived.
@@ -546,8 +644,7 @@ impl WebdavChannel {
             debug!("webdav: client {} finished, sending close", resp.client_id);
             self.send_mux_close(resp.client_id).await?;
             if let Some(client) = self.clients.remove(&resp.client_id) {
-                client.server_handle.abort();
-                client.reader_handle.abort();
+                client.abort();
             }
             // active_session_count decreased; flush snapshot.
             self.update_snapshot();
@@ -662,12 +759,12 @@ impl WebdavChannel {
 
     // ── Client lifecycle ──────────────────────────────
 
-    /// Abort all client tasks and clear the client map.
+    /// Abort all client tasks and clear the client map. Reached when
+    /// the channel's own socket closes and when the app stops sharing.
     fn shutdown_all_clients(&mut self) {
         for (cid, client) in self.clients.drain() {
             debug!("webdav: shutting down client {}", cid);
-            client.server_handle.abort();
-            client.reader_handle.abort();
+            client.abort();
         }
     }
 
@@ -763,6 +860,7 @@ impl WebdavChannel {
             snap.last_response_ts_secs = self.last_response_ts_secs;
             snap.decompressed_size_limit_exceeded_count =
                 self.decompressed_size_limit_exceeded_count;
+            snap.mux_clients_dropped_backpressure = self.mux_clients_dropped_backpressure;
         }
     }
 }
@@ -1515,5 +1613,443 @@ mod tests {
             http_response(&frames, 14).ends_with("later"),
             "the newly shared directory should serve its files"
         );
+    }
+
+    /// Tests of the per-client writer task, which keeps a client whose stream nobody reads
+    /// from stopping the channel.
+    mod client_writer {
+        use std::future::pending;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+
+        use tokio::io::AsyncWriteExt;
+        use tokio::sync::mpsc;
+
+        use super::super::{
+            mux, spawn_client_writer, MuxClient, MuxResponse, WebdavChannel, WebdavServer,
+            CLIENT_WRITE_QUEUE_DEPTH, DUPLEX_BUFFER_BYTES, MAX_CONCURRENT_CLIENTS,
+        };
+        use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
+        use crate::channels::WebdavCommand;
+        use crate::snapshots::WebdavSnapshot;
+        use crate::{ByteCounter, LogConfig};
+        use shakenfist_spice_protocol::messages::{MessageHeader, Ping, Pong, WireType};
+        use shakenfist_spice_protocol::{spicevmc_client, spicevmc_server};
+
+        /// Anything that may have to wait for a task to be scheduled, so a
+        /// test that would otherwise hang fails with its own message
+        /// instead. Only ever reached on failure, so the length costs
+        /// nothing in the passing case.
+        const TEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+        /// A channel sharing an empty temporary directory, its snapshot,
+        /// the directory, and the peers that keep it alive.
+        async fn channel_with_empty_share() -> (
+            WebdavChannel,
+            Arc<Mutex<WebdavSnapshot>>,
+            tempfile::TempDir,
+            TestChannelPeers,
+        ) {
+            let dir = tempfile::tempdir().expect("a temporary directory to share");
+            let (stream, events, peers) = loopback().await;
+            let (_webdav_tx, webdav_rx) = mpsc::channel(8);
+            let snapshot = Arc::new(Mutex::new(WebdavSnapshot::default()));
+            let mut channel = WebdavChannel::new(
+                stream,
+                events,
+                webdav_rx,
+                None,
+                None,
+                Arc::new(ByteCounter::new()),
+                Arc::new(NullTraffic::new()),
+                Arc::clone(&snapshot),
+                LogConfig::default(),
+            );
+            channel.server =
+                Some(WebdavServer::new(dir.path().to_path_buf(), false).expect("serve the directory"));
+            (channel, snapshot, dir, peers)
+        }
+
+        /// Set when the task holding it is dropped, which is what
+        /// `JoinHandle::abort` does to a task parked on `pending()`.
+        struct DropFlag(Arc<AtomicBool>);
+
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        /// One installed client's three tasks, each as a flag that becomes
+        /// true once that task has been dropped.
+        struct ClientTaskFlags {
+            server: Arc<AtomicBool>,
+            reader: Arc<AtomicBool>,
+            writer: Arc<AtomicBool>,
+        }
+
+        impl ClientTaskFlags {
+            fn all_aborted(&self) -> bool {
+                self.server.load(Ordering::SeqCst)
+                    && self.reader.load(Ordering::SeqCst)
+                    && self.writer.load(Ordering::SeqCst)
+            }
+
+            fn any_aborted(&self) -> bool {
+                self.server.load(Ordering::SeqCst)
+                    || self.reader.load(Ordering::SeqCst)
+                    || self.writer.load(Ordering::SeqCst)
+            }
+        }
+
+        /// A task that never finishes and sets `flag` when it is dropped.
+        fn parked_task(flag: &Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
+            let guard = DropFlag(Arc::clone(flag));
+            tokio::spawn(async move {
+                let _guard = guard;
+                pending::<()>().await
+            })
+        }
+
+        /// Install a client whose three tasks are parked forever, so that
+        /// what a teardown path aborts is observable. The writer stand-in
+        /// holds the queue's receiver without ever reading it, so the queue
+        /// fills after exactly `CLIENT_WRITE_QUEUE_DEPTH` chunks.
+        fn install_parked_client(channel: &mut WebdavChannel, client_id: i64) -> ClientTaskFlags {
+            let flags = ClientTaskFlags {
+                server: Arc::new(AtomicBool::new(false)),
+                reader: Arc::new(AtomicBool::new(false)),
+                writer: Arc::new(AtomicBool::new(false)),
+            };
+            let (write_tx, write_rx) = mpsc::channel(CLIENT_WRITE_QUEUE_DEPTH);
+            let writer_guard = DropFlag(Arc::clone(&flags.writer));
+            let writer_handle = tokio::spawn(async move {
+                let _guard = writer_guard;
+                let _queue = write_rx;
+                pending::<()>().await
+            });
+            channel.clients.insert(
+                client_id,
+                MuxClient {
+                    bytes_received: 0,
+                    write_tx,
+                    server_handle: parked_task(&flags.server),
+                    reader_handle: parked_task(&flags.reader),
+                    writer_handle,
+                },
+            );
+            flags
+        }
+
+        /// Wait for every task a client owned to be dropped. A leaked task
+        /// is the failure mode the per-client writer invites, so each
+        /// teardown path asserts this rather than assuming it.
+        async fn assert_tasks_aborted(flags: &ClientTaskFlags) {
+            tokio::time::timeout(TEST_TIMEOUT, async {
+                while !flags.all_aborted() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("every task the client owned is aborted");
+        }
+
+        /// The body of a `PING` as the server sends it.
+        fn ping_message(id: u32) -> Vec<u8> {
+            let mut payload = Vec::new();
+            Ping {
+                id,
+                timestamp: 0x1234,
+                padding_len: 0,
+            }
+            .write(&mut payload);
+            payload
+        }
+
+        /// The deadlock the per-client writer task exists to prevent.
+        ///
+        /// A client whose stream nobody reads used to stop the channel
+        /// outright: the write into its duplex was awaited on the channel
+        /// task, and the channel task is the only drainer of the response
+        /// queue the client's own server task fills. The duplex here is
+        /// filled before the client is installed, so the first frame handed
+        /// over is one the old layout would have waited on for good. The
+        /// property is that the channel task stays able to answer the
+        /// server and to drain the response queue — the two bodies of its
+        /// `select!` — no matter how badly one client is stuck.
+        #[tokio::test]
+        async fn a_stalled_client_cannot_stop_the_channel() {
+            let (mut channel, _snapshot, _dir, mut peers) = channel_with_empty_share().await;
+
+            // A client with the real writer task behind it, whose duplex
+            // nobody reads. Holding the server end keeps the duplex open,
+            // so the writer stalls in `write_all` rather than failing, and
+            // filling the duplex before the writer task is handed its write
+            // half makes that stall a certainty rather than a race.
+            let (client_end, _server_end) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+            let (_read_half, mut write_half) = tokio::io::split(client_end);
+            write_half
+                .write_all(&vec![0u8; DUPLEX_BUFFER_BYTES])
+                .await
+                .expect("the duplex takes exactly its buffer");
+            let (write_tx, write_rx) = mpsc::channel(CLIENT_WRITE_QUEUE_DEPTH);
+            channel.clients.insert(
+                7,
+                MuxClient {
+                    bytes_received: 0,
+                    write_tx,
+                    server_handle: tokio::spawn(pending()),
+                    reader_handle: tokio::spawn(pending()),
+                    writer_handle: spawn_client_writer(7, write_half, write_rx),
+                },
+            );
+
+            // The assertion the old layout could not pass: a frame for a
+            // client whose duplex is already full is handed over, and the
+            // channel task carries on.
+            let frame = mux::encode_mux_frame(7, &vec![0u8; mux::MAX_MUX_SIZE]);
+            tokio::time::timeout(TEST_TIMEOUT, channel.handle_vmc_data(&frame))
+                .await
+                .expect("the channel task must not wait for a client whose duplex is full")
+                .expect("the frame is accepted");
+
+            // Back the queue up the rest of the way, so that what follows
+            // is asserted with the client as stuck as it can get. Never
+            // onto a full queue, so the client survives the setup.
+            for _ in 0..1000 {
+                tokio::task::yield_now().await;
+                if channel.clients[&7].write_tx.capacity() == 0 {
+                    break;
+                }
+                tokio::time::timeout(TEST_TIMEOUT, channel.handle_vmc_data(&frame))
+                    .await
+                    .expect("the channel task never waits for a client")
+                    .expect("the frame is accepted");
+            }
+            assert_eq!(
+                channel.clients[&7].write_tx.capacity(),
+                0,
+                "the setup has to leave the client's queue full"
+            );
+
+            // The channel still answers a PING.
+            tokio::time::timeout(
+                TEST_TIMEOUT,
+                channel.handle_message(spicevmc_server::PING, &ping_message(99)),
+            )
+            .await
+            .expect("a stalled client cannot stop the channel answering a PING")
+            .expect("the PING is answered");
+            let pong = peers.read_sent(MessageHeader::SIZE + Pong::SIZE).await;
+            assert_eq!(
+                u16::from_le_bytes([pong[0], pong[1]]),
+                spicevmc_client::PONG,
+                "the channel answered with something other than a PONG"
+            );
+
+            // And it still drains the response queue, which is the half of
+            // the cycle a blocked channel task used to starve.
+            let response = b"HTTP/1.1 200 OK\r\n\r\n";
+            channel
+                .response_tx
+                .clone()
+                .send(MuxResponse {
+                    client_id: 7,
+                    data: response.to_vec(),
+                })
+                .await
+                .expect("the response queue has room");
+            let resp = tokio::time::timeout(TEST_TIMEOUT, channel.response_rx.recv())
+                .await
+                .expect("a stalled client cannot stop the response queue draining")
+                .expect("a response is waiting");
+            channel
+                .handle_response(resp)
+                .await
+                .expect("the response is muxed back to the guest");
+            let framed = peers
+                .read_sent(MessageHeader::SIZE + mux::encode_mux_frame(7, response).len())
+                .await;
+            assert_eq!(
+                u16::from_le_bytes([framed[0], framed[1]]),
+                spicevmc_client::DATA,
+                "the response did not go out as VMC data"
+            );
+        }
+
+        /// A client that cannot keep up is dropped, not fed a stream with a
+        /// hole in it, and the drop is counted where a bug report will see
+        /// it.
+        #[tokio::test]
+        async fn a_full_request_queue_drops_the_client() {
+            let (mut channel, snapshot, _dir, _peers) = channel_with_empty_share().await;
+            let flags = install_parked_client(&mut channel, 9);
+
+            let frame = mux::encode_mux_frame(9, b"GET / HTTP/1.1\r\n");
+            for _ in 0..CLIENT_WRITE_QUEUE_DEPTH {
+                channel
+                    .handle_vmc_data(&frame)
+                    .await
+                    .expect("the queue has room");
+            }
+            assert!(
+                channel.clients.contains_key(&9),
+                "a queue that is merely full is not yet a failure"
+            );
+            assert_eq!(
+                snapshot
+                    .lock()
+                    .expect("snapshot lock")
+                    .mux_clients_dropped_backpressure,
+                0
+            );
+
+            channel
+                .handle_vmc_data(&frame)
+                .await
+                .expect("the overflow is handled, not an error");
+            assert!(
+                !channel.clients.contains_key(&9),
+                "the client goes, not the bytes"
+            );
+            let (dropped, sessions) = {
+                let snap = snapshot.lock().expect("snapshot lock");
+                (
+                    snap.mux_clients_dropped_backpressure,
+                    snap.active_session_count,
+                )
+            };
+            assert_eq!(dropped, 1);
+            assert_eq!(sessions, 0);
+            assert_tasks_aborted(&flags).await;
+        }
+
+        /// The guest closing its end of a mux client.
+        #[tokio::test]
+        async fn a_guest_close_aborts_every_client_task() {
+            let (mut channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+            let flags = install_parked_client(&mut channel, 3);
+
+            channel
+                .handle_vmc_data(&mux::encode_mux_frame(3, &[]))
+                .await
+                .expect("the close frame is handled");
+
+            assert!(!channel.clients.contains_key(&3));
+            assert_tasks_aborted(&flags).await;
+        }
+
+        /// The client's own reader reporting that its connection finished.
+        #[tokio::test]
+        async fn a_finished_client_aborts_every_client_task() {
+            let (mut channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+            let flags = install_parked_client(&mut channel, 4);
+
+            channel
+                .handle_response(MuxResponse {
+                    client_id: 4,
+                    data: vec![],
+                })
+                .await
+                .expect("the close is forwarded to the guest");
+
+            assert!(!channel.clients.contains_key(&4));
+            assert_tasks_aborted(&flags).await;
+        }
+
+        /// Stopping the share, which is also the path the channel's own
+        /// socket closing takes — both go through `shutdown_all_clients`.
+        #[tokio::test]
+        async fn stopping_the_share_aborts_every_client_task() {
+            let (mut channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+            let flags = install_parked_client(&mut channel, 5);
+
+            channel
+                .handle_command(WebdavCommand::StopSharing)
+                .await
+                .expect("sharing stops");
+
+            assert!(channel.clients.is_empty());
+            assert_tasks_aborted(&flags).await;
+        }
+
+        /// The concurrent-client cap is checked before any task is
+        /// spawned, so the rejected client has nothing to tear down — and
+        /// the clients already open keep everything they own.
+        #[tokio::test]
+        async fn the_client_cap_rejects_without_disturbing_the_open_clients() {
+            let (mut channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+            let flags: Vec<_> = (0..MAX_CONCURRENT_CLIENTS as i64)
+                .map(|id| install_parked_client(&mut channel, id))
+                .collect();
+
+            channel
+                .handle_vmc_data(&mux::encode_mux_frame(999, b"GET / HTTP/1.1\r\n"))
+                .await
+                .expect("the rejection is not an error");
+
+            assert_eq!(channel.clients.len(), MAX_CONCURRENT_CLIENTS);
+            assert!(!channel.clients.contains_key(&999));
+            assert!(
+                flags.iter().all(|f| !f.any_aborted()),
+                "rejecting a new client must not disturb the open ones"
+            );
+        }
+
+        /// The happy path has to survive the restructure: a real request
+        /// reaches the dav server through the writer task, and its response
+        /// comes back through the response queue and out to the guest.
+        #[tokio::test]
+        async fn a_request_still_reaches_the_dav_server_and_its_response_the_guest() {
+            let (mut channel, snapshot, dir, _peers) = channel_with_empty_share().await;
+            std::fs::write(dir.path().join("hello.txt"), "world").expect("write the fixture");
+
+            let request = b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            channel
+                .handle_vmc_data(&mux::encode_mux_frame(1, request))
+                .await
+                .expect("the client opens");
+            assert_eq!(
+                snapshot
+                    .lock()
+                    .expect("snapshot lock")
+                    .http_requests_received,
+                1
+            );
+
+            // Collect the response the way the select! loop would, until
+            // the client's reader reports the connection finished.
+            let mut response = Vec::new();
+            loop {
+                let resp = tokio::time::timeout(TEST_TIMEOUT, channel.response_rx.recv())
+                    .await
+                    .expect("the dav server answers")
+                    .expect("the response queue stays open");
+                if resp.data.is_empty() {
+                    break;
+                }
+                response.extend_from_slice(&resp.data);
+                channel
+                    .handle_response(resp)
+                    .await
+                    .expect("the frame reaches the guest");
+            }
+
+            let text = String::from_utf8_lossy(&response);
+            assert!(
+                text.starts_with("HTTP/1.1 200 OK"),
+                "unexpected response: {}",
+                text
+            );
+            assert!(text.ends_with("world"), "unexpected body: {}", text);
+            assert!(
+                snapshot
+                    .lock()
+                    .expect("snapshot lock")
+                    .http_response_bytes_sent
+                    > 0
+            );
+        }
     }
 }

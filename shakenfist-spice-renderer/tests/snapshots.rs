@@ -635,6 +635,7 @@ fn test_webdav_snapshot_serialises() {
         last_request_ts_secs: Some(0.5),
         last_response_ts_secs: Some(0.9),
         decompressed_size_limit_exceeded_count: 1,
+        mux_clients_dropped_backpressure: 2,
         ..Default::default()
     };
     snap.messages_recv_by_opcode.insert(1, 10);
@@ -658,6 +659,7 @@ fn test_webdav_snapshot_serialises() {
     assert_eq!(v["last_request_ts_secs"], json!(0.5));
     assert_eq!(v["last_response_ts_secs"], json!(0.9));
     assert_eq!(v["decompressed_size_limit_exceeded_count"], json!(1));
+    assert_eq!(v["mux_clients_dropped_backpressure"], json!(2));
 }
 
 #[test]

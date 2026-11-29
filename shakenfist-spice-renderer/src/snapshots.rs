@@ -1050,6 +1050,16 @@ pub struct WebdavSnapshot {
     /// cap. A non-zero value indicates a misbehaving or
     /// malicious server.
     pub decompressed_size_limit_exceeded_count: u64,
+    /// Cumulative count of mux clients dropped because the channel
+    /// could not hand their request data on: the client's outbound
+    /// queue was full, or the task that owns the write half of its
+    /// stream had already gone. The client is closed rather than the
+    /// data discarded, because a hole in the middle of an HTTP
+    /// request corrupts that request where an EOF ends it cleanly and
+    /// the guest reconnects. Non-zero means a shared-folder client
+    /// fell far enough behind the guest to be given up on, which an
+    /// ordinary file transfer does not do.
+    pub mux_clients_dropped_backpressure: u64,
 }
 
 /// Holds every per-channel snapshot `Arc<Mutex<T>>`. Includes
