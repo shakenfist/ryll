@@ -360,7 +360,11 @@ plan's *Worklist for phase 3* sets out:
    knowable without an unbounded record of every id ever seen.
    Phase 3's decision 4 gives the decode of one image a single
    shared deadline instead, which reaches the same property in
-   O(1) bookkeeping and also covers a self-reference.
+   O(1) bookkeeping. (Phase 3's own plan claimed the budget
+   also covers a self-reference; step 3d found that wrong,
+   since the decoder routes a zero image distance to the
+   same-image back-reference branch and it never reaches the
+   cross-image wait. Corrected in that plan's decision 4.)
 3. **Concurrency** (one row): the webdav channel task awaits a
    guest-sized write inline, ahead of the response queue it is the
    only drainer of, with no timeout anywhere in the cycle.
