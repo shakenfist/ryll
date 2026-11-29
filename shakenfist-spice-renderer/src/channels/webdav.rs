@@ -653,6 +653,12 @@ impl WebdavChannel {
             self.send_mux_frame(resp.client_id, &resp.data).await?;
             self.http_response_bytes_sent = self.http_response_bytes_sent.saturating_add(n);
             self.last_response_ts_secs = Some(self.traffic.elapsed().as_secs_f64());
+            // The send above flushes the snapshot, and it does so
+            // before these two are updated — so without a flush here
+            // the published byte count and timestamp lag a whole chunk
+            // behind, and stay at their initial values altogether for a
+            // response that reached the guest in a single chunk.
+            self.update_snapshot();
         }
         Ok(())
     }
@@ -2043,12 +2049,19 @@ mod tests {
                 text
             );
             assert!(text.ends_with("world"), "unexpected body: {}", text);
-            assert!(
+            // Every byte muxed back to the guest, not merely some. How many
+            // chunks the dav server's response arrives in is a scheduling
+            // detail -- one read under load, two when the reader task is
+            // polled between hyper's head and body writes -- so a `> 0` here
+            // tracks the machine's load rather than the channel's
+            // behaviour.
+            assert_eq!(
                 snapshot
                     .lock()
                     .expect("snapshot lock")
-                    .http_response_bytes_sent
-                    > 0
+                    .http_response_bytes_sent,
+                response.len() as u64,
+                "the snapshot undercounts the response bytes sent",
             );
         }
     }
