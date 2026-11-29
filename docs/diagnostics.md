@@ -14,6 +14,22 @@ Ryll tracks:
   boundaries (true frame completions), not individual draw operations.
   The window keeps the most recent 120 timestamps for an accurate
   short-term reading.
+- **Frames received**: Draw ops that changed pixels -- a draw that
+  landed on a surface, including the one that auto-created the surface
+  it landed on. Not `DisplayMark` boundaries (those drive FPS above)
+  and not image draws alone: a `FillRect` that painted counts, and a
+  draw naming a surface that does not exist does not. One definition,
+  `DrawOutcome::changed_pixels` in
+  `shakenfist-spice-renderer/src/surface_mirror.rs`, so the number
+  means the same thing in every mode: the GUI counts it as it applies
+  events to its own surfaces (`frames_received` in the bug report's
+  `app_snapshot`), and headless, web and RDP count it in the event
+  bus's surface-mirror task (`EventBus::frames_drawn`, which headless
+  logs as `frames=` in its periodic `Stats:` line). The headless count
+  used to be `ImageReady` events off the bus whether or not they
+  landed, so a draw-heavy workload such as a boot console reported far
+  fewer frames headless than in the GUI under the same name
+  (issue #479).
 - **Bytes in/out**: Network throughput per channel
 - **RTT**: Round trip on the inputs channel, in milliseconds, shown in
   the status bar as `RTT` once the pointer has moved. SPICE has no

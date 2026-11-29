@@ -80,6 +80,31 @@ pub enum DrawOutcome {
     UnknownSurface { key: (u8, u32) },
 }
 
+impl DrawOutcome {
+    /// Whether this outcome changed pixels on a surface.
+    ///
+    /// The single definition of the quantity every mode reports as
+    /// frames received. `Drawn` is a draw op that landed on an
+    /// existing surface and `AutoCreated` is one that landed on a
+    /// surface it brought into being; everything else either is not a
+    /// draw (`NotDisplay`, `Created`, `Destroyed`) or did not land
+    /// (`Refused`, `UnknownSurface`).
+    ///
+    /// It exists because the GUI and the non-GUI modes counted
+    /// different things under one name: the GUI counted every landed
+    /// draw op, while the headless drain counted `ImageReady` events
+    /// off the bus whether or not they landed, so a FillRect-heavy
+    /// workload such as a boot console reported far fewer frames
+    /// headless than in the GUI. See issue #479.
+    #[must_use]
+    pub fn changed_pixels(&self) -> bool {
+        matches!(
+            self,
+            DrawOutcome::Drawn { .. } | DrawOutcome::AutoCreated { .. }
+        )
+    }
+}
+
 /// Live pixel store rebuilt from a stream of [`ChannelEvent`]s.
 ///
 /// Keyed by `(display_channel_id, surface_id)`. By SPICE
@@ -1237,5 +1262,42 @@ mod tests {
         let kept = &m.surfaces[&(0, 0)];
         assert_eq!(kept.pixels(), &[255u8; 16][..], "pixels kept");
         assert_eq!(kept.damage().rects(), &[DamageRect::new(0, 0, 2, 2)]);
+    }
+
+    /// Exhaustive over `DrawOutcome`, because the predicate's job is
+    /// to be the one definition of "this changed pixels" that every
+    /// mode counts: a variant added later must be classified here
+    /// rather than defaulting to uncounted in some modes and counted
+    /// in others. See issue #479.
+    #[test]
+    fn changed_pixels_is_exactly_the_landed_draws() {
+        let key = (0u8, 0u32);
+        for outcome in [
+            DrawOutcome::Drawn { key },
+            DrawOutcome::AutoCreated {
+                key,
+                width: 4,
+                height: 4,
+            },
+        ] {
+            assert!(outcome.changed_pixels(), "{:?} changed pixels", outcome);
+        }
+
+        for outcome in [
+            DrawOutcome::NotDisplay,
+            // A create makes a surface but paints nothing into it;
+            // counting it would count the surface twice when the
+            // first draw lands.
+            DrawOutcome::Created {
+                key,
+                width: 4,
+                height: 4,
+            },
+            DrawOutcome::Destroyed { key },
+            DrawOutcome::Refused { key },
+            DrawOutcome::UnknownSurface { key },
+        ] {
+            assert!(!outcome.changed_pixels(), "{:?} changed no pixels", outcome);
+        }
     }
 }

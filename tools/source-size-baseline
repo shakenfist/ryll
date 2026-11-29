@@ -28,6 +28,6 @@
 2444 shakenfist-spice-renderer/src/channels/playback.rs
 1519 shakenfist-spice-renderer/src/channels/webdav.rs
 1946 shakenfist-spice-renderer/src/control/server.rs
-1681 shakenfist-spice-renderer/src/session.rs
+1683 shakenfist-spice-renderer/src/session.rs
 2646 shakenfist-spice-renderer/tests/control_socket.rs
 3324 shakenfist-spice-webrtc/src/bridge.rs

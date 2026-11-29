@@ -834,6 +834,10 @@ pub async fn run_headless(
     // by any single consumer (e.g. a slow control-socket client).
     let event_bus = EventBus::new(EVENT_BROADCAST_CAPACITY);
     let event_broadcast_tx = event_bus.sender();
+    // Draws that changed pixels, counted by the bus's mirror task so
+    // the number means what the GUI's own frame count means. See
+    // `DrawOutcome::changed_pixels` and issue #479.
+    let frames_drawn = event_bus.frames_drawn();
 
     // Headless mode does not paint anything, but the channel handlers still
     // call notify_one().  Give them a Notify whose notifications nobody
@@ -1013,8 +1017,6 @@ pub async fn run_headless(
     // broadcast bus rather than the original mpsc — exactly the
     // same `ChannelEvent` stream, fan-out architecture.
     let mut event_rx = stats_event_rx;
-    // Image draws seen on the event bus, for the `Stats:` line.
-    let mut images_received: u64 = 0;
     let mut stats_tick = tokio::time::interval_at(
         tokio::time::Instant::now() + HEADLESS_STATS_PERIOD,
         HEADLESS_STATS_PERIOD,
@@ -1066,9 +1068,6 @@ pub async fn run_headless(
                         info!("Session {} initialized", id);
                     }
                     ChannelEvent::SurfaceCreated { .. } => {
-                    }
-                    ChannelEvent::ImageReady { .. } => {
-                        images_received += 1;
                     }
                     ChannelEvent::Disconnected(ChannelType::Main, _) => {
                         info!("Main channel disconnected, exiting");
@@ -1134,8 +1133,11 @@ pub async fn run_headless(
                     .unwrap_or(0);
                 let (bytes_in, bytes_out) = stats_snapshots.bytes_totals();
                 info!(
-                    "Stats: marks={}, images={}, bytes_in={}, bytes_out={}",
-                    marks, images_received, bytes_in, bytes_out
+                    "Stats: marks={}, frames={}, bytes_in={}, bytes_out={}",
+                    marks,
+                    frames_drawn.load(std::sync::atomic::Ordering::Relaxed),
+                    bytes_in,
+                    bytes_out
                 );
             }
             join_result = &mut connection_handle => {
