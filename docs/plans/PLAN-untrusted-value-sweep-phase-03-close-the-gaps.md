@@ -456,4 +456,50 @@ say so at the back brief rather than at the pull request.
 
 ## Execution notes
 
-...
+**2026-11-29 (+1100).** Back brief answered before any step ran. All
+four questions came back as planned, so no decision changed: decision
+7 (`STREAM_ACTIVATE_REPORT` clamps to a named floor of 5 rather than
+refusing, with a bounded exception written into `STYLEGUIDE.md`),
+decision 4 (one shared wait deadline per image rather than the
+dictionary-membership test phase 2's worklist asked for), decision 6
+(a per-client writer task with client removal on backpressure rather
+than a timeout on the inline write), and decision 2 (all five counters
+to the bug-report snapshot only; `PROTOCOL_VERSION` stays at `1.7`).
+Steps run in `../ryll-wt-untrusted-p03` on branch
+`untrusted-value-sweep-phase-03-close-the-gaps`, sequentially, because
+every step writes to the one worktree.
+
+**The source-size ratchet is raised by hand in each step's own
+commit.** Every code step in this phase adds a predicate, a refusal, a
+counter and tests to a file that is already past the ratchet's
+1,500-line threshold, so `tools/source-size-baseline` needs the
+affected entries raised. The operator chose to do that in the commit
+that grows each file rather than in one commit at the end, so that each
+commit passes `pre-commit` on its own. `tools/source-size-ratchet.py
+--update` is *not* used: it would also tighten the unrelated
+`shakenfist-spice-protocol/src/client.rs` entry from 1,962 to 1,961.
+The pull request description carries the grow-rather-than-split
+justification the ratchet asks for; the growth is roughly
+three-quarters tests and rationale comments in every step so far.
+
+**Step 3a restructured `plan_channel_links` more than the brief
+asked.** To let `Playback` join the `seen_single` arm, its
+audio-feature gate moved from a nested `match playback` into a match
+guard, which is the shape the `Usbredir` and `Webdav` gates already
+use. The feature-gating behaviour is unchanged and
+`playback_follows_the_audio_feature` still passes. Kept: the
+alternative was a `Playback` arm that duplicated the `seen_single`
+bookkeeping.
+
+**Known wart, left alone deliberately.** Once a `CHANNELS_LIST` is
+refused, `run_connection`'s wait on `channels_avail_rx` can only end
+at its deadline, and the error it then reports is that the server sent
+no `CHANNELS_LIST` within the timeout. That is true as far as it goes
+-- no usable list arrived -- but it names the wrong cause for a reader
+who has not seen the `warn_once!`. Tying the two together would mean
+reading the refusal counter from the snapshot in `session.rs`, which
+is more plumbing than the diagnostic is worth inside this phase. The
+`MainSnapshot::channel_lists_refused` doc comment says plainly that a
+refusal before the first accepted list leaves the session with main
+alone and no picture, so a bug report carries the counter, the warning
+and the explanation even though the timeout message does not.
