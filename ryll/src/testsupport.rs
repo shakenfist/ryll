@@ -8,8 +8,9 @@ use std::sync::Mutex;
 
 use shakenfist_spice_renderer::metrics::RuntimeMetrics;
 
-use crate::bugreport::{AppSnapshot, ChannelSnapshots};
+use crate::bugreport::ChannelSnapshots;
 use crate::notifications::NotificationStore;
+use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;
 
 /// The four sources a bug report is assembled from, each in its empty
