@@ -53,6 +53,18 @@ ignore = [
     # merely warns. Tracked in PLAN-supply-chain-followups.md.
     # https://rustsec.org/advisories/RUSTSEC-2025-0134
     "RUSTSEC-2025-0134",
+
+    # RUSTSEC-2026-0620: curve25519-dalek AVX-512 scalar
+    # multiplication bug. Unreachable in our builds: on 5.0.0-rc.1
+    # the affected backend is selected only by
+    # `--cfg curve25519_dalek_backend="unstable_avx512"` on nightly,
+    # which nothing here sets, and every shipped build uses the
+    # stable toolchain. No upgrade exists either -- picky
+    # 7.0.0-rc.25 and sspi 0.21.3 both require
+    # `curve25519-dalek = "=5.0.0-rc.1"`, as cargo-deny itself
+    # reports. Tracked in PLAN-supply-chain-followups.md item 9.
+    # https://rustsec.org/advisories/RUSTSEC-2026-0620
+    "RUSTSEC-2026-0620",
 ]
 
 [licenses]
