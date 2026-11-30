@@ -274,8 +274,10 @@ fn accept_offer_status(err: &anyhow::Error) -> StatusCode {
 /// bridge is not in `bridge_slot`, so nothing else will ever reap it,
 /// and on webrtc-rs 0.20 dropping it detaches the driver task rather
 /// than stopping it — the peer connection, its UDP sockets (one per
-/// non-loopback interface), the control-DC pump and the input relay
-/// would all outlive the failed request. A client posting malformed
+/// non-loopback interface) and the control-DC pump would all outlive
+/// the failed request. The input relay is not among them any more: it
+/// is spawned after the SDP exchange, so no path that reaches here has
+/// one. A client posting malformed
 /// SDP in a loop would accumulate them for the life of the process;
 /// the offer cooldown bounds the rate, not the total.
 /// `WebrtcBridge`'s `Drop` is a backstop for paths that forget, but
@@ -560,30 +562,6 @@ pub async fn post_offer(
     }
     let _audio_handle = bridge.spawn_audio_pump(opus_rx);
 
-    // Spawn the browser → renderer input relay. Each
-    // bridge owns exactly one control DC; `control_rx()` is
-    // single-shot, so taking it here is correct. We only spawn
-    // the relay when the renderer-side senders are populated
-    // (i.e. `run_web` wired a real SPICE session); the unit
-    // tests construct `WebState::new()` without senders and
-    // skip this branch silently.
-    if let (Some(input_tx), Some(resize_tx)) = (state.input_tx.clone(), state.resize_tx.clone()) {
-        if let Some(control_rx) = bridge.control_rx() {
-            let mirror = state.surface_mirror.clone();
-            tokio::spawn(crate::web::inputs::run_input_relay(
-                control_rx,
-                input_tx,
-                resize_tx,
-                mirror,
-                state.mouse_mode.clone(),
-                state.control_tx.clone(),
-                state.no_video_codec.clone(),
-            ));
-        } else {
-            warn!("web: bridge.control_rx() returned None; input relay not spawned");
-        }
-    }
-
     // Step 6: SDP exchange. On failure, undo everything this request
     // started; see `abandon_offer`.
     let answer_sdp = match bridge.accept_offer(offer.sdp).await {
@@ -596,20 +574,49 @@ pub async fn post_offer(
     };
 
     // Negotiation has settled, so the answer to "will this viewer
-    // ever see a picture" is now known. Record it for the input
-    // relay to hand back when the browser says hello — this is the
-    // earliest the fact exists and the latest it can be captured,
-    // since the bridge moves into `bridge_slot` on the next
-    // statement. A viewer with no common video codec otherwise gets
-    // a session where everything except the picture works, which
-    // reads as a rendering bug rather than a negotiation one.
+    // ever see a picture" is now known. A viewer with no common video
+    // codec otherwise gets a session where everything except the
+    // picture works, which reads as a rendering bug rather than a
+    // negotiation one.
     let no_video = !bridge.video_negotiated();
-    state.no_video_codec.store(no_video, Ordering::SeqCst);
     if no_video {
         warn!(
             "web: this viewer offered no H.264; video is disabled for the session and the \
              browser has been told why"
         );
+    }
+
+    // Spawn the browser → renderer input relay, with this bridge's
+    // own negotiation outcome. Each bridge owns exactly one control
+    // DC; `control_rx()` is single-shot, so taking it here is
+    // correct. We only spawn the relay when the renderer-side senders
+    // are populated (i.e. `run_web` wired a real SPICE session); the
+    // unit tests construct `WebState::new()` without senders and skip
+    // this branch silently.
+    //
+    // After the SDP exchange, and this is the earliest it can be:
+    // `no_video` does not exist until the answer settles, and the
+    // relay has nothing to do before then either, since the control
+    // datachannel cannot open until the answer has been returned and
+    // ICE, DTLS and SCTP have run. Spawning it beforehand meant the
+    // relay existed on the paths where the offer then failed, with
+    // nothing but the bridge close to reap it. It has to stay above
+    // step 7, which moves the bridge into the slot.
+    if let (Some(input_tx), Some(resize_tx)) = (state.input_tx.clone(), state.resize_tx.clone()) {
+        if let Some(control_rx) = bridge.control_rx() {
+            let mirror = state.surface_mirror.clone();
+            tokio::spawn(crate::web::inputs::run_input_relay(
+                control_rx,
+                input_tx,
+                resize_tx,
+                mirror,
+                state.mouse_mode.clone(),
+                state.control_tx.clone(),
+                no_video,
+            ));
+        } else {
+            warn!("web: bridge.control_rx() returned None; input relay not spawned");
+        }
     }
 
     // Step 7: store the new bridge and bump the generation

@@ -30,7 +30,6 @@
 //! [`KeyUp`]: shakenfist_spice_renderer::InputEvent::KeyUp
 //! [`InputsChannel`]: shakenfist_spice_renderer
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use serde::Deserialize;
@@ -130,6 +129,13 @@ pub async fn run_mouse_mode_tracker(mut mouse_mode: watch::Receiver<u32>, contro
 ///
 /// `mouse_mode` selects how pointer movement is delivered, and
 /// getting it wrong is silent: see the `PointerMove` arm.
+///
+/// `no_video_codec` is this bridge's own negotiation outcome, taken
+/// from `video_negotiated()` after the answer settled and passed in by
+/// value. One relay is spawned per bridge, so the fact is this
+/// viewer's for as long as the relay lives; it was a shared cell on
+/// `WebState` until #314, where a second viewer's offer could land
+/// between the first's negotiation and its `hello`.
 pub async fn run_input_relay(
     mut control_rx: mpsc::Receiver<Vec<u8>>,
     input_tx: mpsc::Sender<InputEvent>,
@@ -137,7 +143,7 @@ pub async fn run_input_relay(
     surface_mirror: Arc<Mutex<SurfaceMirror>>,
     mouse_mode: watch::Receiver<u32>,
     control_tx: ControlSink,
-    no_video_codec: Arc<AtomicBool>,
+    no_video_codec: bool,
 ) {
     // Remembers the last pointer position in surface pixels, for
     // deriving relative deltas in server mouse mode.
@@ -270,7 +276,7 @@ pub async fn run_input_relay(
                 // delivered: negotiation settled during
                 // `accept_offer`, before this channel existed. A
                 // viewer that did negotiate video hears nothing.
-                if no_video_codec.load(Ordering::Relaxed) {
+                if no_video_codec {
                     debug!("web inputs: hello; this viewer negotiated no video codec");
                     send_msg(&control_tx, &ControlMsg::NoVideoCodec);
                 }
@@ -390,7 +396,7 @@ mod tests {
             outbound_tx,
             // Every existing case is a viewer that negotiated video
             // normally; the no-video reply has its own test below.
-            Arc::new(AtomicBool::new(false)),
+            false,
         ));
         (control_tx, input_rx, resize_rx, outbound_rx, handle)
     }
@@ -958,7 +964,7 @@ mod tests {
             mirror,
             mode,
             outbound_tx,
-            Arc::new(AtomicBool::new(true)),
+            true,
         ));
 
         control_tx

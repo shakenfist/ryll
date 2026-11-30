@@ -158,26 +158,6 @@ pub struct WebState {
     /// connects: a receiver cloned when the relay spawns still holds
     /// that value, where a `broadcast::Receiver` would never see it.
     pub mouse_mode: watch::Receiver<u32>,
-    /// Whether the current bridge's offer/answer failed to settle on
-    /// a video codec, set by `post_offer` once `accept_offer`
-    /// returns and read by the input relay when the browser says
-    /// hello.
-    ///
-    /// A shared cell rather than a message pushed at negotiation
-    /// time, for the reason `crate::web::control` gives at length:
-    /// negotiation finishes long before SCTP opens the control
-    /// datachannel, so anything pushed then is simply lost. The
-    /// browser pulls it instead, and the pull cannot be too early by
-    /// construction.
-    ///
-    /// False until proven otherwise, so a viewer is never wrongly
-    /// told its video is broken.
-    ///
-    /// Shared state holding a per-bridge fact, which is the wrong
-    /// shape and only safe because web mode supports one viewer at a
-    /// time. See #314 for the fix: read `video_negotiated()` once and
-    /// pass a plain `bool` into the relay.
-    pub no_video_codec: Arc<AtomicBool>,
     /// Whether a `POST /offer` is between retiring the previous viewer
     /// and installing its replacement. Held by `post_offer`'s
     /// `OfferInFlight` guard, which refuses a second concurrent offer
@@ -273,7 +253,6 @@ impl WebState {
             // always succeeds without a cold-start delay.
             last_offer_at: std::sync::Mutex::new(Instant::now() - Duration::from_secs(60)),
             mouse_mode,
-            no_video_codec: Arc::new(AtomicBool::new(false)),
             offer_in_flight: AtomicBool::new(false),
         }
     }

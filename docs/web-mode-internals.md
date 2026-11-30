@@ -1189,6 +1189,16 @@ change takes effect on the next move:
   each `MouseMotion` occupies a slot in an ack window that only
   drains on `MOUSE_MOTION_ACK`.
 
+The mouse mode is shared state on purpose: it belongs to the SPICE
+session, which outlives any one viewer, and a mid-session change has
+to reach whichever relay is running. Whether the viewer negotiated a
+video codec is the opposite — it belongs to one bridge's
+offer/answer — so it is passed into the relay by value when the
+relay is spawned, which is after the SDP exchange and so after the
+answer is known. It was an `Arc<AtomicBool>` on `WebState` until
+#314: one viewer's offer landing between another's negotiation and
+its `hello` left the older viewer reading the newer one's outcome.
+
 That choice lives in `PointerTranslator`
 (`shakenfist-spice-renderer/src/pointer.rs`), which the egui
 frontend shares. It keeps only the last position sent and takes the
