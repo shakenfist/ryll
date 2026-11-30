@@ -158,12 +158,17 @@ this phase's oracle, and it runs in CI via
 `.github/workflows/ci.yml`'s `make lint`. Decision 3 says how to
 use it.
 
-### 3. Twenty-two `#[cfg(feature = "capture")]` attributes, spread
+### 3. Twenty-two capture-gating attributes, in two forms
 
-They are at lines 28, 178, 187, 263, 265, 301, 324, 614, 643,
-681, 712, 717, 732, 736 in production and 3584, 3591, 3600,
-3615, 3629, 3681, 4290, 4331 in tests -- which is to say in all
-three traffic regions and nowhere else. Line 28 is the gated
+Nineteen are `#[cfg(feature = "capture")]`, at lines 28, 178,
+187, 263, 265, 301, 324, 614, 681, 712, 732 in production and
+3593, 3600, 3609, 3624, 3638, 3690, 4299, 4340 in tests. The
+other three are the fallback arms, `#[cfg(not(feature =
+"capture"))]`, at 643, 717 and 736 -- all inside
+`impl TrafficBuffers`. Twenty-two attributes in all, which is
+to say in all three traffic regions and nowhere else. A move
+that drops one of the three negative arms breaks the slim build
+without breaking the default one. Line 28 is the gated
 `use crate::capture;`, so each of `traffic/ring.rs`,
 `traffic/budget.rs` and `traffic/mod.rs` needs its own gated
 import rather than inheriting one. `main.rs` declares a
@@ -253,7 +258,7 @@ production one and `bugreport/zip.rs`'s the zip one, and a reader
 of either will not know the other exists. Decision 5 renames the
 test helper.
 
-### 9. `docs/diagnostics.md:239` is wrong twice
+### 9. `docs/diagnostics.md:255` is wrong twice
 
 > The `ChannelSnapshots` struct in `ryll/src/bugreport.rs` holds
 > the four channel snapshot `Arc<Mutex<T>>` values and is created
@@ -288,8 +293,8 @@ grep -A1 'assert_eq!($' ryll/src/bugreport.rs | grep -c '^\s*names,$'
 
 and asks for at least 5. It now returns **4**, while the
 property it stands for is comfortably met: there are **six**
-complete entry-list assertions, at lines 2,664, 2,684, 2,735,
-2,786, 3,870 and 4,099. Two of them call `entry_names(&path)`
+complete entry-list assertions, at lines 2,673, 2,693, 2,744,
+2,795, 3,879 and 4,108. Two of them call `entry_names(&path)`
 inline instead of binding a `names` local, so the proxy misses
 them -- and both are from review round 2, which is after the
 criterion was last measured. Corrected at source with a footnote
@@ -414,7 +419,7 @@ in phase 2's plan; the phase is not reopened.
    production code -- this phase does not rename production
    code.
 
-6. **Fix `docs/diagnostics.md:239` in the same commit as the
+6. **Fix `docs/diagnostics.md:255` in the same commit as the
    re-export deletion**, correcting both the location and the
    field count. That commit is what makes the sentence a
    dangling pointer, so the doc fix is part of the change rather
@@ -479,7 +484,7 @@ they matter more here than the step-specific detail:
 
 Rename `pub fn entry_bytes` at `ryll/src/testsupport.rs:76` to
 `zip_entry_bytes`, update the import list at
-`ryll/src/bugreport.rs:2342` and the four call sites in that
+`ryll/src/bugreport.rs:2351` and the four call sites in that
 file's test module (they are the only ones; `git grep -n
 entry_bytes -- ryll/src` finds them all). Leave the production
 `fn entry_bytes` at `ryll/src/bugreport.rs:114` alone.
@@ -517,17 +522,23 @@ out of `ryll/src/bugreport.rs` unchanged. Line numbers are at
   `impl TrafficSink for TrafficBuffers`.
 
 Move the nineteen tests named for these three files in decision
-4's table. They are **not** contiguous: they are at 2,346-2,421,
-3,574-3,756 and 4,170-4,357, interleaved with tests that stay.
+4's table. They are **not** contiguous: they are at 2,355-2,430,
+3,583-3,765 and 4,179-4,366, interleaved with tests that stay.
 Take them one at a time, with the comment block above each one.
 
 Non-obvious constraints:
 
-* Fourteen `#[cfg(feature = "capture")]` attributes live in
-  these regions, including the gated `use crate::capture;` at
-  line 28. Each of the three files needs its own gated import;
-  there is nothing to inherit. Eight more are on tests you are
-  moving. Survey finding 3 lists every line number.
+* Fourteen capture-gating attributes live in these regions:
+  eleven `#[cfg(feature = "capture")]`, including the gated
+  `use crate::capture;` at line 28, and three
+  `#[cfg(not(feature = "capture"))]` fallback arms at 643, 717
+  and 736, all inside `impl TrafficBuffers` and so all bound
+  for `traffic/mod.rs`. Each of the three files needs its own
+  gated import; there is nothing to inherit. Eight more
+  positive attributes are on tests you are moving. Survey
+  finding 3 lists every line number. Dropping a negative arm
+  breaks the slim build only, so the default `make test` will
+  not notice; the slim clippy lane will.
 * `TrafficSink` comes from `shakenfist_spice_renderer::traffic`,
   and `shakenfist_spice_renderer::metrics::RuntimeMetrics` is
   used by `TrafficCaptureSummary`'s region. Each file imports
@@ -557,18 +568,18 @@ Create `ryll/src/snapshot/mod.rs` and
 `ryll/src/snapshot/keyboard.rs`, add `mod snapshot;` to
 `ryll/src/main.rs`, and move:
 
-* `mod.rs` -- lines 812 to 998: `SurfaceInfo`, `AppSnapshot`,
+* `mod.rs` -- lines 812 to 1,007: `SurfaceInfo`, `AppSnapshot`,
   `impl Default for AppSnapshot`, `UiSnapshot`, `UiState`,
   `OpenUiElement`, `UiChange`. Tests
   `test_app_snapshot_serialises` and
   `ui_snapshot_is_null_where_no_gui_keeps_it`.
-* `keyboard.rs` -- lines 999 to 1127: `KeyboardSnapshot`,
+* `keyboard.rs` -- lines 1,008 to 1,136: `KeyboardSnapshot`,
   `HeldKeyRecord`, `KeyLogEntry`, `KeyLogEvent`, `KeyOutcome`,
   `KeyModifiers`, `SentScancodes`, `impl SentScancodes`,
   `impl Serialize for SentScancodes`. Test
   `keyboard_snapshot_serialises`.
 
-Stop at line 1127. Line 1128 is `chrono_now`, which stays in
+Stop at line 1,136. Line 1,137 is `chrono_now`, which stays in
 `bugreport/` until phase 5 -- decision 2.
 
 Repoint `app/events.rs` (`SurfaceInfo`), `app/ui_state.rs`
@@ -578,9 +589,10 @@ Repoint `app/events.rs` (`SurfaceInfo`), `app/ui_state.rs`
 (`AppSnapshot`).
 
 `AppSnapshot` is the region the `honest-stats` branch also
-changes, at lines 868 to 928. If the operator has said that
-branch lands first, this step runs after a rebase and the change
-comes along with the move; if not, see the risk table.
+changed. That branch is already in this branch's base -- it was
+rebased onto it before step 3a -- so the change comes along with
+the move and needs no special handling. The line numbers above
+are the re-measured ones; see the *Execution notes*.
 
 ### Step 3d: carve the three self-contained regions
 
@@ -588,18 +600,18 @@ comes along with the move; if not, see the risk table.
 `git mv`, not a copy and delete, so rename detection is
 unambiguous. Then carve out of it:
 
-* `bugreport/metadata.rs` -- lines 1282 to 1409
+* `bugreport/metadata.rs` -- lines 1,291 to 1,418
   (`NotificationSnapshotState`, `BugReportType` and its `impl`,
-  `ReportRegion`) and 1643 to 1689 (`TriggerTimestamps`,
+  `ReportRegion`) and 1,652 to 1,698 (`TriggerTimestamps`,
   `ReportMetadata`). Two non-adjacent regions into one file.
   Tests per decision 4.
-* `bugreport/disconnect.rs` -- lines 1410 to 1642
+* `bugreport/disconnect.rs` -- lines 1,419 to 1,651
   (`PerChannelDiagnostics`, `ChannelState`, `ChannelEnd`,
   `DisconnectCause`, `impl DisconnectCause`,
   `impl PerChannelDiagnostics`). Two tests.
-* `bugreport/pedantic.rs` -- lines 1267 to 1281
+* `bugreport/pedantic.rs` -- lines 1,276 to 1,290
   (`PedanticConfig`, `PEDANTIC_REPORT_CAP`) and
-  `BugReport::register_pedantic_observer` at 2,273 to 2,336. No
+  `BugReport::register_pedantic_observer` at 2,282 to 2,345. No
   tests. The method is an inherent `impl BugReport` block in
   another module of the same crate, which Rust permits; keep it
   as `impl BugReport { ... }` in `pedantic.rs`.
@@ -624,12 +636,12 @@ Carve `bugreport/assemble.rs` and `bugreport/zip.rs` out of
 `bugreport/mod.rs`, as further `impl BugReport` blocks:
 
 * `assemble.rs` -- `new`, `assemble`, `set_window_screenshot`
-  (lines 1,731 to 1,958 at `c0aedd8`). Fourteen tests per
+  (lines 1,740 to 1,967). Fourteen tests per
   decision 4.
-* `zip.rs` -- `sanitise_for_filename` (1,169 to 1,181),
-  `write_entries` (1,959 to 2,050) and the five entry points
+* `zip.rs` -- `sanitise_for_filename` (1,178 to 1,190),
+  `write_entries` (1,968 to 2,059) and the five entry points
   `write_zip`, `write_zip_named`, `write_pedantic`,
-  `write_disconnect`, `write_notification` (2,051 to 2,272).
+  `write_disconnect`, `write_notification` (2,060 to 2,281).
   Nine tests per decision 4.
 
 `bugreport/mod.rs` is then the module docs, `BugReport` itself,
@@ -666,7 +678,7 @@ nothing needs moving.
 
 ### Step 3f: the re-export, and the sentence it made true
 
-Delete lines 33 to 44 of what is now `bugreport/mod.rs`: the
+Delete lines 34 to 41 of what is now `bugreport/mod.rs`: the
 comment, the `#[allow(unused_imports)]` and the `pub use
 shakenfist_spice_renderer::snapshots::{...}` block of fifteen
 names. Repoint the six files that reach `ChannelSnapshots`
@@ -684,7 +696,7 @@ Also in this commit:
   docs, which currently says "this module re-exports them so
   callers in `ryll/` can keep importing them from
   `crate::bugreport::*`". After this commit it does not.
-* Fix `docs/diagnostics.md:239`. It says the `ChannelSnapshots`
+* Fix `docs/diagnostics.md:255`. It says the `ChannelSnapshots`
   struct is in `ryll/src/bugreport.rs` and holds "the four
   channel snapshot `Arc<Mutex<T>>` values". It is declared at
   `shakenfist-spice-renderer/src/snapshots.rs:1016` and holds
@@ -716,7 +728,7 @@ Also in this commit:
 
 | Risk | Mitigation |
 |---|---|
-| The `honest-stats-2026-11-29` branch changes `ryll/src/bugreport.rs`, which this phase deletes | Known and measured: 2 hunks, 17 lines, +13 net, entirely inside `AppSnapshot` at lines 868 to 928, which step 3c moves to `snapshot/mod.rs`. It also touches `app/connection.rs`, `app/events.rs`, `app/ui/dialogs.rs`, `app/ui/stats_bar.rs`, `auto_snapshot.rs` and `tools/source-size-baseline`, all of which this phase edits, and `docs/diagnostics.md` at lines 14, 992 and 1004 -- nowhere near the line 239 that step 3f fixes. Back brief question 1 asks the operator which lands first. If this phase goes first, the 17 lines are re-applied by hand into `snapshot/mod.rs` and the risk is a half-hour of care, not a lost change. |
+| The `honest-stats-2026-11-29` branch changes `ryll/src/bugreport.rs`, which this phase deletes | **Resolved before step 3a.** That branch is open as [#831](https://github.com/shakenfist/ryll/pull/831) and this branch was rebased onto its head `0d59f45`, so its change arrives in the base and no hunk is re-applied by hand. Its nine net lines inside `AppSnapshot` move with step 3c, and every line number in this plan was re-measured on the rebased tree -- see the *Execution notes*. The cost carried instead is that this phase cannot merge until #831 does, and that the push is held until then. |
 | The `app-split-audit-findings` branch edits `app/trigger_snapshot.rs` and `app/ui/traffic_panel.rs`, whose `use` lines steps 3b and 3d repoint | One `use` line each, in files whose other hunks are test additions. Whichever lands second resolves a two-line conflict. Recorded rather than sequenced. |
 | `untrusted-value-sweep-phase-03-close-the-gaps` edits `shakenfist-spice-renderer/src/snapshots.rs`, which step 3f points six files at | Low: 3f adds importers of `ChannelSnapshots`, it does not change the type. Only a rename of `ChannelSnapshots` on that branch would conflict, and its scope is sanitising server-supplied text. No action. |
 | A move commit quietly changes behaviour, and `make test` stays green because the test moved with it | The function-name invariant in the *Definition of done* is the mechanical guard: it fails if any function is lost, gained or renamed anywhere in `ryll/src`. Decision 4's table is the guard for tests specifically -- the reviewer checks each destination against it rather than counting. The master plan's own review note applies: `make test` is not evidence on its own. |
@@ -738,11 +750,12 @@ Also in this commit:
   ```
   names() { git grep -hoP '^\s*(pub(\([a-z():]+\))? )?(async )?fn \K\w+' \
     $1 -- ryll/src | sort; }
-  diff <(names origin/develop) <(names HEAD)
+  diff <(names honest-stats-2026-11-29) <(names HEAD)
   ```
 
-  On `origin/develop` that extraction yields 942 names with md5
-  `30d5e402385081d8414f290060763350`. Every move is name-preserving,
+  On `honest-stats-2026-11-29`, which is this branch's base,
+  that extraction yields 947 names with md5
+  `3ef655360c7f3b765ca1cd91176c4d6b`. Every move is name-preserving,
   so any other line in the diff is a function this phase lost,
   gained or renamed by accident. This is the criterion that
   catches a test deleted during a move, which a green `make test`
@@ -755,8 +768,8 @@ Also in this commit:
   ```
 * `tools/source-size-baseline` contains no `ryll/src/bugreport.rs`
   entry and no `ryll/src/` entry that was not there before
-  (`git diff origin/develop -- tools/source-size-baseline` shows
-  one deletion and no addition), and
+  (`git diff honest-stats-2026-11-29 -- tools/source-size-baseline`
+  shows one deletion and no addition), and
   `python3 tools/source-size-ratchet.py` exits 0.
 * `grep -rc '#\[allow(clippy::too_many_arguments)\]'
   ryll/src/bugreport/` totals 5. Fewer means this phase took
@@ -792,8 +805,9 @@ Also in this commit:
 * `make lint` exits 0, printing "Slim renderer check passed",
   and includes the `-p ryll --no-default-features --all-targets`
   lane phase 2 added. `make test` reports no failures
-  workspace-wide, and the ryll binary's unit-test count is
-  unchanged from `develop`.
+  workspace-wide, and the ryll binary's unit-test count is still
+  460, the figure measured on this branch's base and recorded in
+  the *Execution notes*.
 * `pre-commit run --all-files` exits 0.
 * No `.git-blame-ignore-revs` is added, and `git blame -C -C`
   on three spot-checked moved functions -- one in
@@ -801,7 +815,7 @@ Also in this commit:
   `bugreport/zip.rs` -- attributes them to their pre-phase
   commits, not to this phase's. Name the three in the
   *Execution notes* with the commit each one blames to.
-* `git diff --name-only origin/develop` lists only:
+* `git diff --name-only honest-stats-2026-11-29` lists only:
   `ryll/src/main.rs`, `ryll/src/testsupport.rs`, the eleven new
   files, the deleted `ryll/src/bugreport.rs`, the repointed
   consumers under `ryll/src/`, `tools/source-size-baseline`,
@@ -814,17 +828,93 @@ Also in this commit:
   the footnote from finding 11, and the *Execution* table
   records phase 2 as complete with merge commit `c0aedd8`.
 
-Both diff criteria name `origin/develop` rather than `develop`
-for the reason phase 2 recorded: the primary clone keeps
-`develop` checked out, so a worktree's local branch is routinely
-several merges behind.
+The diff criteria name `honest-stats-2026-11-29` rather than
+`origin/develop` because this branch was rebased onto that one
+before step 3a, so its commits are not in `origin/develop` yet
+and diffing against it would attribute `honest-stats`' changes
+to this phase. They name neither as plain `develop` for the
+reason phase 2 recorded: the primary clone keeps `develop`
+checked out, so a worktree's local branch is routinely several
+merges behind. Once #831 is on `develop` the two baselines
+coincide and either reads the same.
+
+## Execution notes
+
+**2026-11-30 (AEDT), before step 3a. The branch was rebased onto
+`honest-stats-2026-11-29` rather than waiting for it to merge.**
+Back brief question 1 was answered at planning time as
+"`honest-stats` lands first", and that branch turned out to be
+further along than the plan recorded: it is pushed as
+`origin/honest-stats-2026-11-29` and open as
+[#831](https://github.com/shakenfist/ryll/pull/831) at head
+`0d59f45`, not "five commits on no remote". The operator chose to
+rebase this branch onto that head and implement on top rather
+than idle until #831 merges, so `honest-stats`' content still
+goes first and no hunk is re-applied by hand. The push is held
+until #831 is on `develop`. #831 is itself `BLOCKED`, on failing
+`cargo audit` and `cargo deny` checks that are advisory failures
+rather than anything that branch did, and are not this phase's
+to fix.
+
+One consequence: this branch's base is not an ancestor of
+`origin/develop`, so the three *Definition of done* criteria that
+diffed against `origin/develop` are run against
+`honest-stats-2026-11-29` instead, and the function-name baseline
+moves with them. `origin/develop` still yields exactly 942 names
+with md5 `30d5e402385081d8414f290060763350`, so the plan's figure
+survived the remote advancing from `c0aedd8` to `7c610d2`; the
+base this phase actually builds on yields **947** with md5
+`3ef655360c7f3b765ca1cd91176c4d6b`. The five extra names are
+`honest-stats`' own: `auto_snapshot_label`,
+`cap_is_reached_at_the_constant_not_one_past_it`,
+`label_shows_zips_on_disk_against_the_cap`,
+`prune_to_cap_remaining_counts_zips_from_an_earlier_run` and
+`retiring_cap_reached`.
+
+**Every line number in this plan was re-measured on the rebased
+tree, and the citations in the step plan are now the re-measured
+ones.** `honest-stats` adds nine net lines inside `AppSnapshot`,
+so `ryll/src/bugreport.rs` is 4,366 lines rather than 4,357 and
+every citation below that struct shifted by exactly +9. The
+destination table in survey finding 1 is left as measured at
+`c0aedd8` and is now a floor for `snapshot/mod.rs` by those nine
+lines; no other destination changes, and the decision 1 argument
+about `bugreport/zip.rs` is untouched by the rebase.
+
+Three citations were wrong independently of the rebase, and are
+corrected here rather than carried into a sub-agent's brief:
+
+* The 22 capture-gating attributes are **not** all
+  `#[cfg(feature = "capture")]`, as survey finding 3 said.
+  Nineteen are; the other three are
+  `#[cfg(not(feature = "capture"))]` fallback arms at 643, 717
+  and 736, all inside `impl TrafficBuffers`. This is the one that
+  mattered: a move that drops a negative arm breaks the slim
+  build while leaving `make test` green, so step 3b's brief names
+  both forms and the slim clippy lane is the check.
+* The re-export block step 3f deletes is at lines 34 to 41, not
+  33 to 44.
+* `docs/diagnostics.md`'s `ChannelSnapshots` sentence is at line
+  255, not 239. `honest-stats` added sixteen lines above it.
+
+**The baseline, measured on the rebased tree before step 3a.**
+`make test` exits 0 with 1,873 tests passed and none failed
+workspace-wide, of which the ryll binary's own unit tests are
+**460**. That 460 is the figure the *Definition of done* means by
+"the ryll binary's unit-test count is unchanged from `develop`",
+and every step reports it. `ryll/src/bugreport.rs` is 4,366 lines
+and holds 58 of those tests.
+
+**Back brief question 3 answered: yes.** This session may push
+and open the pull request once the *Definition of done* passes,
+on the same terms as phase 2.
 
 ## Back brief
 
 Three points needed the operator's answer before step 3a runs.
 The first was a genuine fork; the other two were confirmations.
-**Questions 1 and 2 are answered, on 2026-11-30 (AEDT), at
-planning time rather than at the start of implementation.** The
+**All three are answered, on 2026-11-30 (AEDT)** -- the first
+two at planning time, the third when implementation began. The
 answers are recorded inline below.
 
 1. **Which lands first, this phase or `honest-stats-2026-11-29`?**
@@ -841,14 +931,16 @@ answers are recorded inline below.
    `honest-stats` first, because it is the smaller change and
    the one that is already finished.
 
-   **Answered: `honest-stats` lands first.** So step 3a does not
-   begin until that branch is on `develop` and this branch has
-   been rebased onto it. The rebase moves the `AppSnapshot`
-   region this phase splits, so re-measure the line numbers step
-   3c cites -- 812 to 998 for `snapshot/mod.rs` -- before 3c
-   runs rather than trusting them: `honest-stats` adds 13 net
-   lines inside that span, and every line number in this plan is
-   measured at `c0aedd8`, which is before it.
+   **Answered: `honest-stats` lands first, and on 2026-11-30 the
+   operator settled how.** Rather than idling until that branch
+   merges, this branch was rebased onto its head and the phase
+   implemented on top, so `honest-stats`' content still precedes
+   the split and nothing is re-applied by hand. The push waits
+   until it is on `develop`. The rebase moved every line number
+   below `AppSnapshot` by +9 and all of them were re-measured
+   before step 3a rather than trusted -- the branch is open as
+   [#831](https://github.com/shakenfist/ryll/pull/831), and the
+   *Execution notes* record what the re-measurement changed.
 
 2. **Decision 1, accepting `bugreport/zip.rs` at about 820
    lines.** The master plan's target is "no resulting file
@@ -869,6 +961,9 @@ answers are recorded inline below.
    phase is implemented?** Phase 2's answer was yes, and the
    standing rule is that a push is not permission to open a PR.
    Asking now rather than at the end.
+
+   **Answered: yes, on 2026-11-30 (AEDT)**, on the same terms as
+   phase 2, and not before #831 is on `develop`.
 
 Everything else is settled above. No step touches a live system,
 no secret or token is needed, and the phase needs no network
