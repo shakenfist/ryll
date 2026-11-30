@@ -73,7 +73,7 @@ pub fn entry_names(path: &std::path::Path) -> Vec<String> {
 }
 
 /// The raw bytes of the entry called `name` in the zip at `path`.
-pub fn entry_bytes(path: &std::path::Path, name: &str) -> Vec<u8> {
+pub fn zip_entry_bytes(path: &std::path::Path, name: &str) -> Vec<u8> {
     let file = std::fs::File::open(path).unwrap();
     let mut archive = zip::ZipArchive::new(file).unwrap();
     let mut bytes = Vec::new();
@@ -87,5 +87,5 @@ pub fn entry_bytes(path: &std::path::Path, name: &str) -> Vec<u8> {
 
 /// The contents of the entry called `name` in the zip at `path`, as text.
 pub fn entry_text(path: &std::path::Path, name: &str) -> String {
-    String::from_utf8(entry_bytes(path, name)).unwrap()
+    String::from_utf8(zip_entry_bytes(path, name)).unwrap()
 }
