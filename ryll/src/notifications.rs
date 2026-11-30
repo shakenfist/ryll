@@ -265,7 +265,8 @@ pub fn register_gap_notification_observer(notifications: SharedNotifications) {
                 guard.push(entry);
             }
             // Lock poison is unrecoverable here; observer is best-effort,
-            // matching the --pedantic observer's stance in bugreport.rs.
+            // matching the --pedantic observer's stance in
+            // bugreport/pedantic.rs.
         },
     ));
 }

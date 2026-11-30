@@ -478,8 +478,8 @@ fn run_headless(
              See docs/multi-mode-parity.md."
         );
         // `target` here becomes `ReportMetadata::target`
-        // (bugreport.rs), which lands in a bug-report zip: pass
-        // `display_target()` rather than `config.host`, which under
+        // (bugreport/metadata.rs), which lands in a bug-report zip:
+        // pass `display_target()` rather than `config.host`, which under
         // a proxy tunnel is a signed pseudo-hostname.
         BugReport::register_pedantic_observer(
             pedantic,

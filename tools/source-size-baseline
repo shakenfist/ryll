@@ -10,7 +10,6 @@
 # pull request description why the file should grow rather than split.
 # Comments here are not preserved when the tool rewrites this file.
 
-2069 ryll/src/bugreport/mod.rs
 1795 ryll/src/capture.rs
 1703 ryll/src/config.rs
 1773 ryll/src/input_egui.rs

@@ -204,7 +204,7 @@ ring-buffer entry clones O(N atomic refcount bumps) rather than
 O(total bytes), which is what enables the notification-snapshot
 store's cheap deep-copy at fire time.
 
-The `TrafficBuffers` struct in `ryll/src/bugreport.rs` holds all six
+The `TrafficBuffers` struct in `ryll/src/traffic/mod.rs` holds all six
 per-channel `TrafficRingBuffer` instances behind `Mutex<>` and is
 shared via `Arc<TrafficBuffers>` between all channel handler tasks
 and the UI thread. This supports both bug-report export, the live
@@ -394,7 +394,7 @@ text.
 
 ## Bug Report Assembly
 
-`BugReport` in `ryll/src/bugreport.rs` assembles a self-contained zip
+`BugReport` in `ryll/src/bugreport/assemble.rs` assembles a self-contained zip
 file from the ring buffer, channel snapshots, and app state.  The
 zip contains:
 
