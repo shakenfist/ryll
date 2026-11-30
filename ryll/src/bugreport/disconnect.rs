@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use super::ChannelSnapshots;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 
 /// Per-channel diagnostic snapshot embedded in
 /// `disconnect-cause.json`. Lets a maintainer reading the zip

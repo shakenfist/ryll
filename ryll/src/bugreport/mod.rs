@@ -2,10 +2,7 @@
 //!
 //! The per-channel traffic ring buffer and the pcap budget it
 //! feeds are in `crate::traffic`.  Channel-state snapshot types
-//! live in
-//! `shakenfist_spice_renderer::snapshots`; this module re-exports
-//! them so callers in `ryll/` can keep importing them from
-//! `crate::bugreport::*`.
+//! live in `shakenfist_spice_renderer::snapshots`.
 
 use shakenfist_spice_renderer::metrics::RuntimeMetrics;
 
@@ -26,25 +23,6 @@ pub use metadata::{
     BugReportType, NotificationSnapshotState, ReportMetadata, ReportRegion, TriggerTimestamps,
 };
 pub(crate) use pedantic::PedanticConfig;
-
-// Re-export channel-state snapshot types for ryll-side callers
-// (e.g. tests in this file and consumers under `ryll/src/app/`).
-#[allow(unused_imports)]
-pub use shakenfist_spice_renderer::snapshots::{
-    ChannelSnapshots, CursorCacheEntry, CursorSnapshot, DecodeResult, DisplaySnapshot,
-    InputEventRecord, InputsSnapshot, MainSnapshot, PlaybackCodec, PlaybackSessionInfo,
-    PlaybackSnapshot, RedirectedDevice, StreamSnapshot, UsbredirSnapshot, WebdavSnapshot,
-};
-
-// ── Channel state snapshots ─────────────────────────────────
-//
-// `*Snapshot`, `CursorCacheEntry`, `InputEventRecord`, and
-// `DecodeResult` moved to `shakenfist_spice_renderer::snapshots`
-// because they describe channel state rather than bug-report
-// packaging. They are re-exported above as a transitional
-// convenience.
-
-// `ChannelSnapshots` moved to `shakenfist_spice_renderer::snapshots`.
 
 // ── Timestamp utilities ────────────────────────────────────
 

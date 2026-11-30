@@ -21,13 +21,14 @@ use std::time::Duration;
 use tracing::debug;
 
 use super::{
-    chrono_now, encode_png, encode_region_png, BugReport, BugReportType, ChannelSnapshots,
-    ReportMetadata, ReportRegion, TriggerTimestamps,
+    chrono_now, encode_png, encode_region_png, BugReport, BugReportType, ReportMetadata,
+    ReportRegion, TriggerTimestamps,
 };
 use crate::notifications::NotificationStore;
 use crate::snapshot::AppSnapshot;
 use crate::traffic::{report_pcap_budget, TrafficBuffers, REPORT_OVERHEAD_BYTES};
 use shakenfist_spice_renderer::metrics::RuntimeMetrics;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 
 impl BugReport {
     /// Assemble a bug report from the available data.

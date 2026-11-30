@@ -76,7 +76,7 @@ use tracing::{info, warn};
 use tracing_subscriber::fmt;
 use tracing_subscriber::prelude::*;
 
-use crate::bugreport::{BugReport, ChannelSnapshots, PedanticConfig};
+use crate::bugreport::{BugReport, PedanticConfig};
 use crate::capture::CaptureSession;
 use crate::config::{
     parse_share_dir, parse_virtual_disks, Args, Config, ShareDirConfig, VirtualDiskConfig,
@@ -87,6 +87,7 @@ use crate::notifications::{
 };
 use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 
 /// Process-global shutdown flag, raised by the Ctrl+C handler.
 /// Each connection-bearing entry point (`run_gui`, `run_headless`)

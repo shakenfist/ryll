@@ -7,8 +7,8 @@ use std::io::Read;
 use std::sync::Mutex;
 
 use shakenfist_spice_renderer::metrics::RuntimeMetrics;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 
-use crate::bugreport::ChannelSnapshots;
 use crate::notifications::NotificationStore;
 use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;

@@ -1,4 +1,5 @@
 use eframe::egui;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -6,7 +7,6 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use tracing::{error, info, warn};
 
 use crate::auto_snapshot::AutoSnapshotState;
-use crate::bugreport::ChannelSnapshots;
 use crate::clipboard_arboard::ArboardClipboard;
 use crate::input_egui::HeldKeys;
 use crate::notifications::NotificationSource;

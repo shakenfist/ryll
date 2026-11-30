@@ -3,10 +3,11 @@
 
 use std::sync::{Arc, Mutex};
 
-use super::{BugReport, ChannelSnapshots};
+use super::BugReport;
 use crate::notifications::SharedNotifications;
 use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 
 /// Configuration bundle passed from main.rs into the
 /// app constructors when --pedantic is enabled.

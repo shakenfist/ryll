@@ -252,8 +252,8 @@ last announced in `MAIN_INIT` or `MOUSE_MODE` (1 = server/relative,
 2 = client/absolute); compare it with `mouse_mode` in the app snapshot, as a
 mismatch means the client is sending the wrong kind of pointer message.
 
-The `ChannelSnapshots` struct in `ryll/src/bugreport.rs` holds the four
-channel snapshot `Arc<Mutex<T>>` values and is created alongside
+The `ChannelSnapshots` struct in `shakenfist-spice-renderer/src/snapshots.rs`
+holds the seven channel snapshot `Arc<Mutex<T>>` values and is created alongside
 `TrafficBuffers` in `run_connection()`. The `AppSnapshot` is
 maintained separately by the `RyllApp` event loop.
 
