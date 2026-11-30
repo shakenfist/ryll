@@ -192,13 +192,25 @@ rendered alongside the traffic viewer panel (both use `egui::Panel::right`
 with different IDs).
 
 **State tracking on `UsbPanel`** (`ryll/src/app/ui/usb_panel.rs`, held by
-`RyllApp`):
+`RyllApp`). The open flag, the command sender, the channel-ready flag,
+the elapsed timer and the error pair live in a shared
+`ChannelPanel` (`ryll/src/app/ui/channel_panel.rs`) that the
+shared-folders panel uses too, along with the rules about which of them
+a new session clears and which a channel drop leaves alone; the rest is
+the redirection itself:
 
-- `tx` — mpsc sender to the UsbredirChannel, created in `RyllApp::new()`
-  and threaded through `run_connection()`; installed on the panel by
-  `UsbPanel::reset_for_session`. Mirrors the `input_tx` pattern.
-- `channel_ready` — set when `UsbChannelReady` event arrives, cleared on
-  usbredir channel disconnect.
+- `channel.tx` — mpsc sender to the UsbredirChannel, created in
+  `RyllApp::new()` and threaded through `run_connection()`; installed on
+  the panel by `UsbPanel::reset_for_session`. Mirrors the `input_tx`
+  pattern.
+- `channel.channel_ready` — set when `UsbChannelReady` event arrives,
+  cleared on usbredir channel disconnect.
+- `channel.error_message` / `channel.error_time` — the error on screen
+  and when it was recorded, so it clears itself after
+  `channel_panel::ERROR_DISPLAY` (ten seconds). A channel drop keeps
+  them, because they are the best account of why it dropped; a new
+  session clears them, because a new guest never had the old guest's
+  failure.
 - `connecting` / `disconnecting` — operation in progress flags, cleared
   on success/failure events.
 - `connected_source` — the `DeviceSource` the channel reported with
@@ -212,7 +224,8 @@ with different IDs).
 - `device_description` — the human-readable name that came with the same
   event, set and cleared with `connected_source`. It is shown to the
   reader (panel row, status bar, bug report) and never compared.
-- `connected_at` — timestamp for the elapsed connection timer.
+- `channel.connected_at` — timestamp for the elapsed connection timer,
+  rendered by `ChannelPanel::attached_for`.
 - `available_devices` — enumerated device list, refreshed on panel open
   and via Refresh button.
 - `virtual_disks` — session-scoped virtual disk paths from CLI flags and
