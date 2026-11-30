@@ -15,9 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::{mpsc, oneshot, Notify};
 use tracing::{error, info};
 
-use crate::bugreport::{
-    AppSnapshot, BugReport, BugReportType, ChannelSnapshots, PedanticConfig, TrafficBuffers,
-};
+use crate::bugreport::{AppSnapshot, BugReport, BugReportType, ChannelSnapshots, PedanticConfig};
 use crate::capture::CaptureSession;
 use crate::config::{Config, ShareDirConfig, VirtualDiskConfig};
 use crate::display_gui::TextureCache;
@@ -28,6 +26,7 @@ use crate::notifications::{
 };
 use crate::reconnect_policy::MAX_RECONNECT_ATTEMPTS;
 use crate::settings;
+use crate::traffic::TrafficBuffers;
 use shakenfist_spice_protocol::link::H264Offer;
 use shakenfist_spice_protocol::NotifySeverity;
 use shakenfist_spice_renderer::channels::{DisplaySize, VolumeControl};

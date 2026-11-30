@@ -13,6 +13,7 @@ mod reconnect_policy;
 mod streaming_state;
 #[cfg(test)]
 mod testsupport;
+mod traffic;
 mod web;
 #[cfg(not(feature = "capture"))]
 mod capture {
@@ -74,7 +75,7 @@ use tracing::{info, warn};
 use tracing_subscriber::fmt;
 use tracing_subscriber::prelude::*;
 
-use crate::bugreport::{AppSnapshot, BugReport, ChannelSnapshots, PedanticConfig, TrafficBuffers};
+use crate::bugreport::{AppSnapshot, BugReport, ChannelSnapshots, PedanticConfig};
 use crate::capture::CaptureSession;
 use crate::config::{
     parse_share_dir, parse_virtual_disks, Args, Config, ShareDirConfig, VirtualDiskConfig,
@@ -83,6 +84,7 @@ use crate::notifications::{
     register_gap_notification_observer, NotificationStore, NotificationStoreSink,
     SharedNotifications,
 };
+use crate::traffic::TrafficBuffers;
 
 /// Process-global shutdown flag, raised by the Ctrl+C handler.
 /// Each connection-bearing entry point (`run_gui`, `run_headless`)

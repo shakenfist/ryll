@@ -4,10 +4,10 @@ use std::time::{Duration, Instant};
 use tracing::{debug, error, info, warn};
 
 use crate::bugreport::{
-    BugReport, BugReportType, NotificationSnapshotState, ReportRegion, TrafficBuffers,
-    TriggerTimestamps,
+    BugReport, BugReportType, NotificationSnapshotState, ReportRegion, TriggerTimestamps,
 };
 use crate::notifications::NotificationSource;
+use crate::traffic::TrafficBuffers;
 use shakenfist_spice_protocol::{ChannelType, NotifySeverity};
 use shakenfist_spice_renderer::metrics::RuntimeMetrics;
 
@@ -519,12 +519,12 @@ impl RyllApp {
     /// one over. Say so, rather than leave the user to find out when
     /// the upload fails.
     fn warn_if_too_big_to_attach(&mut self, path: &std::path::Path) {
-        if let Some(size) = crate::bugreport::oversized_for_attachment(path) {
+        if let Some(size) = crate::traffic::oversized_for_attachment(path) {
             let msg = format!(
                 "Bug report is {:.1} MB, over GitHub's {} MB attachment limit; \
                  share it another way, or attach only the files inside it",
                 size as f64 / 1e6,
-                crate::bugreport::GITHUB_ATTACHMENT_LIMIT_BYTES / 1_000_000
+                crate::traffic::GITHUB_ATTACHMENT_LIMIT_BYTES / 1_000_000
             );
             warn!("app: {}", msg);
             self.push_notification(NotifySeverity::Warn, NotificationSource::BugReport, msg);
