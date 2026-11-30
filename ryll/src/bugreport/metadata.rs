@@ -1,6 +1,16 @@
 //! Metadata types for bug reports: what kind of report it is, what was
 //! captured at trigger time, and the `metadata.json` document embedded in
 //! every report.
+//!
+//! Every `BugReportType` variant and both `NotificationSnapshotState`
+//! variants are constructed either under `app/` or by the ZIP writers
+//! those callers reach, all of which are gated behind the `gui` feature.
+//! A `--no-default-features` build therefore compiles the enums without
+//! constructing them.  Suppress that at the module level only on slim
+//! builds so the code stays compiled (and therefore type-checked)
+//! without poisoning `-D warnings`.
+
+#![cfg_attr(not(feature = "gui"), allow(dead_code))]
 
 use serde::Serialize;
 
