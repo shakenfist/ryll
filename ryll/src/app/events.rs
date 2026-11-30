@@ -2,8 +2,8 @@ use std::time::Instant;
 use tokio::sync::oneshot;
 use tracing::{debug, error, info, warn};
 
-use crate::bugreport::SurfaceInfo;
 use crate::notifications::{NotificationEntry, NotificationSource};
+use crate::snapshot::SurfaceInfo;
 use shakenfist_spice_protocol::{ChannelType, NotifySeverity, MOUSE_MODE_SERVER};
 use shakenfist_spice_renderer::channels::{DisconnectReason, PasteFailureKind};
 use shakenfist_spice_renderer::{ChannelEvent, DrawOutcome};

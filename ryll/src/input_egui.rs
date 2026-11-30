@@ -15,7 +15,7 @@ use shakenfist_spice_renderer::channels::inputs::{
 };
 use shakenfist_spice_renderer::channels::InputEvent;
 
-use crate::bugreport::{
+use crate::snapshot::{
     HeldKeyRecord, KeyLogEntry, KeyLogEvent, KeyModifiers, KeyOutcome, KeyboardSnapshot,
     SentScancodes,
 };

@@ -9,6 +9,7 @@ mod notifications;
 #[cfg(feature = "rdp")]
 mod rdp;
 mod reconnect_policy;
+mod snapshot;
 #[cfg(feature = "gui")]
 mod streaming_state;
 #[cfg(test)]
@@ -75,7 +76,7 @@ use tracing::{info, warn};
 use tracing_subscriber::fmt;
 use tracing_subscriber::prelude::*;
 
-use crate::bugreport::{AppSnapshot, BugReport, ChannelSnapshots, PedanticConfig};
+use crate::bugreport::{BugReport, ChannelSnapshots, PedanticConfig};
 use crate::capture::CaptureSession;
 use crate::config::{
     parse_share_dir, parse_virtual_disks, Args, Config, ShareDirConfig, VirtualDiskConfig,
@@ -84,6 +85,7 @@ use crate::notifications::{
     register_gap_notification_observer, NotificationStore, NotificationStoreSink,
     SharedNotifications,
 };
+use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;
 
 /// Process-global shutdown flag, raised by the Ctrl+C handler.

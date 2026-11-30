@@ -25,8 +25,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tracing::{debug, info, warn};
 
-use crate::bugreport::{AppSnapshot, BugReport, BugReportType, ChannelSnapshots};
+use crate::bugreport::{BugReport, BugReportType, ChannelSnapshots};
 use crate::notifications::{NotificationEntry, NotificationSource, SharedNotifications};
+use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;
 use shakenfist_spice_protocol::NotifySeverity;
 

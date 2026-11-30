@@ -39,7 +39,7 @@ use shakenfist_spice_renderer::{
 use tokio::sync::{mpsc, watch, Notify};
 use tracing::{info, warn};
 
-use crate::bugreport::{AppSnapshot, BugReport, ChannelSnapshots, PedanticConfig};
+use crate::bugreport::{BugReport, ChannelSnapshots, PedanticConfig};
 use crate::capture::CaptureSession;
 use crate::config::{Args, Config, RdpSecurityMode, ShareDirConfig, VirtualDiskConfig};
 use crate::notifications::{
@@ -48,6 +48,7 @@ use crate::notifications::{
 use crate::reconnect_policy::{
     next_step, GiveUp, ReconnectPolicy, RetryDecision, TicketBlock, MAX_RECONNECT_ATTEMPTS,
 };
+use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;
 use crate::{mib_to_usize_bytes, settings, shutdown_to_cancel_bridge, SHUTDOWN_REQUESTED};
 
