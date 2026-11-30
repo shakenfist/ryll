@@ -892,8 +892,18 @@ Also in this commit:
 * `docs/diagnostics.md` names
   `shakenfist-spice-renderer/src/snapshots.rs` as
   `ChannelSnapshots`'s home and says seven, and
-  `git grep -c 'ChannelSnapshots.*ryll/src/bugreport' -- docs/`
-  is 0.
+  `git grep -c 'ChannelSnapshots.*ryll/src/bugreport' -- docs/
+  ':!docs/plans'` is 0.
+
+  The exclusion is not a loophole. Unscoped, that grep matches
+  **its own text in this criterion**, so it could never return 0
+  however much documentation was fixed; it also matches the
+  passage in step 3f's section that quotes the wrong sentence in
+  order to correct it, and a line in the completed
+  `PLAN-stream-caps-and-flap-phase-04-channel-diagnostics.md`,
+  which is a historical record of what was true in 2026 and is
+  not ours to rewrite. What the criterion is for is live
+  documentation, which is `docs/` outside `docs/plans/`.
 * `make lint` exits 0, printing "Slim renderer check passed",
   and includes the `-p ryll --no-default-features --all-targets`
   lane phase 2 added. `make test` reports no failures
@@ -911,9 +921,30 @@ Also in this commit:
   `ryll/src/main.rs`, `ryll/src/testsupport.rs`, the eleven new
   files, the deleted `ryll/src/bugreport.rs`, the repointed
   consumers under `ryll/src/`, `tools/source-size-baseline`,
-  `ARCHITECTURE.md`, `docs/diagnostics.md`, and files under
-  `docs/plans/`. No `Cargo.toml`, no `Cargo.lock`, no
-  `Makefile`, nothing under `shakenfist-spice-*`.
+  `ARCHITECTURE.md`, and these five documentation files --
+  `docs/diagnostics.md`, `docs/channel-diagnostics-audit.md`,
+  `docs/multi-mode-parity.md`, `docs/rendering-pipeline.md` --
+  plus files under `docs/plans/`. No `Cargo.toml`, no
+  `Cargo.lock`, no `Makefile`, nothing under
+  `shakenfist-spice-*`.
+
+  The last three of those documentation files, and
+  `ryll/src/notifications.rs` among the consumers, were not in
+  this list as first written. Step 3g swept for every mention of
+  `ryll/src/bugreport.rs` outside `docs/plans/` and found nine,
+  where the plan had accounted for two. A phase that deletes a
+  file should not leave the repository documenting it, and
+  `docs/channel-diagnostics-audit.md`'s is forward-looking
+  guidance that would send its next reader to a path that no
+  longer exists. The list was drawn from the same survey that did
+  not look for these, so it is widened rather than used to
+  justify leaving them. Three mentions are deliberately left:
+  `shakenfist-spice-renderer/tests/snapshots.rs` says the types
+  "moved here from `ryll/src/bugreport.rs`", which is accurate
+  history; and `docs/design-decisions.md`'s
+  `bugreport::DisconnectCause` and `docs/rendering-pipeline.md`'s
+  `bugreport::filename_timestamp` are both still correct, since
+  those names are still reached at `crate::bugreport`.
 * The master plan's mission point 4, target layout and phase 3
   section are corrected per decision 7, phase 1's consumer table
   gains `testsupport.rs`, phase 2's entry-list criterion gains
@@ -1234,6 +1265,43 @@ ambiguity only because production `zip.rs` imports with an
 explicit `use super::{...}`: a `use super::*` there would make
 `zip::CompressionMethod` ambiguous. Worth knowing before anyone
 tidies that header.
+
+**Step 3f repointed ten consumers, not the six this plan said.**
+The final count, measured on the tree: `app/connection.rs`,
+`app/mod.rs`, `auto_snapshot.rs`, `main.rs`, `rdp.rs` and
+`testsupport.rs` outside `bugreport/`, and
+`bugreport/{assemble,disconnect,pedantic,zip}.rs` inside it. The
+four inside were all created by steps 3d and 3e, each reaching
+the type as `super::ChannelSnapshots` through the very block 3f
+deletes -- so the number grew twice while the phase ran. Two of
+them, in `assemble.rs` and `zip.rs`, name it on a *continuation*
+line of a braced `use super::{...}`, which a grep for
+`use.*ChannelSnapshots` does not find; they were missed on a
+first pass here and caught on a second. None of the ten merged
+into an existing import, because no file already imported from
+`shakenfist_spice_renderer::snapshots`; each took a new line.
+Survey finding 6 held up: of the fifteen names in the block,
+`ChannelSnapshots` really is the only one reached through it.
+`streaming_state.rs` uses `DisplaySnapshot` and `StreamSnapshot`
+but imports them from the renderer directly, and was not touched.
+
+**The deletion also took two comments that would have been left
+saying something false.** The banner paragraph at what was
+`mod.rs:41` ended "They are re-exported above as a transitional
+convenience", and after the deletion there is nothing above; the
+single line below it recorded the same move again. Both are gone,
+and the module doc's own sentence -- "Channel-state snapshot
+types live in `shakenfist_spice_renderer::snapshots`" -- is now
+the one place that states it. `docs/diagnostics.md` names the
+renderer file with no line number, because the
+no-source-line-numbers hook excludes only `docs/plans/`.
+
+**Two definition-of-done criteria that this step is what
+satisfies now read 0:** no
+`pub use shakenfist_spice_renderer::snapshots` anywhere in
+`ryll/src`, and no unconditional `#[allow(unused_imports)]` under
+`ryll/src/bugreport/`. The third, the `docs/` grep, needed its
+scope corrected above before it could ever pass.
 
 **Back brief question 3 answered: yes.** This session may push
 and open the pull request once the *Definition of done* passes,
