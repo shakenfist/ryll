@@ -121,7 +121,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Must stay directly after checkout; see the action for why.
       - uses: ./.github/actions/cargo-cache
@@ -133,7 +133,7 @@ jobs:
         run: make release
 
       - name: Upload binary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ryll-x86_64-unknown-linux-gnu-${{ env.SHORT_SHA }}
           path: target/release/ryll
@@ -159,11 +159,11 @@ jobs:
       # macOS and Windows.
       CMAKE_POLICY_VERSION_MINIMUM: '3.5'
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: manual-build-${{ matrix.target }}
 
@@ -193,7 +193,7 @@ jobs:
       # it to wherever they need.
       - name: Upload binary (Linux/macOS)
         if: runner.os != 'Windows'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ryll-${{ matrix.target }}-${{ env.SHORT_SHA }}
           path: target/release/ryll
@@ -211,7 +211,7 @@ jobs:
 
       - name: Upload binary (Windows)
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ryll-${{ matrix.target }}-${{ env.SHORT_SHA }}
           path: target/release/ryll-*.zip
@@ -232,7 +232,7 @@ jobs:
       matrix:
         include: ${{ fromJson(needs.resolve-matrix.outputs.wheels) }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Get short sha
         run: echo "SHORT_SHA=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
@@ -241,7 +241,7 @@ jobs:
         run: tools/build-ryll-wheel.sh ${{ matrix.arch }}
 
       - name: Upload ryll wheel artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ryll-wheel-${{ matrix.arch }}-${{ env.SHORT_SHA }}
           path: target/wheels/*.whl
