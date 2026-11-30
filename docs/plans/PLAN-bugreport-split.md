@@ -300,7 +300,7 @@ gains none.
 Line counts are the measured regions above plus the test groups
 they own; they are estimates for review, not a specification.
 Phase 3's survey measured them against the file as phase 2 left
-it and found the code column good to within seven lines on nine
+it and found the code column good to within seven lines on ten
 of eleven rows, and the test column wrong in two places that
 matter: `bugreport/zip.rs` carries 470 lines of test rather than
 ~260, because phase 2's characterisation tests and both its
@@ -313,6 +313,14 @@ carries 51 rather than ~160. The row for
 crate level, as `ryll/src/testsupport.rs`, so the split produces
 eleven files rather than twelve. The measured table is in
 `PLAN-bugreport-split-phase-03-modules.md`.
+
+Phase 3's execution corrected one of its own survey's
+measurements: `bugreport/assemble.rs`'s code is 231 lines, not
+the 186 the survey recorded, so the finished file is 836 rather
+than the 747 it predicted. The `~230` estimate in the table
+below was right all along, and the phase's file-size criterion
+had to be corrected because it was derived from the survey's
+figure instead.
 
 | File | Code | Tests |
 |---|---:|---:|
