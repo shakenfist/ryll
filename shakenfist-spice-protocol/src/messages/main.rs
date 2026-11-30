@@ -413,6 +413,53 @@ mod tests {
         assert!(!channels_list_of(ChannelsList::MAX_CHANNEL_ENTRIES + 1).linkable());
     }
 
+    /// The cap also has to sit above a real session, and the test above
+    /// cannot say so: it names the constant symbolically, which is what
+    /// pins the comparison but leaves the number itself free to shrink
+    /// below a list a guest actually sends. So build that list.
+    #[test]
+    fn a_real_multi_head_guest_list_is_linkable() {
+        use crate::constants::ChannelType;
+
+        // Eight heads: twice the four-monitor guest the link planner is
+        // documented against, and the largest desktop configuration
+        // worth treating as ordinary rather than hostile. A cap that
+        // admits this admits every real session with margin to spare.
+        const HEADS: u8 = 8;
+
+        let mut channels = vec![ChannelEntry {
+            channel_type: ChannelType::Main as u8,
+            channel_id: 0,
+        }];
+        for head in 0..HEADS {
+            for channel_type in [ChannelType::Display, ChannelType::Cursor] {
+                channels.push(ChannelEntry {
+                    channel_type: channel_type as u8,
+                    channel_id: head,
+                });
+            }
+        }
+        // One each of the channels a server lists once per session.
+        for channel_type in [
+            ChannelType::Inputs,
+            ChannelType::Playback,
+            ChannelType::Usbredir,
+            ChannelType::Webdav,
+        ] {
+            channels.push(ChannelEntry {
+                channel_type: channel_type as u8,
+                channel_id: 0,
+            });
+        }
+
+        let list = ChannelsList { channels };
+        assert!(
+            list.linkable(),
+            "an {HEADS}-head guest lists {} channels and the cap must admit it",
+            list.channels.len()
+        );
+    }
+
     // --- MainMouseMode tests ---
 
     #[test]

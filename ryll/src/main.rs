@@ -1454,6 +1454,31 @@ mod tests {
         );
     }
 
+    /// The crates `--verbose` is expected to turn up, written out here
+    /// on purpose. The test below iterates the constant, so it cannot
+    /// notice a *removal* -- dropping an entry drops its assertion with
+    /// it -- and the check has to compare against a list that lives in
+    /// the test, where deleting an entry from the constant leaves this
+    /// copy behind to fail.
+    #[test]
+    fn ryll_log_targets_are_the_workspace_crates() {
+        // Sorted, so the order of neither list is load-bearing.
+        let mut want = [
+            "ryll",
+            "shakenfist_spice_compression",
+            "shakenfist_spice_protocol",
+            "shakenfist_spice_rdp",
+            "shakenfist_spice_renderer",
+            "shakenfist_spice_usbredir",
+            "shakenfist_spice_webrtc",
+        ]
+        .to_vec();
+        want.sort_unstable();
+        let mut got = RYLL_LOG_TARGETS.to_vec();
+        got.sort_unstable();
+        assert_eq!(got, want);
+    }
+
     #[test]
     fn verbose_puts_every_ryll_target_at_debug() {
         let directive = log_directive(true, None).directive;

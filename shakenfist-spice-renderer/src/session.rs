@@ -1598,6 +1598,35 @@ mod tests {
         assert_eq!(opened(&plan), list);
     }
 
+    /// The cap also has to sit above a real guest, and the test above
+    /// cannot say so: it names `MAX_HEADS` itself, which is what pins
+    /// where the cap bites but leaves the number free to shrink below a
+    /// configuration someone runs. So link a real guest's list in full.
+    #[test]
+    fn a_real_multi_head_guest_links_every_display_and_cursor() {
+        // Eight heads: twice the four-monitor guest this planner is
+        // documented against, and the largest desktop configuration
+        // worth treating as ordinary rather than hostile. A cap that
+        // admits this admits every real session with margin to spare.
+        const HEADS: u8 = 8;
+
+        let list: Vec<(ChannelType, u8)> = (0..HEADS)
+            .flat_map(|head| [(ChannelType::Display, head), (ChannelType::Cursor, head)])
+            .collect();
+        let plan = plan_channel_links(&list, &PlaybackOutput::Local);
+        assert_eq!(
+            opened(&plan),
+            list,
+            "an {HEADS}-head guest's displays and cursors must all link"
+        );
+        assert!(
+            !plan
+                .iter()
+                .any(|&(_, _, link)| link == ChannelLink::Skip("too many heads")),
+            "{plan:?}"
+        );
+    }
+
     /// More than one playback channel is meaningless — there is one
     /// audio output — so the second is skipped like a second inputs
     /// channel, in a build with or without `audio`.
