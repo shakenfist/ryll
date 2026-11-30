@@ -178,6 +178,12 @@ pub struct WebState {
     /// time. See #314 for the fix: read `video_negotiated()` once and
     /// pass a plain `bool` into the relay.
     pub no_video_codec: Arc<AtomicBool>,
+    /// Whether a `POST /offer` is between retiring the previous viewer
+    /// and installing its replacement. Held by `post_offer`'s
+    /// `OfferInFlight` guard, which refuses a second concurrent offer
+    /// so that a slow gather cannot put twenty of them in flight at
+    /// once, each with a bridge and an encoder restart of its own.
+    pub offer_in_flight: AtomicBool,
 }
 
 impl WebState {
@@ -268,6 +274,7 @@ impl WebState {
             last_offer_at: std::sync::Mutex::new(Instant::now() - Duration::from_secs(60)),
             mouse_mode,
             no_video_codec: Arc::new(AtomicBool::new(false)),
+            offer_in_flight: AtomicBool::new(false),
         }
     }
 }

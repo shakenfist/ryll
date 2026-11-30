@@ -128,6 +128,30 @@ into the binary so there is no directory to ship beside it.
   webrtc-rs 0.20 dropping one detaches the driver rather than
   stopping it, and a client posting malformed SDP in a loop would
   otherwise accumulate sockets and tasks.
+- **One offer at a time.** A second offer arriving while one is
+  between retiring the previous viewer and installing its
+  replacement is answered with 409, not queued. The rate limit
+  bounds how often an offer may *start*, and gathering may take up
+  to `GATHER_TIMEOUT` (20 s), so without this twenty requests could
+  be in flight at once, each holding a bridge and restarting the
+  encoder in turn; it is also what stops two overlapping offers both
+  reaching the install step, where the later one to finish would
+  replace a bridge the other had just installed without closing it.
+  One viewer is the design, so there is nothing a second concurrent
+  offer could be right about. A browser that retries while a gather
+  is wedged waits for it to give up.
+- **The offer is parsed before anything is retired.** Replacing the
+  viewer is the handler's first act and the SDP exchange is its
+  sixth, so the part of accepting an offer that needs nothing but the
+  text — is it a session description at all? — is hoisted ahead of
+  both and answered with 400. Without it any request that got past
+  the token, including `{"type": "offer", "sdp": "v=0"}`, ended the
+  attached viewer's session, and one such request per second kept it
+  down. It is the parse alone: an offer that parses can still be
+  refused at the SDP exchange for having no media section this bridge
+  can answer, and that still costs the previous viewer its session,
+  because deciding it needs a peer connection and building one needs
+  the encoder the restart step provides.
 - **Plain HTTP by default.** The browser only *receives* media, and
   `RTCPeerConnection`, keyboard and pointer events all work in
   non-secure contexts, so the default needs no certificate. The cost

@@ -17,7 +17,7 @@
 //! encoder lock while constructing a new bridge is safe — the
 //! bridge constructor does not take any state lock.
 
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,9 @@ use shakenfist_spice_renderer::{
     even_dimensions, EncodedFrame, EncoderControl, EncoderTask, H264Encoder, RealFrameSource,
     SurfaceMirror,
 };
-use shakenfist_spice_webrtc::{GatheringTimeout, WebrtcBridge, WebrtcBridgeConfig};
+use shakenfist_spice_webrtc::{
+    validate_offer_sdp, GatheringTimeout, WebrtcBridge, WebrtcBridgeConfig,
+};
 use tokio::sync::{mpsc, Mutex};
 use tokio::task::JoinHandle;
 use tracing::{debug, info, warn};
@@ -308,6 +310,40 @@ async fn abandon_offer(state: &WebState, offer: u64, bridge: Option<WebrtcBridge
     }
 }
 
+/// Held by the `POST /offer` request that is between step 1 and step
+/// 7, so a second offer is refused rather than run alongside it.
+///
+/// Without it `GATHER_TIMEOUT` and the one-per-second cooldown between
+/// them put twenty requests in flight at once when gathering is slow,
+/// each holding a `WebrtcBridge` -- a UDP socket per interface, a
+/// control-DC pump, an input relay -- and each restarting the encoder
+/// in turn. Encoder ownership keeps that correct, and this bounds its
+/// size at one. Web mode serves one viewer by design, so a second
+/// concurrent offer has nothing to be right about.
+///
+/// The release is a destructor rather than a line at each exit: the
+/// handler returns early from a dozen places, and its future is
+/// dropped outright when the browser disconnects mid-offer, which no
+/// amount of care at the exits would cover.
+struct OfferInFlight<'a> {
+    flag: &'a AtomicBool,
+}
+
+impl<'a> OfferInFlight<'a> {
+    /// Take the slot, or `None` if another offer holds it.
+    fn acquire(flag: &'a AtomicBool) -> Option<Self> {
+        flag.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| OfferInFlight { flag })
+    }
+}
+
+impl Drop for OfferInFlight<'_> {
+    fn drop(&mut self) {
+        self.flag.store(false, Ordering::SeqCst);
+    }
+}
+
 /// `POST /offer` handler.
 ///
 /// Steps:
@@ -328,6 +364,23 @@ async fn abandon_offer(state: &WebState, offer: u64, bridge: Option<WebrtcBridge
 ///    that installed it.
 /// 8. Return JSON answer.
 ///
+/// Three gates run before step 1, and none of them touches anything
+/// the attached viewer is using: one offer at a time, at most one per
+/// second, and the offer has to be a session description. The third is
+/// there because step 1 retires the live viewer and step 6 is the
+/// first thing that looks at the SDP, so before it existed any request
+/// that reached this handler -- `{\"type\": \"offer\", \"sdp\":
+/// \"v=0\"}` included -- ended the attached viewer's session, and one
+/// such request per second kept it down.
+///
+/// It is the parse alone. An offer that parses can still be refused at
+/// step 6 for having no media section this bridge can answer, and that
+/// still costs the previous viewer its session, because deciding it
+/// needs a peer connection and building one needs the encoder that
+/// step 3 restarts. Validating it fully would mean building the new
+/// session before retiring the old one, which is the encoder-ownership
+/// redesign #811 describes rather than a reordering.
+///
 /// Any failure after step 3 goes through `abandon_offer`. A failure
 /// at step 3 has nothing of its own to undo — a restart that fails
 /// records no owner — and step 2 has already retired the old viewer.
@@ -335,6 +388,21 @@ pub async fn post_offer(
     State(state): State<Arc<WebState>>,
     Json(offer): Json<OfferReq>,
 ) -> Result<Json<OfferRes>, (StatusCode, String)> {
+    // One offer at a time. Checked before the cooldown below so a
+    // refusal here does not move the cooldown window: this request
+    // has not restarted the encoder, which is what the cooldown is
+    // rationing.
+    let _in_flight = match OfferInFlight::acquire(&state.offer_in_flight) {
+        Some(guard) => guard,
+        None => {
+            debug!("web: /offer refused; another offer is already being answered");
+            return Err((
+                StatusCode::CONFLICT,
+                "Another offer is already being answered".to_string(),
+            ));
+        }
+    };
+
     // Rate limit: at most one accepted offer per second. Uses a
     // std::sync::Mutex because the lock hold time is microseconds
     // and no .await is held while locked.
@@ -373,6 +441,17 @@ pub async fn post_offer(
         offer.req_type,
         offer.sdp.len()
     );
+
+    // Is it a session description at all? The last question that can
+    // be answered without touching the attached viewer, and so the
+    // last one asked before step 1 takes it away.
+    if let Err(e) = validate_offer_sdp(&offer.sdp) {
+        debug!(
+            "web: /offer {} refused before anything was retired: {:#}",
+            my_offer, e
+        );
+        return Err((StatusCode::BAD_REQUEST, format!("offer: {e:#}")));
+    }
 
     // Step 1+2: retire any existing bridge, and everything it was
     // driving. The installed offer is read under the slot lock so it
@@ -580,6 +659,13 @@ mod tests {
     use axum::http::{header, Method, Request as HttpRequest, StatusCode};
     use shakenfist_spice_webrtc::test_client::TestPeer;
     use tower::ServiceExt;
+
+    /// A complete session description (RFC 8866 §5's mandatory lines)
+    /// with no media sections. It parses, so it gets past the handler's
+    /// up-front check and fails in `accept_offer`, which is the path
+    /// the failure tests need. `"v=0\r\n"` no longer reaches that far:
+    /// the handler refuses it before retiring anything (#811).
+    const MEDIA_LESS_OFFER: &str = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
 
     /// Helper struct that mirrors [`OfferRes`] for
     /// deserialisation in tests. [`OfferRes`] only derives
@@ -931,14 +1017,14 @@ mod tests {
         seed_primary_surface(&state).await;
         let _opus_rx = install_opus_sender(&state);
 
-        // "v=0" alone is a syntactically valid start and a useless
-        // session description: the bridge gets past JSON decoding and
-        // fails in `accept_offer`, which is the path under test.
+        // A session description with no media sections gets past JSON
+        // decoding and the up-front parse, and fails in `accept_offer`,
+        // which is the path under test.
         let res = post_offer(
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: "v=0\r\n".to_string(),
+                sdp: MEDIA_LESS_OFFER.to_string(),
             }),
         )
         .await;
@@ -1145,7 +1231,7 @@ mod tests {
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: "v=0\r\n".to_string(),
+                sdp: MEDIA_LESS_OFFER.to_string(),
             }),
         )
         .await;
@@ -1167,6 +1253,164 @@ mod tests {
         assert!(
             state.active_opus_tx.lock().expect("opus slot").is_none(),
             "the previous viewer's audio sender is still installed"
+        );
+    }
+
+    /// An attached viewer, in the state the end of a successful offer
+    /// leaves behind.
+    ///
+    /// Every field but `offer` and `enc_control` is a receiver whose
+    /// sender the state now holds: dropping one would close a channel
+    /// and make the viewer look stopped, which is the very thing these
+    /// tests assert about.
+    struct AttachedViewer {
+        /// The offer number recorded as the installed one.
+        offer: u64,
+        /// The encoder's control channel, which `pipeline_running`
+        /// reads to tell whether the pipeline is still this viewer's.
+        enc_control: mpsc::Sender<EncoderControl>,
+        _frame_rx: mpsc::Receiver<EncodedFrame>,
+        _opus_rx: mpsc::Receiver<(Vec<u8>, u32)>,
+        _bridge_enc_rx: mpsc::Receiver<EncoderControl>,
+    }
+
+    /// Install a viewer: an encoder it owns, an audio sender, and a
+    /// bridge in the slot, as steps 3 to 7 leave them.
+    async fn install_a_viewer(state: &WebState) -> AttachedViewer {
+        let offer = state.offer_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+        let (frame_rx, enc_control) = state
+            .encoder
+            .lock()
+            .await
+            .restart(&state.surface_mirror, offer)
+            .await
+            .expect("restart for the installed viewer");
+        let opus_rx = install_opus_sender(state);
+        let (bridge_enc_tx, bridge_enc_rx) = mpsc::channel::<EncoderControl>(4);
+        let bridge = WebrtcBridge::new(WebrtcBridgeConfig::for_tests(bridge_enc_tx))
+            .await
+            .expect("bridge for the installed viewer");
+        {
+            let mut slot = state.bridge_slot.lock().await;
+            *slot = Some(bridge);
+            state.installed_offer.store(offer, Ordering::SeqCst);
+            state.bridge_generation.fetch_add(1, Ordering::SeqCst);
+        }
+        AttachedViewer {
+            offer,
+            enc_control,
+            _frame_rx: frame_rx,
+            _opus_rx: opus_rx,
+            _bridge_enc_rx: bridge_enc_rx,
+        }
+    }
+
+    /// An offer that is not a session description must leave the
+    /// attached viewer attached.
+    ///
+    /// The handler used to close the installed bridge and stop its
+    /// encoder and audio pump as its first act, and look at the SDP
+    /// sixth. So `{"type": "offer", "sdp": "v=0\r\n"}` ended the
+    /// attached viewer's session, and one such request per second --
+    /// all the cooldown allows -- from anyone holding the page token
+    /// kept it down, restarting the encoder each time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_unparseable_offer_leaves_the_attached_viewer_alone() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let state = Arc::new(WebState::new());
+        seed_primary_surface(&state).await;
+        let viewer = install_a_viewer(&state).await;
+
+        let res = post_offer(
+            State(Arc::clone(&state)),
+            Json(OfferReq {
+                req_type: "offer".to_string(),
+                sdp: "v=0\r\n".to_string(),
+            }),
+        )
+        .await;
+        match res {
+            Ok(_) => panic!("an offer that is not a session description should be refused"),
+            Err((status, msg)) => assert_eq!(status, StatusCode::BAD_REQUEST, "{}", msg),
+        }
+
+        assert!(
+            state.bridge_slot.lock().await.is_some(),
+            "the attached viewer's bridge was closed for an offer that was never usable"
+        );
+        assert_eq!(
+            state.installed_offer.load(Ordering::SeqCst),
+            viewer.offer,
+            "the installed offer changed, so the slot no longer holds the attached viewer"
+        );
+        assert!(
+            pipeline_running(&state, &viewer.enc_control).await,
+            "the attached viewer's encoder or audio pump was stopped for an unusable offer"
+        );
+    }
+
+    /// A second offer arriving while one is being answered is refused,
+    /// and refused before it touches the viewer that is attached.
+    ///
+    /// `GATHER_TIMEOUT` is 20 s and the cooldown admits one offer a
+    /// second, so with gathering wedged twenty requests could be in
+    /// flight at once, each holding a bridge and each restarting the
+    /// encoder in turn. The guard is also what stops two overlapping
+    /// offers both reaching step 7, where the later one to finish
+    /// would overwrite the other's bridge without closing it.
+    ///
+    /// The offer in flight is represented by its guard rather than by
+    /// a real request parked in `accept_offer`: it is the same slot
+    /// the handler takes, and the test does not then depend on when a
+    /// gather gives up.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_second_offer_while_one_is_in_flight_is_refused() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let state = Arc::new(WebState::new());
+        seed_primary_surface(&state).await;
+        let viewer = install_a_viewer(&state).await;
+
+        let held = OfferInFlight::acquire(&state.offer_in_flight).expect("the slot starts free");
+
+        let res = post_offer(
+            State(Arc::clone(&state)),
+            Json(OfferReq {
+                req_type: "offer".to_string(),
+                sdp: MEDIA_LESS_OFFER.to_string(),
+            }),
+        )
+        .await;
+        match res {
+            Ok(_) => panic!("a second concurrent offer should be refused"),
+            Err((status, msg)) => assert_eq!(status, StatusCode::CONFLICT, "{}", msg),
+        }
+
+        assert!(
+            state.bridge_slot.lock().await.is_some()
+                && state.installed_offer.load(Ordering::SeqCst) == viewer.offer,
+            "the attached viewer was retired by an offer that was never answered"
+        );
+        assert!(
+            pipeline_running(&state, &viewer.enc_control).await,
+            "the attached viewer's pipeline was stopped by an offer that was never answered"
+        );
+        assert!(
+            state
+                .last_offer_at
+                .lock()
+                .expect("cooldown clock")
+                .elapsed()
+                > Duration::from_secs(1),
+            "a refused offer consumed the cooldown window, so the viewer that is waiting \
+             for the slot has to wait another second for it"
+        );
+
+        drop(held);
+        assert!(
+            OfferInFlight::acquire(&state.offer_in_flight).is_some(),
+            "the slot was not released when the offer holding it finished"
         );
     }
 
@@ -1199,9 +1443,9 @@ mod tests {
         let router = build_router(Arc::clone(&state));
 
         // Helper: build a minimal (deliberately malformed) offer
-        // body. The SDP will fail `accept_offer` inside the
-        // handler, but a 429 fires before that point, so the
-        // second request never reaches `accept_offer`.
+        // body. The SDP fails the handler's up-front parse, but a
+        // 429 fires before even that, so the second request never
+        // looks at the SDP at all.
         let offer_body = serde_json::json!({
             "type": "offer",
             "sdp": "v=0\r\n",
