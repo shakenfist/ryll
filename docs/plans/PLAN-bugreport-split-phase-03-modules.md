@@ -827,8 +827,8 @@ Also in this commit:
   happened. The two criteria are not redundant and neither
   substitutes for the other.
 * Of the eleven files this phase creates, none exceeds 840
-  lines, and the two over 800 are `bugreport/assemble.rs` at 836
-  and `bugreport/zip.rs` at 829:
+  lines, and the two over 800 are `bugreport/assemble.rs` at 837
+  and `bugreport/zip.rs` at 830:
 
   ```
   wc -l ryll/src/traffic/*.rs ryll/src/snapshot/*.rs \
@@ -915,8 +915,16 @@ Also in this commit:
   on three spot-checked moved functions -- one in
   `traffic/ring.rs`, one in `snapshot/keyboard.rs`, one in
   `bugreport/zip.rs` -- attributes them to their pre-phase
-  commits, not to this phase's. Name the three in the
+  commits, not to this phase's. The three are named in the
   *Execution notes* with the commit each one blames to.
+
+  **Blame the whole file, not a line range.** `git blame -C -C
+  -L 127,127` on a moved function reports the *move* commit,
+  because restricting the range curtails the rename and copy
+  detection that makes `-C -C` work. Run `git blame -C -C` over
+  the file and read the line you want out of the output. Checked
+  the wrong way first here, and it looked like two of the three
+  spot-checks had failed.
 * `git diff --name-only honest-stats-2026-11-29` lists only:
   `ryll/src/main.rs`, `ryll/src/testsupport.rs`, the eleven new
   files, the deleted `ryll/src/bugreport.rs`, the repointed
@@ -1302,6 +1310,31 @@ satisfies now read 0:** no
 `ryll/src`, and no unconditional `#[allow(unused_imports)]` under
 `ryll/src/bugreport/`. The third, the `docs/` grep, needed its
 scope corrected above before it could ever pass.
+
+**Step 3g, and the blame spot-checks the definition of done
+asks for.** All three moved functions blame through to the
+commit that wrote them, with `ryll/src/bugreport.rs` named as
+the path they came from:
+
+| Function | Now at | Blames to |
+|---|---|---|
+| `TrafficRingBuffer::push` | `traffic/ring.rs:127` | `1c5b80e9`, 2026-04-03, from `src/bugreport.rs` |
+| `SentScancodes::as_slice` | `snapshot/keyboard.rs:129` | `09dffac2`, 2026-10-14, from `ryll/src/bugreport.rs` |
+| `BugReport::write_entries` | `bugreport/zip.rs:50` | `2b1381f3`, 2026-11-29 (phase 2), from `ryll/src/bugreport.rs` |
+
+Whole-file attribution to this phase's own commits is 13 of 372
+lines in `traffic/ring.rs`, 10 of 209 in `snapshot/keyboard.rs`
+and 21 of 830 in `bugreport/zip.rs` -- the module docs, the
+`mod`/`use` plumbing and the attributes, which is everything
+this phase actually wrote. The `-L` gotcha that nearly made this
+look like a failure is recorded with the criterion above.
+
+Step 3g also swept the old path out of the documentation: seven
+references fixed where the plan listed two, and three left alone
+as still-true or as accurate history. Both figures in the
+file-size criterion moved by one, from 836 and 829 to 837 and
+830, because step 3f added an import line to each of those two
+files after step 3e measured them.
 
 **Back brief question 3 answered: yes.** This session may push
 and open the pull request once the *Definition of done* passes,
