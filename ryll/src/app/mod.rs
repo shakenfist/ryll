@@ -461,6 +461,53 @@ pub struct RyllApp {
     last_flap_notification_ts: Option<Instant>,
 }
 
+/// A panel that claims window space, and so has to be drawn in the
+/// right order relative to the others.
+///
+/// Not every draw in `ui` is one of these: the windows, overlays and
+/// modals that follow float above the layout and are ordered by
+/// z-order rather than by space, and the state-only passes before it
+/// draw nothing at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PanelSlot {
+    /// The status bar along the bottom.
+    StatsBar,
+    /// The traffic viewer, a right-side panel (F11).
+    TrafficViewer,
+    /// The notifications list, a right-side panel.
+    Notifications,
+    /// The USB devices panel, a right-side panel.
+    Usb,
+    /// The shared folders panel, a right-side panel.
+    Webdav,
+    /// The guest's picture, which takes whatever is left.
+    Surface,
+}
+
+/// The order the space-claiming panels are drawn in. This is the
+/// frame.
+///
+/// egui reserves each panel's space in the order the panels are
+/// drawn, and the central panel takes what is left, so this order
+/// decides what the guest's picture gets. It used to be implicit in
+/// the sequence of calls in `ui`, where nothing automated could see
+/// it and the only check was a human looking at a running guest
+/// (#836). The properties that make it correct -- the status bar
+/// first, the surface last, each slot exactly once -- are asserted in
+/// this module's tests.
+const PANEL_ORDER: [PanelSlot; 6] = [
+    // The bottom strip, before anything that would overlap it.
+    PanelSlot::StatsBar,
+    // The right-side panels, in the order they stack inwards from
+    // the right edge when more than one is open.
+    PanelSlot::TrafficViewer,
+    PanelSlot::Notifications,
+    PanelSlot::Usb,
+    PanelSlot::Webdav,
+    // Last: it fills whatever the panels above did not claim.
+    PanelSlot::Surface,
+];
+
 impl RyllApp {
     #[allow(clippy::too_many_arguments)]
     #[expect(
@@ -1072,31 +1119,42 @@ impl eframe::App for RyllApp {
             return;
         }
 
-        // The call order below is the frame: egui reserves each
-        // panel's space in the order the panels are drawn, which is
-        // why the status bar comes before the central panel that
-        // fills what is left of the window, and the windows are
-        // drawn in z-order, back to front.
         self.gate_keyboard_focus(ctx);
         self.fit_viewport_to_surface(ctx);
         self.handle_hotkeys(ctx);
         self.traffic_viewer.refresh(&self.traffic);
 
-        self.draw_stats_bar(ui, ctx);
-        self.traffic_viewer.show(ui, &self.traffic);
-        self.draw_notifications_panel(ui);
-        let usb_outcome = self.usb.show(ui, ctx);
+        // The space-claiming panels, drawn in `PANEL_ORDER`. That
+        // order is the frame and is load-bearing, so it is named
+        // there as data a test can assert on rather than left
+        // implicit in the sequence of calls here (#836).
+        let mut usb_outcome = None;
+        let mut surface_outcome = None;
+        for slot in PANEL_ORDER {
+            match slot {
+                PanelSlot::StatsBar => self.draw_stats_bar(ui, ctx),
+                PanelSlot::TrafficViewer => self.traffic_viewer.show(ui, &self.traffic),
+                PanelSlot::Notifications => self.draw_notifications_panel(ui),
+                PanelSlot::Usb => usb_outcome = Some(self.usb.show(ui, ctx)),
+                PanelSlot::Webdav => self.webdav.show(ui, ctx),
+                PanelSlot::Surface => surface_outcome = Some(self.draw_surface(ui, ctx)),
+            }
+        }
+        // Every slot is drawn, so both outcomes exist. `PANEL_ORDER`
+        // is asserted to hold each slot exactly once, which is what
+        // makes that true.
+        let usb_outcome = usb_outcome.expect("the USB slot is in PANEL_ORDER");
+        let outcome = surface_outcome.expect("the surface slot is in PANEL_ORDER");
 
-        // Open bug report dialog for USB error (two-pass)
+        // Open the bug report dialogs the panels asked for
+        // (two-pass). Both only set the state that
+        // `draw_bug_report_dialog` reads below, so they wait until
+        // every panel has been drawn rather than interrupting the
+        // order above.
         if usb_outcome.open_bug_report {
             let description = self.usb.error_message().unwrap_or_default().to_string();
             self.open_bug_dialog(BugReportType::Usb, description);
         }
-
-        self.webdav.show(ui, ctx);
-        let outcome = self.draw_surface(ui, ctx);
-
-        // Open bug report dialog for channel error (two-pass)
         if outcome.open_channel_bug_report {
             let description = self.error_message.clone().unwrap_or_default();
             self.open_bug_dialog(BugReportType::Connection, description);
@@ -1205,5 +1263,141 @@ mod tests {
         assert!(other.muted());
         other.set_volume(60);
         assert_eq!(vc.volume(), 60);
+    }
+    // ── The draw order (#836) ───────────────────────────
+    //
+    // egui reserves each panel's space in the order the panels are
+    // drawn, and the central panel takes what is left, so
+    // `PANEL_ORDER` decides what the guest's picture gets. Before
+    // this it was implicit in the sequence of calls in `ui`, with no
+    // test that told a correct order from a wrong one; the only check
+    // in existence was a human looking at a running guest, last
+    // recorded on 2026-11-15.
+    //
+    // `RyllApp` itself cannot be built here -- `RyllApp::new` takes an
+    // `eframe::CreationContext`, which holds a live render state --
+    // so these assert the properties of the order rather than drawing
+    // with it, and the last test pins the egui behaviour those
+    // properties are chosen for.
+
+    #[test]
+    fn every_panel_is_drawn_exactly_once() {
+        // `ui` unwraps the USB and surface outcomes on the strength
+        // of this: a slot dropped from the list would make one of
+        // them `None`, and a slot listed twice would draw a panel
+        // over itself.
+        for slot in PANEL_ORDER {
+            let times = PANEL_ORDER.iter().filter(|s| **s == slot).count();
+            assert_eq!(times, 1, "{slot:?} is drawn {times} times, not once");
+        }
+        assert_eq!(
+            PANEL_ORDER.len(),
+            6,
+            "a new panel needs a position in this order, and a reason \
+             for it",
+        );
+    }
+
+    #[test]
+    fn the_surface_is_drawn_last() {
+        // It fills what the other panels did not claim, so anything
+        // drawn after it would be laid out over the guest's picture
+        // instead of beside it.
+        assert_eq!(
+            PANEL_ORDER.last(),
+            Some(&PanelSlot::Surface),
+            "the central panel takes what is left, so it goes last",
+        );
+    }
+
+    #[test]
+    fn the_status_bar_claims_its_strip_first() {
+        // A bottom strip has to be reserved before the side panels,
+        // or they take the full window height and the status bar is
+        // laid out inside what is left rather than under it.
+        assert_eq!(
+            PANEL_ORDER.first(),
+            Some(&PanelSlot::StatsBar),
+            "the bottom strip is reserved before anything beside it",
+        );
+    }
+
+    #[test]
+    fn the_side_panels_come_between_the_status_bar_and_the_surface() {
+        let position = |slot: PanelSlot| {
+            PANEL_ORDER
+                .iter()
+                .position(|s| *s == slot)
+                .expect("every slot is in PANEL_ORDER")
+        };
+        let bar = position(PanelSlot::StatsBar);
+        let surface = position(PanelSlot::Surface);
+        for side in [
+            PanelSlot::TrafficViewer,
+            PanelSlot::Notifications,
+            PanelSlot::Usb,
+            PanelSlot::Webdav,
+        ] {
+            let at = position(side);
+            assert!(
+                at > bar,
+                "{side:?} is drawn before the status bar, so it would \
+                 take the strip's height too",
+            );
+            assert!(
+                at < surface,
+                "{side:?} is drawn after the surface, so the guest's \
+                 picture would not shrink to make room for it",
+            );
+        }
+    }
+
+    #[test]
+    fn egui_gives_the_central_panel_only_what_the_side_panels_left() {
+        // The behaviour the order exists for, pinned against the
+        // egui version in the tree: a side panel drawn before the
+        // central panel takes its width off the central rect, and the
+        // same panel drawn after it does not.
+        let central_width = |side_first: bool| {
+            let ctx = egui::Context::default();
+            let mut width = 0.0;
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(400.0, 300.0),
+                )),
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                if side_first {
+                    egui::Panel::right("side")
+                        .default_size(120.0)
+                        .show(ui, |ui| {
+                            ui.label("panel");
+                        });
+                }
+                egui::CentralPanel::default().show(ui, |ui| {
+                    width = ui.max_rect().width();
+                });
+                if !side_first {
+                    egui::Panel::right("side")
+                        .default_size(120.0)
+                        .show(ui, |ui| {
+                            ui.label("panel");
+                        });
+                }
+            })
+            .drop_without_applying_deltas();
+            width
+        };
+
+        let side_first = central_width(true);
+        let side_last = central_width(false);
+        assert!(
+            side_first < side_last,
+            "a side panel drawn before the central panel must shrink \
+             it ({side_first} vs {side_last}); that is why PANEL_ORDER \
+             puts the surface last",
+        );
     }
 }
