@@ -2363,7 +2363,8 @@ mod tests {
     use shakenfist_spice_renderer::metrics::{ProcessMetrics, ThreadMetrics};
 
     use crate::testsupport::{
-        entry_bytes, entry_names, entry_text, expected_entries, stub_metrics, temp_dir, TestSources,
+        entry_names, entry_text, expected_entries, stub_metrics, temp_dir, zip_entry_bytes,
+        TestSources,
     };
     use serde_json::json;
 
@@ -2851,7 +2852,7 @@ mod tests {
 
         // Verify screenshot starts with PNG magic
         {
-            let png_bytes = entry_bytes(&path, "screenshot.png");
+            let png_bytes = zip_entry_bytes(&path, "screenshot.png");
             assert_eq!(&png_bytes[..4], b"\x89PNG");
         }
     }
@@ -3137,7 +3138,7 @@ mod tests {
         assert!(names.contains(&"screenshot.png".to_string()));
         assert!(names.contains(&"screenshot-region.png".to_string()));
 
-        let region_bytes = entry_bytes(&path, "screenshot-region.png");
+        let region_bytes = zip_entry_bytes(&path, "screenshot-region.png");
         assert_eq!(&region_bytes[..4], b"\x89PNG");
     }
 
@@ -3385,7 +3386,7 @@ mod tests {
         // The whole window, not the guest surface.
         assert!(names.contains(&"window-screenshot.png".to_string()));
         assert!(!names.contains(&"screenshot.png".to_string()));
-        let written = entry_bytes(&path, "window-screenshot.png");
+        let written = zip_entry_bytes(&path, "window-screenshot.png");
         assert_eq!(written, window_png);
 
         let metadata = entry_text(&path, "metadata.json");
@@ -3834,7 +3835,7 @@ mod tests {
         // Every packet the summary counts is in the pcap and parses,
         // including each message's first, full-size segment, which a
         // 65535-byte snaplen used to make the writer drop.
-        let pcap = entry_bytes(&path, "traffic.pcap");
+        let pcap = zip_entry_bytes(&path, "traffic.pcap");
         let mut reader = pcap_file::pcap::PcapReader::new(&pcap[..]).unwrap();
         let mut packets = 0u64;
         while let Some(packet) = reader.next_packet() {
