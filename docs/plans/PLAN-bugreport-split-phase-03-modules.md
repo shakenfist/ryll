@@ -788,9 +788,16 @@ Also in this commit:
   that extraction yields 947 names with md5
   `3ef655360c7f3b765ca1cd91176c4d6b`. Every move is name-preserving,
   so any other line in the diff is a function this phase lost,
-  gained or renamed by accident. This is the criterion that
-  catches a test deleted during a move, which a green `make test`
-  does not.
+  gained or renamed by accident.
+
+  This criterion catches a test *deleted* during a move, which a
+  green `make test` does not. It does **not** catch a test
+  *disabled* during a move: strip a `#[test]` attribute and the
+  function is still there, so the census still reads 947 and
+  `make test` still exits 0, two tests short and silent about it.
+  Only the 460 figure below catches that, and step 3c is where it
+  happened. The two criteria are not redundant and neither
+  substitutes for the other.
 * No file under `ryll/src/` exceeds 830 lines, and
   `ryll/src/bugreport/zip.rs` is the only one over 800:
 
@@ -1011,6 +1018,52 @@ of the budget assert "in bugreport::tests", which is now
 `traffic::tests::traffic_buffer_total_budget_is_50mb`. Both are
 consequences of the move rather than improvements to it, which is
 why they are in the move commit and not held for step 3g.
+
+**Step 3c moved cleanly: zero visibility changes.** Comparing
+the sorted lines of `bugreport.rs` before the step against
+`bugreport.rs`, `snapshot/mod.rs` and `snapshot/keyboard.rs`
+after it leaves **no** removed line at all, so every item the two
+regions needed was already `pub`. `snapshot/mod.rs` declares
+`mod keyboard;` private and re-exports its seven public types,
+as `traffic/mod.rs` does and as `app/mod.rs` has always done.
+The plan's consumer list for the step was right about which
+files need editing: `app/trigger_snapshot.rs`, which it omits,
+names `AppSnapshot` only in a doc comment's code span and
+correctly stays untouched.
+
+**`snapshot/mod.rs` also needs the slim-build attribute.**
+Decision 3's method has now run three times and named a module
+every time, for the same reason each time: the code is always
+written, but almost everything that *reads* it is behind the
+`gui` feature. The lane named six unused re-exports
+(`HeldKeyRecord`, `KeyLogEntry`, `KeyLogEvent`, `KeyModifiers`,
+`KeyOutcome`, `SentScancodes` -- not `KeyboardSnapshot`, which
+`AppSnapshot` holds), ten never-constructed enum variants across
+`KeyLogEvent` and `KeyOutcome`, and `SentScancodes::new`. None of
+those is a real finding: all eleven are constructed in
+`input_egui.rs`, which is `#[cfg(feature = "gui")]`, so they are
+live in every build that has a GUI and dead only in the slim
+lane. **Modules needing the attribute so far: `traffic/mod.rs`,
+`snapshot/mod.rs`**, each with a narrower
+`allow(unused_imports)` beside it on the gui-only `pub use`.
+
+**A test was silently disabled during step 3c, and only the test
+count noticed.** Removing `ui_snapshot_is_null_where_no_gui_keeps_it`
+-- a five-line test nine hundred lines from the other two the
+step moved -- also took the `#[test]` attribute off its
+neighbour, `test_bug_report_type_channel_name`. The function was
+still there and still compiled, so the function-name census read
+947 as expected and `make test` exited 0. The run reported 459
+instead of 460, which is the only reason it was caught. The
+*Definition of done* overstated what the census catches and is
+corrected above. Every remaining step's brief carries the
+expected count of 460 for this reason.
+
+**Commit shape for this phase: a step's commit touches only
+`ryll/src/`, and plan prose goes in a commit of its own.** Seven
+move commits whose diffs are mechanically checkable as moves is
+the property this phase exists to produce, and it is worth more
+than a lower commit count.
 
 **Back brief question 3 answered: yes.** This session may push
 and open the pull request once the *Definition of done* passes,
