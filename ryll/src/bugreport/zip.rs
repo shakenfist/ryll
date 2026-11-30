@@ -18,13 +18,14 @@
 use std::sync::Mutex;
 
 use super::{
-    filename_timestamp, BugReport, BugReportType, ChannelSnapshots, DisconnectCause,
-    NotificationSnapshotState, TriggerTimestamps,
+    filename_timestamp, BugReport, BugReportType, DisconnectCause, NotificationSnapshotState,
+    TriggerTimestamps,
 };
 use crate::notifications::NotificationStore;
 use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;
 use shakenfist_spice_renderer::metrics::RuntimeMetrics;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 
 /// Make `s` safe to embed in a filename: colons, slashes,
 /// backslashes and spaces become hyphens, and anything else

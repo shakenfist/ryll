@@ -39,7 +39,7 @@ use shakenfist_spice_renderer::{
 use tokio::sync::{mpsc, watch, Notify};
 use tracing::{info, warn};
 
-use crate::bugreport::{BugReport, ChannelSnapshots, PedanticConfig};
+use crate::bugreport::{BugReport, PedanticConfig};
 use crate::capture::CaptureSession;
 use crate::config::{Args, Config, RdpSecurityMode, ShareDirConfig, VirtualDiskConfig};
 use crate::notifications::{
@@ -51,6 +51,7 @@ use crate::reconnect_policy::{
 use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;
 use crate::{mib_to_usize_bytes, settings, shutdown_to_cancel_bridge, SHUTDOWN_REQUESTED};
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 
 /// Capacity of the `InputEvent` queue the RDP input handler feeds.
 /// The handler cannot wait for space, so a full queue drops the

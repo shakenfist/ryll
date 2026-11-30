@@ -33,11 +33,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tracing::{debug, info, warn};
 
-use crate::bugreport::{BugReport, BugReportType, ChannelSnapshots};
+use crate::bugreport::{BugReport, BugReportType};
 use crate::notifications::{NotificationEntry, NotificationSource, SharedNotifications};
 use crate::snapshot::AppSnapshot;
 use crate::traffic::TrafficBuffers;
 use shakenfist_spice_protocol::NotifySeverity;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 
 /// Default rolling cap on the number of auto-snapshot zips kept on disk.
 pub const DEFAULT_AUTO_SNAPSHOT_CAP: usize = 20;
