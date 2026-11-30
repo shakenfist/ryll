@@ -23,12 +23,12 @@ pub(in crate::app) struct UsbPanelOutcome {
 /// new session keeps it. What it clears, and what it does not:
 ///
 /// * Cleared for the new session: `channel_ready`, `connecting`,
-///   `disconnecting`, `device_description`, `connected_at`,
-///   `error_message` and `error_time`. All seven describe a
-///   redirection that belonged to the channel that went away — no
-///   device is attached to the new guest, no operation is still
-///   running, and a stale error about either would outlive what it
-///   described.
+///   `disconnecting`, `connected_source`, `device_description`,
+///   `connected_at`, `error_message` and `error_time`. All eight
+///   describe a redirection that belonged to the channel that went
+///   away — no device is attached to the new guest, no operation is
+///   still running, and a stale error about either would outlive what
+///   it described.
 /// * Installed: `tx`, the new session's sender.
 /// * Carried across: `open`, because whether the user wants this panel
 ///   on screen is not the session's business; `available_devices` with
@@ -51,6 +51,10 @@ pub(in crate::app) struct UsbPanel {
     disconnecting: bool,
     error_message: Option<String>,
     error_time: Option<Instant>,
+    /// Which device is redirected, as the usbredir channel named it.
+    /// This is what the device list recognises the attached device
+    /// by; `device_description` beside it is for the reader only.
+    connected_source: Option<DeviceSource>,
     device_description: Option<String>,
     connected_at: Option<Instant>,
     available_devices: Vec<UsbDeviceInfo>,
@@ -74,6 +78,7 @@ impl UsbPanel {
             disconnecting: false,
             error_message: None,
             error_time: None,
+            connected_source: None,
             device_description: None,
             connected_at: None,
             available_devices: Vec::new(),
@@ -118,6 +123,7 @@ impl UsbPanel {
         self.disconnecting = false;
         self.error_message = None;
         self.error_time = None;
+        self.connected_source = None;
         self.device_description = None;
         self.connected_at = None;
     }
@@ -128,9 +134,11 @@ impl UsbPanel {
         self.channel_ready = true;
     }
 
-    /// A USB device was connected.
-    pub(in crate::app) fn device_connected(&mut self, desc: String) {
+    /// A USB device was connected. `source` identifies which one;
+    /// `desc` is how to say so to the user.
+    pub(in crate::app) fn device_connected(&mut self, source: DeviceSource, desc: String) {
         info!("app: USB device connected: {}", desc);
+        self.connected_source = Some(source);
         self.device_description = Some(desc);
         self.clear_operation_flags();
         self.connected_at = Some(Instant::now());
@@ -139,6 +147,7 @@ impl UsbPanel {
     /// A USB device was disconnected.
     pub(in crate::app) fn device_disconnected(&mut self) {
         info!("app: USB device disconnected");
+        self.connected_source = None;
         self.device_description = None;
         self.clear_operation_flags();
         self.connected_at = None;
@@ -158,6 +167,7 @@ impl UsbPanel {
     /// offer for the channel having dropped.
     pub(in crate::app) fn channel_disconnected(&mut self) {
         self.channel_ready = false;
+        self.connected_source = None;
         self.device_description = None;
         self.clear_operation_flags();
         self.connected_at = None;
@@ -349,6 +359,20 @@ impl UsbPanel {
         }
     }
 
+    /// Is `device` the one redirected to the guest?
+    ///
+    /// Compares identity, never the display label: the label is built
+    /// in the renderer for a human to read, the channel's description
+    /// is built separately for the same reason, and for a physical
+    /// device the two have never agreed — which is why no physical
+    /// device ever showed as connected and none could be disconnected
+    /// from the list (#775, #837). Nothing holds two display formats
+    /// in step; `DeviceSource` is the identity both sides already
+    /// have.
+    fn is_redirected(&self, device: &UsbDeviceInfo) -> bool {
+        self.connected_source.as_ref() == Some(&device.source)
+    }
+
     /// Draw the device list and return the command its buttons asked
     /// for. One frame can only carry one click, so returning the
     /// command keeps the last-write-wins behaviour this had while it
@@ -364,10 +388,7 @@ impl UsbPanel {
             } else {
                 for device in &self.available_devices {
                     let label = device.label();
-                    let is_connected = self
-                        .device_description
-                        .as_ref()
-                        .is_some_and(|d| *d == label);
+                    let is_connected = self.is_redirected(device);
 
                     ui.horizontal(|ui| {
                         if is_connected {
@@ -494,11 +515,21 @@ mod tests {
         }
     }
 
+    /// The identity of `a_device`, as the usbredir channel would
+    /// report it after attaching that device.
+    fn a_source() -> DeviceSource {
+        DeviceSource::VirtualDisk {
+            path: PathBuf::from("/nonexistent/disk.img"),
+            read_only: true,
+        }
+    }
+
     #[test]
     fn new_starts_closed_with_nothing_redirected() {
         let (p, _rx) = panel();
         assert!(!p.is_open());
         assert!(!p.channel_ready);
+        assert!(p.connected_source.is_none());
         assert_eq!(p.device_description(), None);
         assert_eq!(p.error_message(), None);
         assert!(p.connected_at.is_none());
@@ -518,7 +549,8 @@ mod tests {
     fn device_connected_names_the_device_and_stops_the_spinner() {
         let (mut p, _rx) = panel();
         p.connecting = true;
-        p.device_connected("test disk".to_string());
+        p.device_connected(a_source(), "test disk".to_string());
+        assert_eq!(p.connected_source, Some(a_source()));
         assert_eq!(p.device_description(), Some("test disk"));
         assert!(p.connected_at.is_some());
         assert!(!p.connecting, "the connect finished, so it is not pending");
@@ -527,9 +559,10 @@ mod tests {
     #[test]
     fn device_disconnected_forgets_the_device() {
         let (mut p, _rx) = panel();
-        p.device_connected("test disk".to_string());
+        p.device_connected(a_source(), "test disk".to_string());
         p.disconnecting = true;
         p.device_disconnected();
+        assert!(p.connected_source.is_none());
         assert_eq!(p.device_description(), None);
         assert!(p.connected_at.is_none());
         assert!(!p.disconnecting);
@@ -553,7 +586,7 @@ mod tests {
         // went away, so dropping the device must not drop it.
         let (mut p, _rx) = panel();
         p.channel_connected();
-        p.device_connected("test disk".to_string());
+        p.device_connected(a_source(), "test disk".to_string());
         p.connect_failed("endpoint stalled".to_string());
 
         p.channel_disconnected();
@@ -561,6 +594,7 @@ mod tests {
         assert_eq!(p.error_message(), Some("endpoint stalled"));
         assert!(p.error_time.is_some());
         assert!(!p.channel_ready);
+        assert!(p.connected_source.is_none());
         assert_eq!(p.device_description(), None);
         assert!(p.connected_at.is_none());
     }
@@ -584,10 +618,10 @@ mod tests {
 
     #[test]
     fn reset_for_session_clears_every_field_the_comment_lists() {
-        // All seven, set to something a new session must not see.
+        // All eight, set to something a new session must not see.
         let (mut p, _rx) = panel();
         p.channel_connected();
-        p.device_connected("test disk".to_string());
+        p.device_connected(a_source(), "test disk".to_string());
         p.connect_failed("endpoint stalled".to_string());
         p.connecting = true;
         p.disconnecting = true;
@@ -598,6 +632,7 @@ mod tests {
         assert!(!p.channel_ready);
         assert!(!p.connecting);
         assert!(!p.disconnecting);
+        assert!(p.connected_source.is_none());
         assert_eq!(p.device_description(), None);
         assert!(p.connected_at.is_none());
         assert_eq!(p.error_message(), None);
@@ -634,6 +669,136 @@ mod tests {
             Some("File is too small (< 512 bytes)."),
             "the file picker's message belongs to a dialog the user may \
              still have open",
+        );
+    }
+    // ── Recognising the redirected device (#775, #837) ──
+
+    #[test]
+    fn the_redirected_device_is_recognised_in_the_list() {
+        let (mut p, _rx) = panel();
+        let device = a_device();
+        assert!(
+            !p.is_redirected(&device),
+            "nothing is attached before a connect",
+        );
+
+        p.device_connected(
+            a_source(),
+            "RAW Disk: /nonexistent/disk.img [RO]".to_string(),
+        );
+
+        assert!(
+            p.is_redirected(&device),
+            "the device the channel reported must be the one marked \
+             connected, or its Disconnect button never appears",
+        );
+    }
+
+    #[test]
+    fn another_device_is_not_the_redirected_one() {
+        let (mut p, _rx) = panel();
+        let mut other = a_device();
+        other.source = DeviceSource::VirtualDisk {
+            path: PathBuf::from("/nonexistent/other.img"),
+            read_only: true,
+        };
+
+        p.device_connected(
+            a_source(),
+            "RAW Disk: /nonexistent/disk.img [RO]".to_string(),
+        );
+
+        assert!(
+            !p.is_redirected(&other),
+            "a second disk must not borrow the first one's green dot",
+        );
+    }
+
+    #[test]
+    fn the_same_image_mounted_read_write_is_a_different_device() {
+        // `read_only` is part of what `ConnectVirtualDisk` connects
+        // by, so it is part of the identity: the same file offered
+        // read-write is not the attachment the guest has.
+        let (mut p, _rx) = panel();
+        let mut writable = a_device();
+        writable.source = DeviceSource::VirtualDisk {
+            path: PathBuf::from("/nonexistent/disk.img"),
+            read_only: false,
+        };
+
+        p.device_connected(
+            a_source(),
+            "RAW Disk: /nonexistent/disk.img [RO]".to_string(),
+        );
+
+        assert!(!p.is_redirected(&writable));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_physical_device_is_recognised_although_its_two_names_differ() {
+        // The regression test for #775. `UsbDeviceInfo::label` and
+        // `RealDevice::description` format a physical device
+        // differently -- the label names the device and its bus
+        // address, the description is the bare `vid:pid` the channel
+        // logs -- so the comparison this replaced was false for every
+        // physical device. The two formats are asserted to differ
+        // here on purpose: if they are ever unified, this test says
+        // why they did not have to be.
+        let (mut p, _rx) = panel();
+        let device = UsbDeviceInfo {
+            source: DeviceSource::Physical { bus: 1, address: 5 },
+            vendor_id: 0x0781,
+            product_id: 0x5583,
+            name: "SanDisk Ultra".to_string(),
+            speed: 3,
+            device_class: 0,
+            device_subclass: 0,
+            device_protocol: 0,
+        };
+        // What `RealDevice::description` sends with the event.
+        let description = "0781:5583".to_string();
+        assert_ne!(
+            device.label(),
+            description,
+            "the premise of #775: the panel's label and the channel's \
+             description are built by different code for different \
+             readers",
+        );
+
+        p.device_connected(DeviceSource::Physical { bus: 1, address: 5 }, description);
+
+        assert!(
+            p.is_redirected(&device),
+            "a physical device must show as connected, or the user \
+             cannot detach the device they just attached",
+        );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_device_at_another_bus_address_is_not_the_redirected_one() {
+        let (mut p, _rx) = panel();
+        let mut elsewhere = UsbDeviceInfo {
+            source: DeviceSource::Physical { bus: 1, address: 5 },
+            vendor_id: 0x0781,
+            product_id: 0x5583,
+            name: "SanDisk Ultra".to_string(),
+            speed: 3,
+            device_class: 0,
+            device_subclass: 0,
+            device_protocol: 0,
+        };
+        elsewhere.source = DeviceSource::Physical { bus: 2, address: 7 };
+
+        p.device_connected(
+            DeviceSource::Physical { bus: 1, address: 5 },
+            "0781:5583".to_string(),
+        );
+
+        assert!(
+            !p.is_redirected(&elsewhere),
+            "two identical sticks in different ports are two devices",
         );
     }
 }

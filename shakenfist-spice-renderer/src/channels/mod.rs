@@ -464,8 +464,17 @@ pub enum ChannelEvent {
     /// A USB redirection channel connected successfully
     UsbChannelReady,
 
-    /// A USB device was successfully connected
-    UsbDeviceConnected(String),
+    /// A USB device was successfully connected.
+    ///
+    /// `source` is the device's identity, carried so a frontend can
+    /// tell which of the devices it is listing was attached without
+    /// comparing display strings — `description` is formatted for a
+    /// human and the two sides formatted it differently
+    /// (shakenfist/ryll#775, #837).
+    UsbDeviceConnected {
+        source: DeviceSource,
+        description: String,
+    },
 
     /// A USB device was disconnected
     UsbDeviceDisconnected,
@@ -575,6 +584,31 @@ pub enum WebdavCommand {
     ShareDirectory { path: PathBuf, read_only: bool },
     /// Stop sharing the current directory.
     StopSharing,
+}
+
+/// Where a USB device comes from, and the identity a frontend
+/// recognises it by.
+///
+/// Both variants hold exactly what the corresponding `UsbCommand`
+/// connects by, so a device a frontend enumerated
+/// (`usb::UsbDeviceInfo::source`) and a device the usbredir channel
+/// attached (`ChannelEvent::UsbDeviceConnected::source`) compare equal
+/// precisely when they are the same device. Recognising a device by
+/// its display label instead was shakenfist/ryll#775 and #837: the
+/// label and the description are formatted by different code for
+/// different readers, and they did not agree.
+///
+/// It lives here beside `UsbCommand`, rather than in `crate::usb`
+/// with the rest of the USB types, because `crate::usb` is gated by
+/// the `usbredir` feature and the event that carries this is not. It
+/// is pure data and needs nothing that feature pulls in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeviceSource {
+    /// A physical USB device on the host (Linux only).
+    #[cfg(target_os = "linux")]
+    Physical { bus: u8, address: u8 },
+    /// A virtual mass storage device backed by a RAW disk image.
+    VirtualDisk { path: PathBuf, read_only: bool },
 }
 
 /// Commands sent from the app to the usbredir channel.

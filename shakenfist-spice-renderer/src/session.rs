@@ -1074,8 +1074,8 @@ pub async fn run_headless(
                         info!("Main channel disconnected, exiting");
                         break;
                     }
-                    ChannelEvent::UsbDeviceConnected(desc) => {
-                        info!("headless: USB device connected: {}", desc);
+                    ChannelEvent::UsbDeviceConnected { description, .. } => {
+                        info!("headless: USB device connected: {}", description);
                     }
                     ChannelEvent::UsbDeviceDisconnected => {
                         info!("headless: USB device disconnected");

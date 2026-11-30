@@ -337,14 +337,12 @@ impl UsbDeviceBackend for DeviceBackend {
 // ── Device enumeration types ───────────────────────────
 
 /// Where a USB device comes from.
-#[derive(Debug, Clone)]
-pub enum DeviceSource {
-    /// A physical USB device on the host (Linux only).
-    #[cfg(target_os = "linux")]
-    Physical { bus: u8, address: u8 },
-    /// A virtual mass storage device backed by a RAW disk image.
-    VirtualDisk { path: PathBuf, read_only: bool },
-}
+///
+/// Defined in `crate::channels` rather than here, because the
+/// `ChannelEvent::UsbDeviceConnected` that carries it is not gated by
+/// the `usbredir` feature while this module is. Re-exported so
+/// `usb::DeviceSource` stays the path it has always been.
+pub use crate::channels::DeviceSource;
 
 /// Information about an available USB device (real or virtual)
 /// for display in the UI and device selection.

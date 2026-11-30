@@ -16,7 +16,9 @@ use crate::opcode_counters::OpcodeCounters;
 #[cfg(target_os = "linux")]
 use crate::usb::real::RealDevice;
 use crate::usb::virtual_msc::VirtualMsc;
-use crate::usb::{is_ep_in, ControlSetup, DeviceBackend, InterruptData, UsbDeviceBackend};
+use crate::usb::{
+    is_ep_in, ControlSetup, DeviceBackend, DeviceSource, InterruptData, UsbDeviceBackend,
+};
 use crate::{
     ByteCounter, CaptureSink, LogConfig, NotificationEntry, NotificationSource, TrafficSink,
     VirtualDiskConfig,
@@ -457,7 +459,14 @@ impl UsbredirChannel {
                     match VirtualMsc::open(disk.path.clone(), disk.read_only).await {
                         Ok(msc) => {
                             let backend = DeviceBackend::Virtual(msc);
-                            self.connect_device(backend).await?;
+                            self.connect_device(
+                                backend,
+                                DeviceSource::VirtualDisk {
+                                    path: disk.path.clone(),
+                                    read_only: disk.read_only,
+                                },
+                            )
+                            .await?;
                         }
                         Err(e) => {
                             let msg = format!("Failed to open {}: {}", disk.path.display(), e);
@@ -793,7 +802,11 @@ impl UsbredirChannel {
                     }
                     Some(info) => match RealDevice::open(&info).await {
                         Ok(dev) => {
-                            self.connect_device(DeviceBackend::Real(dev)).await?;
+                            self.connect_device(
+                                DeviceBackend::Real(dev),
+                                DeviceSource::Physical { bus, address },
+                            )
+                            .await?;
                         }
                         Err(e) => {
                             let msg = format!(
@@ -815,7 +828,14 @@ impl UsbredirChannel {
 
                 match VirtualMsc::open(path.clone(), read_only).await {
                     Ok(msc) => {
-                        self.connect_device(DeviceBackend::Virtual(msc)).await?;
+                        self.connect_device(
+                            DeviceBackend::Virtual(msc),
+                            DeviceSource::VirtualDisk {
+                                path: path.clone(),
+                                read_only,
+                            },
+                        )
+                        .await?;
                     }
                     Err(e) => {
                         let msg = format!("Failed to open {}: {}", path.display(), e);
@@ -832,7 +852,13 @@ impl UsbredirChannel {
         Ok(())
     }
 
-    async fn connect_device(&mut self, backend: DeviceBackend) -> Result<()> {
+    /// Attach `backend` to the guest and announce it.
+    ///
+    /// `source` is the identity the command named, passed in rather
+    /// than derived from the backend: the backend's `description` is
+    /// formatted for a human and a frontend that tried to recognise a
+    /// device by it could not (shakenfist/ryll#775, #837).
+    async fn connect_device(&mut self, backend: DeviceBackend, source: DeviceSource) -> Result<()> {
         info!("usbredir: connecting device: {}", backend.description());
 
         // Send ep_info
@@ -878,7 +904,10 @@ impl UsbredirChannel {
         info!("usbredir: device connected: {}", desc);
         self.update_snapshot();
         self.events
-            .emit(ChannelEvent::UsbDeviceConnected(desc))
+            .emit(ChannelEvent::UsbDeviceConnected {
+                source,
+                description: desc,
+            })
             .await;
         Ok(())
     }
@@ -1130,7 +1159,14 @@ fn hello_version_for_log(hello: &Hello) -> std::borrow::Cow<'_, str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{hello_version_for_log, Hello};
+    use std::io::Write as _;
+    use std::sync::{Arc, Mutex};
+
+    use super::{hello_version_for_log, Hello, UsbredirChannel};
+    use crate::channels::test_support::{loopback, NullTraffic};
+    use crate::channels::{ChannelEvent, DeviceSource, UsbCommand};
+    use crate::{ByteCounter, LogConfig};
+    use tokio::sync::mpsc;
 
     #[test]
     fn a_hello_version_cannot_forge_a_log_line() {
@@ -1141,6 +1177,63 @@ mod tests {
         assert_eq!(
             hello_version_for_log(&hello),
             "qemu 9.0\u{fffd}WARN forged\u{fffd}[2J"
+        );
+    }
+    /// Connecting a virtual disk must announce the identity the
+    /// command named, not something derived from it.
+    ///
+    /// This is the renderer's half of shakenfist/ryll#775 and #837.
+    /// The frontend recognises the attached device by comparing this
+    /// `source` against the devices it enumerated, so an arm that
+    /// reported the wrong one -- a stale path, the read-only flag
+    /// dropped -- would put the green dot and the Disconnect button on
+    /// the wrong row, or on no row at all, exactly as comparing
+    /// display strings did.
+    #[tokio::test]
+    async fn connecting_a_disk_announces_the_identity_it_was_asked_for() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("disk.img");
+        let mut f = std::fs::File::create(&path).expect("create");
+        f.write_all(&[0u8; 8192]).expect("write");
+        drop(f);
+
+        let (stream, events, mut peers) = loopback().await;
+        let (_usb_tx, usb_rx) = mpsc::channel(4);
+        let mut channel = UsbredirChannel::new(
+            stream,
+            events,
+            usb_rx,
+            Vec::new(),
+            None,
+            Arc::new(ByteCounter::new()),
+            Arc::new(NullTraffic::new()),
+            Arc::new(Mutex::new(crate::snapshots::UsbredirSnapshot::default())),
+            LogConfig::default(),
+        );
+
+        channel
+            .handle_usb_command(UsbCommand::ConnectVirtualDisk {
+                path: path.clone(),
+                read_only: true,
+            })
+            .await
+            .expect("connect");
+
+        let event = loop {
+            match peers.events.try_recv() {
+                Ok(ChannelEvent::UsbDeviceConnected { source, .. }) => break source,
+                Ok(_) => continue,
+                Err(e) => panic!("no UsbDeviceConnected event: {e:?}"),
+            }
+        };
+        assert_eq!(
+            event,
+            DeviceSource::VirtualDisk {
+                path,
+                read_only: true,
+            },
+            "the event must name the disk the command named, read-only \
+             flag included",
         );
     }
 }
