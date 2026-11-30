@@ -201,8 +201,17 @@ with different IDs).
   usbredir channel disconnect.
 - `connecting` / `disconnecting` — operation in progress flags, cleared
   on success/failure events.
-- `device_description` — set by `UsbDeviceConnected`, cleared by
-  `UsbDeviceDisconnected` and channel disconnect.
+- `connected_source` — the `DeviceSource` the channel reported with
+  `UsbDeviceConnected`, cleared by `UsbDeviceDisconnected` and channel
+  disconnect. This is what the device list recognises the attached
+  device by, so the green dot and the Disconnect button appear on the
+  right row. It is an identity rather than a label on purpose: the
+  panel's `UsbDeviceInfo::label` and the channel's `description` are
+  formatted separately for a human to read, and for a physical device
+  they never matched.
+- `device_description` — the human-readable name that came with the same
+  event, set and cleared with `connected_source`. It is shown to the
+  reader (panel row, status bar, bug report) and never compared.
 - `connected_at` — timestamp for the elapsed connection timer.
 - `available_devices` — enumerated device list, refreshed on panel open
   and via Refresh button.
@@ -215,7 +224,8 @@ The GUI sends identity-based `UsbCommand` variants (`ConnectPhysical { bus,
 address }` (Linux only), `ConnectVirtualDisk { path, read_only }`,
 `DisconnectDevice`) via the panel's `tx`. The channel handler does
 async device lookup and open in its tokio context, sending
-`UsbDeviceConnected`, `UsbDeviceDisconnected`, or
+`UsbDeviceConnected` (carrying the same identity back, so the frontend
+can tell which device it was), `UsbDeviceDisconnected`, or
 `UsbConnectFailed` events back to the app. If a device is already connected
 when a connect command arrives, the handler disconnects it first.
 
