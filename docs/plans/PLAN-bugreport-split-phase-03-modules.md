@@ -91,12 +91,18 @@ to 2,338, one flat `mod tests` 2,339 to 4,357).
 | `bugreport/mod.rs` | 218 | 181 | 399 | ~90 + 0 |
 | `bugreport/metadata.rs` | 175 | 140 | 315 | 144 + ~111 |
 | `bugreport/disconnect.rs` | 233 | 77 | 310 | 233 + ~111 |
-| `bugreport/assemble.rs` | 186 | 561 | 747 | ~230 + ~450 |
+| `bugreport/assemble.rs` | 231 | 561 | 836 | ~230 + ~450 |
 | `bugreport/zip.rs` | 327 | 470 | **797** | ~200 + ~260 |
 | `bugreport/pedantic.rs` | 79 | 0 | 79 | 81 + 0 |
 
-The code column is accurate: nine of eleven rows are within
-seven lines of the estimate. `bugreport/mod.rs` is larger
+The code column is accurate: ten of eleven rows are within
+seven lines of the estimate. The `bugreport/assemble.rs` row
+originally read 186 and 747; step 3e measured the production
+region it names as 231 lines and the finished file as 836. The
+master plan's `~230` estimate was right all along and this
+table's own measurement was the error -- which is worth knowing,
+because the *Definition of done*'s file-size criterion was
+derived from the wrong figure. `bugreport/mod.rs` is larger
 because it holds the five helpers until phase 5 (decision 2),
 and `bugreport/zip.rs` is larger because the estimate of ~200
 predates phase 2 collapsing five writers onto a core: the core
@@ -707,12 +713,17 @@ Two constraints that are easy to miss. The five
 `#[allow(clippy::too_many_arguments)]` move with the functions
 they annotate -- three land in `zip.rs`, two in `assemble.rs` --
 and the count across `ryll/src/bugreport/` must still be five;
-retiring one is phase 4's. And `zip.rs`'s tests use
-`crate::testsupport`'s `TestSources`, `temp_dir`,
-`entry_names`, `expected_entries`, `entry_text`,
-`zip_entry_bytes` and `stub_metrics`: that module is at crate
-level, so the import is `use crate::testsupport::{...}` and
-nothing needs moving.
+retiring one is phase 4's. And the test modules reach `crate::testsupport` at crate level,
+so the import is `use crate::testsupport::{...}` and nothing
+needs moving. The names split differently from what this plan
+said, though: `zip.rs`'s tests take `TestSources`, `temp_dir`,
+`entry_names`, `expected_entries`, `entry_text` and
+`stub_metrics` plus `BTreeMap`, while **`zip_entry_bytes` is used
+only by `assemble.rs`'s tests**, as is `serde_json::json!`.
+`mod.rs`'s test module ends up needing nothing but
+`use super::*`. An import a module no longer uses fails
+`-D warnings`, so this matters to the step rather than being a
+detail.
 
 ### Step 3f: the re-export, and the sentence it made true
 
@@ -815,12 +826,28 @@ Also in this commit:
   Only the 460 figure below catches that, and step 3c is where it
   happened. The two criteria are not redundant and neither
   substitutes for the other.
-* No file under `ryll/src/` exceeds 830 lines, and
-  `ryll/src/bugreport/zip.rs` is the only one over 800:
+* Of the eleven files this phase creates, none exceeds 840
+  lines, and the two over 800 are `bugreport/assemble.rs` at 836
+  and `bugreport/zip.rs` at 829:
 
   ```
-  find ryll/src -name '*.rs' | xargs wc -l | sort -rn | head -5
+  wc -l ryll/src/traffic/*.rs ryll/src/snapshot/*.rs \
+    ryll/src/bugreport/*.rs | sort -rn
   ```
+
+  This first read "no file under `ryll/src/` exceeds 830 lines,
+  and `ryll/src/bugreport/zip.rs` is the only one over 800",
+  checked with `find ryll/src -name '*.rs' | xargs wc -l | sort
+  -rn | head -5`. Step 3e found that wrong three ways. The scope
+  was the whole of `ryll/src`, where `capture.rs` has been 1,789
+  lines throughout, so the claim was false before this phase
+  started and the command printed exactly that. The figures came
+  from survey finding 1, which under-measured `assemble.rs` by 45
+  lines. And the command tested neither half of the claim. It is
+  now scoped to the files this phase is answerable for, with the
+  measured figures. All eleven sit far inside the 1,500-line
+  ratchet threshold, and five files elsewhere in `ryll/src` are
+  longer than either of the two over 800.
 * `tools/source-size-baseline` contains no `ryll/src/bugreport.rs`
   entry and no `ryll/src/` entry that was not there before
   (`git diff honest-stats-2026-11-29 -- tools/source-size-baseline`
@@ -1137,6 +1164,76 @@ ratchet's never-raise property intact. Step 3e takes
 drops the entry, so the end state is still the one the
 *Definition of done* requires: one deletion against
 `honest-stats-2026-11-29` and no addition.
+
+**Step 3e: decision 3's answer, in full.** Carved with no
+attribute anywhere and the inner one deleted from
+`bugreport/mod.rs`, the slim lane named thirteen items in five
+modules:
+
+| Module | What the lane named |
+|---|---|
+| `assemble.rs` | `new`, `set_window_screenshot` |
+| `zip.rs` | `write_zip`, `write_zip_named`, `write_disconnect`, `write_notification` |
+| `metadata.rs` | `NotificationSnapshotState::{AtFire, PostEventOnly}`, `BugReportType`'s nine variants, `Usb` |
+| `disconnect.rs` | `PerChannelDiagnostics`, `ChannelState`, `ChannelEnd`, `DisconnectCause`, `collect_per_channel`, `set_state` |
+| `bugreport/mod.rs` | `format_size`, and nothing else |
+| `pedantic.rs` | nothing |
+
+So four files take a module-level
+`#![cfg_attr(not(feature = "gui"), allow(dead_code))]`:
+`assemble.rs`, `zip.rs`, `metadata.rs`, `disconnect.rs`.
+`bugreport/mod.rs` was named for one item, and the step put an
+**item-level** attribute on `fn format_size` rather than a
+module-level one, because a module-level attribute in `mod.rs`
+descends into `pedantic.rs`, which the lane did not name. That
+was the step's own judgement rather than the brief's and it is
+kept: it leaves `pedantic.rs` the one file in this phase with no
+dead-code suppression at all, so real dead code appearing there
+would still fail the lane. A single attribute in `mod.rs` would
+have been one line instead of five, and would have been the
+blanket suppression decision 3 exists to avoid.
+
+**Modules needing the attribute, for the whole phase:**
+`traffic/mod.rs` (covering `ring.rs` and `budget.rs`),
+`snapshot/mod.rs` (covering `keyboard.rs`),
+`bugreport/{assemble,zip,metadata,disconnect}.rs`, and
+`bugreport/mod.rs` on one item. Three carry a narrow
+`allow(unused_imports)` beside it for a GUI-only re-export:
+`traffic/mod.rs`, `snapshot/mod.rs` and `bugreport/mod.rs`
+(`ChannelEnd`). `bugreport/pedantic.rs` carries nothing.
+
+**All eight private `BugReport` fields widened to `pub(super)`**
+-- `session_json`, `channel_state_json`, `pcap_bytes`,
+`screenshot_png`, `screenshot_region_png`,
+`window_screenshot_png`, `runtime_metrics`, `notifications_json`
+-- because `assemble` constructs the struct and the zip writers
+read it, both from a different module after this step.
+`metadata_json` stays `pub(crate)`. Nothing else widened:
+`sanitise_for_filename` and `write_entries` stay private, used
+only inside `zip.rs`. That is the whole of the step's non-move
+content; the sorted-line comparison removes ten lines, the eight
+field declarations and two words of a comment.
+
+**`assemble.rs` is 836 lines, and the criterion was wrong rather
+than the carve.** Re-homing a test would have bought the old
+830-line figure: `test_bug_report_assemble_ui` is 76 lines and
+the three region-crop tests are 101. That was rejected. Decision
+4 puts each test with the code it exercises and those are
+assemble tests; moving one to satisfy a number derived from a
+mis-measurement would be fitting the structure to a stale
+prediction. The criterion is corrected above instead, and 836
+lines is unremarkable here -- the ratchet threshold is 1,500 and
+five files elsewhere in `ryll/src` are longer.
+
+**Two things worth keeping from the step's own notes.** The
+`ChannelEnd` comment said "the module-level `allow(dead_code)`
+above", and after this step there is no module-level attribute in
+`bugreport/mod.rs`; it now names `disconnect`'s instead. And
+`mod zip;` sits beside the external `zip` crate without
+ambiguity only because production `zip.rs` imports with an
+explicit `use super::{...}`: a `use super::*` there would make
+`zip::CompressionMethod` ambiguous. Worth knowing before anyone
+tidies that header.
 
 **Back brief question 3 answered: yes.** This session may push
 and open the pull request once the *Definition of done* passes,
