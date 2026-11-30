@@ -433,13 +433,13 @@ const _: () = assert!(
     "per-channel caps must sum to TOTAL_TRAFFIC_BUFFER_BYTES",
 );
 
-/// Known channel names.
-const CHANNELS: [&str; 6] = [
+/// Known channel names; the traffic viewer derives its filters from this.
+pub(crate) const CHANNELS: [&str; 6] = [
     "main", "display", "inputs", "cursor", "usbredir", "playback",
 ];
 
-/// Holds all four per-channel ring buffers plus a shared session
-/// start timestamp.
+/// Holds one ring buffer per channel in `CHANNELS`, plus a shared
+/// session start timestamp.
 pub struct TrafficBuffers {
     main: Mutex<TrafficRingBuffer>,
     display: Mutex<TrafficRingBuffer>,
