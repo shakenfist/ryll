@@ -635,5 +635,61 @@ webdav happy path after step 3e's restructure, and a test that fails
 ~15% of the time under load is one that will eventually be waved
 through as noise.
 
+#### Closing the survivors
+
+Both groups were closed with tests, after the run above, as two
+follow-up commits. No production code changed.
+
+* **The cap values.** `a_real_multi_head_guest_list_is_linkable` in
+  `shakenfist-spice-protocol/src/messages/main.rs` builds the list an
+  eight-head guest sends -- main, eight display/cursor pairs, and one
+  each of inputs, playback, usbredir and webdav, 21 entries, built
+  from `ChannelType` rather than bare numbers -- and asserts it is
+  `linkable()`. `a_real_multi_head_guest_links_every_display_and_cursor`
+  in `shakenfist-spice-renderer/src/session.rs` plans the same guest's
+  displays and cursors and asserts every one opens and that no entry
+  is skipped with `"too many heads"`. Neither test names 64 or 16:
+  they assert the property the numbers exist to provide, which is that
+  a real session still works, so they kill a cap that shrinks below a
+  real configuration without pinning it against growing. Eight heads
+  because the planner's own doc comment is written against a
+  four-monitor guest, so this is twice the documented configuration
+  and still an order of magnitude under the numbers the caps refuse.
+* **The log targets.** `ryll_log_targets_are_the_workspace_crates` in
+  `ryll/src/main.rs` asserts `RYLL_LOG_TARGETS`, sorted, equals a
+  seven-name literal written in the test. The duplication is the
+  point: the iterating test's assertions are generated from the
+  constant, so only a copy that lives in the test survives a deletion
+  from it. The iteration and the two filter spot-checks are unchanged.
+
+Re-running the seven survivors against these tests kills all seven,
+each by the test written for it and by no other: mutants 1 and 4 by
+the two cap tests, mutants 16, 17, 18, 20 and 21 by the log-target
+test. Two already-killed mutants were re-checked and still die, so
+nothing was masked: `linkable`'s `<=` to `<` still kills
+`channels_list_is_linkable_up_to_the_entry_cap`, and dropping
+`"ryll"` still kills `verbose_puts_every_ryll_target_at_debug`. The
+new cap tests correctly pass under the `<` mutant -- they are floor
+tests, not boundary tests, and the boundary is the other test's job.
+
+#### What the flaky test turned out to be
+
+Not flakiness. `channels/webdav.rs` incremented
+`http_response_bytes_sent` and `last_response_ts_secs` *after* the
+`send_mux_frame` call that ends by flushing the snapshot, with
+nothing flushing afterwards, so the published figures lagged a
+response chunk and read zero for a response delivered in a single
+chunk. Whether a response arrives in one chunk depends on whether the
+reader task is polled between hyper's head and body writes, which is
+thread scheduling, which is machine load -- so the test's `> 0`
+assertion was measuring the load average. The bug predates this phase
+(it is in the counters step 3e did not touch), and the fix is one
+`update_snapshot()` call, committed separately with a test that
+asserts the published value against the bytes the guest received.
+Evidence: 24 of 24 full-suite passes at load average 43 to 70 with 11
+runs hitting the previously-always-failing single-chunk case, and
+reverting only the production line fails the new assertion three
+times out of three on an idle machine.
+
 Scripts and logs were written to this session's scratchpad, which is
 not durable; the table above is the record.
