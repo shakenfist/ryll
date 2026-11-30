@@ -146,7 +146,7 @@ injected at construction time rather than emitted as events:
 
 | Trait | Defined in | Implemented in `ryll/src/` | Purpose |
 |-------|-----------|---------------------------|---------|
-| `TrafficSink` | `shakenfist-spice-renderer` | `bugreport::TrafficBuffers` | Per-channel raw-byte ring buffer for bug-report traffic capture and the live traffic viewer |
+| `TrafficSink` | `shakenfist-spice-renderer` | `traffic::TrafficBuffers` | Per-channel raw-byte ring buffer for bug-report traffic capture and the live traffic viewer |
 | `CaptureSink` | `shakenfist-spice-renderer` | `capture::CaptureSession` | pcap + MP4 frame recording; also has a no-op stub when the `capture` feature is disabled |
 | `NotificationSink` | `shakenfist-spice-renderer` | `notifications::NotificationStoreSink` | Pushes `NotificationEntry` values into the in-app notification store |
 | `ClipboardBackend` | `shakenfist-spice-renderer` | `clipboard_arboard`; the renderer's own `MemoryClipboard` for headless and web mode's control socket | Host clipboard read/write via `arboard`, or an in-memory clipboard the control socket's `clipboard_*` verbs drive |
@@ -219,9 +219,16 @@ ryll/src/
 │                        #   open, for bug reports
 ├── auto_snapshot.rs     # --auto-snapshot-interval background task,
 │                        #   rolling auto-snapshots/ directory + cap
-├── bugreport.rs         # Traffic ring buffer (TrafficBuffers,
-│                        #   implements TrafficSink), bug-report ZIP
-│                        #   assembly, write_disconnect / DisconnectCause
+├── bugreport/           # Bug-report assembly and ZIP export
+│   ├── mod.rs           #   BugReport itself, timestamp / PNG / size
+│   │                    #   helpers shared by the rest
+│   ├── assemble.rs      #   new + assemble: gathers snapshots,
+│   │                    #   screenshots and the pcap into a BugReport
+│   ├── disconnect.rs    #   DisconnectCause and per-channel diagnostics
+│   ├── metadata.rs      #   BugReportType, ReportMetadata, trigger times
+│   ├── pedantic.rs      #   The --pedantic gap observer and its cap
+│   └── zip.rs           #   write_zip / write_pedantic / write_disconnect
+│                        #   / write_notification and the entry writer
 ├── capture.rs           # Pcap + MP4 capture (CaptureSession,
 │                        #   implements CaptureSink)
 ├── clipboard_arboard.rs # Host clipboard (implements ClipboardBackend)
@@ -234,10 +241,17 @@ ryll/src/
 │                        #   SPICE reconnect supervisor, input relay
 ├── reconnect_policy.rs  # SPICE retry rules (backoff, ticket, flap); no GUI dep
 ├── settings.rs          # is_verbose() gate
+├── snapshot/            # Bug-report state snapshots
+│   ├── mod.rs           #   AppSnapshot, SurfaceInfo, UI state
+│   └── keyboard.rs      #   KeyboardSnapshot and the GUI key log
 ├── streaming_state.rs   # Derived state for the streaming status-bar
 │                        #   indicator and the flap heuristic
 ├── testsupport.rs       # #[cfg(test)] fixtures shared by the unit tests:
 │                        #   TestSources, temp dirs, zip-entry helpers
+├── traffic/             # Per-channel traffic ring buffers
+│   ├── mod.rs           #   TrafficBuffers, implements TrafficSink
+│   ├── budget.rs        #   Sizing traffic.pcap for a GitHub attachment
+│   └── ring.rs          #   TrafficRingBuffer and its entries
 └── web/                 # --web mode
     ├── mod.rs           # run_web() entry, EncoderInfra stop helper
     ├── server.rs        # WebState, axum router, TLS config, bind/serve
