@@ -1,5 +1,14 @@
 //! Disconnect diagnostics for bug reports: why a channel ended and the
 //! per-channel snapshot embedded in a disconnect report.
+//!
+//! Only `app/`'s disconnect-snapshot hook builds a `DisconnectCause`, and
+//! `app/` is gated behind the `gui` feature, so a
+//! `--no-default-features` build compiles these types without
+//! constructing them.  Suppress that at the module level only on slim
+//! builds so the code stays compiled (and therefore type-checked)
+//! without poisoning `-D warnings`.
+
+#![cfg_attr(not(feature = "gui"), allow(dead_code))]
 
 use std::collections::BTreeMap;
 
