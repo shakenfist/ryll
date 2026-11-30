@@ -370,13 +370,25 @@ in phase 2's plan; the phase is not reopened.
    list is a fact about where GUI-only code actually lives, and
    it is worth having written down.
 
-   The expectation is `bugreport/zip.rs` and probably
+   The expectation was `bugreport/zip.rs` and probably
    `bugreport/mod.rs`, and that the traffic and snapshot modules
    need nothing -- the module docs say the traffic ring buffer is
-   "always active regardless of `--capture`". If that expectation
-   is wrong the lane will say so, which is the point of deciding
-   it this way round rather than copying the attribute into all
-   eleven files and finding out nothing.
+   "always active regardless of `--capture`". **That expectation
+   was wrong, and the lane said so at step 3b**: `traffic/mod.rs`
+   needs the attribute. Recording traffic is indeed always
+   active, but almost everything that *reads* it is in `app/`,
+   which is `#[cfg(feature = "gui")]`, so a slim build records
+   traffic nothing reads. Being wrong here cost nothing, which is
+   the point of deciding it this way round rather than copying
+   the attribute into all eleven files and finding out nothing.
+   The per-module verdicts are in the *Execution notes*.
+
+   One thing the lane taught that the decision did not
+   anticipate: `dead_code` does not cover a `pub use`. A
+   re-export whose only consumer is GUI-only is an *unused
+   import* in a slim build, and needs its own narrow
+   `#[cfg_attr(not(feature = "gui"), allow(unused_imports))]`
+   even once the module-level `allow(dead_code)` is in place.
 
 4. **Tests are attributed per test, from this table.** Derived
    in the survey; steps use it rather than re-deriving it, and
@@ -559,10 +571,13 @@ Non-obvious constraints:
   with the functions and need no file-level import. Each file
   imports what it uses; none of them may import what it does
   not.
-* Do not add `#![cfg_attr(not(feature = "gui")),
-  allow(dead_code))]` to any of the three. Decision 3 says the
-  slim lint lane decides who needs it, and the expectation is
-  that none of these do.
+* The slim lint lane decides which of the three needs
+  `#![cfg_attr(not(feature = "gui"), allow(dead_code))]`, per
+  decision 3: add none, run the lane, add it only where the lane
+  names something. Do not treat decision 3's *expectation* that
+  none of the three needs it as a prohibition -- it was wrong,
+  and `traffic/mod.rs` needs one, which covers all three because
+  lint levels descend into submodules.
 * Repoint, per phase 1's consumer table: `app/bug_report.rs`,
   `app/connection.rs`, `app/mod.rs`,
   `app/notification_snapshots.rs`, `app/ui/traffic_panel.rs`,
@@ -949,6 +964,53 @@ three line ranges survey finding 4 gave for the traffic tests,
 making four stretches rather than three. A step that had moved
 ranges instead of names would have left it behind, pointing at a
 type that had moved out from under it.
+
+**Step 3b: `traffic/mod.rs` needs the slim-build
+`allow(dead_code)`, and the gui-only re-export needs its own
+`allow(unused_imports)`.** Decision 3's method worked exactly as
+designed -- add the attribute nowhere, let the slim clippy lane
+name the modules -- but its stated expectation that the traffic
+modules need nothing was wrong, and had been passed to the step
+as a prohibition rather than a prediction. The lane named ten
+items across all three files: `TrafficEntry`'s seven fields,
+`TrafficRingBuffer::{client_seq, server_seq, entries}`,
+`TrafficBuffers::{session_start, snapshot, recent_view_entries}`,
+`GITHUB_ATTACHMENT_LIMIT_BYTES` and `oversized_for_attachment`.
+Every one of their consumers is under `app/`, which is
+`#[cfg(feature = "gui")]`. One inner attribute in
+`traffic/mod.rs` covers all three files. A second, narrower one
+is needed on `pub use budget::{...}`, because `dead_code` says
+nothing about an unused re-export. Both were added by the
+management session during review, not by the step: the step
+reported the blocker rather than editing against its brief, which
+is the right way round. **Modules needing the attribute so far:
+`traffic/mod.rs`.**
+
+**Step 3b widened two items beyond decision 2's four-item
+table, and the review reverted a third.** Forced by the split:
+`TrafficRingBuffer::{client_seq, server_seq}` to `pub(super)`,
+because `TrafficBuffers::build_segmented_frames` stayed in
+`traffic/mod.rs` and writes them; and `BugReport::metadata_json`
+to `pub(crate)`, because decision 4 sends
+`display_report_with_a_full_ring_fits_a_github_attachment` to
+`traffic/budget.rs` and it reads that field. The second leaves
+`traffic/budget.rs`'s test module importing
+`crate::bugreport::{BugReport, BugReportType}` -- a test-only
+reverse dependency, which production `traffic/` does not have.
+The alternative was to widen `REPORT_TARGET_BYTES` and
+`MIN_REPORT_PCAP_BYTES` instead and leave the test in
+`bugreport.rs` for steps 3d and 3e to re-home; one field beat
+two consts. Reverted in review: `REPORT_TARGET_BYTES` was
+widened to `pub(crate)` for a reader that turned out to be a
+comment, so it is private again, as at `c0aedd8`.
+
+**Step 3b's move left `bugreport.rs`'s module doc describing a
+ring buffer that is no longer in the file.** Corrected in review,
+along with a comment in `traffic/mod.rs` siting the runtime twin
+of the budget assert "in bugreport::tests", which is now
+`traffic::tests::traffic_buffer_total_budget_is_50mb`. Both are
+consequences of the move rather than improvements to it, which is
+why they are in the move commit and not held for step 3g.
 
 **Back brief question 3 answered: yes.** This session may push
 and open the pull request once the *Definition of done* passes,
