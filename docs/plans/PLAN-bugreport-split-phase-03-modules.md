@@ -654,12 +654,19 @@ docs, the re-export block (3f deletes it), `chrono_now`,
 BugReport` holding `new`, `assemble`, `set_window_screenshot`,
 `write_entries` and the five writers. 3e splits that.
 
-Repoint `app/bug_report.rs`, `app/mod.rs`, `app/ui/dialogs.rs`,
-`app/ui/keys.rs`, `app/ui/stats_bar.rs`, `auto_snapshot.rs`,
-`app/trigger_snapshot.rs` for the metadata names;
-`app/bug_report.rs` and `app/mod.rs` for `ChannelEnd` and
-`DisconnectCause`; `app/mod.rs`, `main.rs`, `rdp.rs` for
-`PedanticConfig`.
+**This step repoints nothing.** The plan originally listed
+`app/bug_report.rs`, `app/mod.rs`, `app/ui/dialogs.rs`,
+`app/ui/keys.rs`, `app/ui/stats_bar.rs`, `auto_snapshot.rs` and
+`app/trigger_snapshot.rs` for the metadata names, both of the
+first two for `ChannelEnd` and `DisconnectCause`, and
+`app/mod.rs`, `main.rs` and `rdp.rs` for `PedanticConfig`. Every
+one of those references spells it `crate::bugreport::X`, as a
+`use` or fully qualified, so a re-export in `bugreport/mod.rs`
+keeps all of them resolving unchanged and none of the files
+needs an edit. The instruction presupposed consumers would say
+`crate::bugreport::metadata::X`, which is what the
+private-submodule convention of decision 1 exists to prevent.
+Checked file by file before the step ran.
 
 ### Step 3e: the two that need judgement
 
@@ -720,6 +727,16 @@ through it -- `app/connection.rs`, `app/mod.rs`,
 Exactly one of the fifteen is used outside the module; survey
 finding 6 checked all fifteen individually. If the build
 disagrees, stop and report rather than re-adding a name.
+
+**Six is now too few, and the line numbers above are stale.**
+Step 3d gave `ChannelSnapshots` two consumers *inside*
+`bugreport/`, at `pedantic.rs` and `disconnect.rs`, each reaching
+it as `super::ChannelSnapshots` through the very block this step
+deletes. Step 3e may add more when it carves `assemble.rs` and
+`zip.rs`. So this step repoints the six external files plus every
+`super::ChannelSnapshots` under `ryll/src/bugreport/`, and the
+count and the block's position are both measured immediately
+before the step runs rather than read from here.
 
 Also in this commit:
 
@@ -834,7 +851,17 @@ Also in this commit:
   true of phases 3 and 5 together, not of this phase alone.
 * `git grep -c 'pub use shakenfist_spice_renderer::snapshots'
   -- ryll/src` is 0, and so is
-  `git grep -c 'allow(unused_imports)' -- ryll/src/bugreport/`.
+  `git grep -c '^#\[allow(unused_imports)\]' -- ryll/src/bugreport/`.
+
+  The second grep is anchored and matches only the *unconditional*
+  attribute, which is the transitional re-export block's and the
+  thing this criterion is aimed at. It deliberately does not match
+  `#[cfg_attr(not(feature = "gui"), allow(unused_imports))]`, which
+  is a different statement -- that a re-export's only consumers are
+  GUI-only -- and which `traffic/mod.rs` and `snapshot/mod.rs` both
+  carry for that reason. Step 3d needs one too, on `ChannelEnd`.
+  Written as the plan first had it, the criterion banned under
+  `bugreport/` the very pattern it requires two modules away.
 * `docs/diagnostics.md` names
   `shakenfist-spice-renderer/src/snapshots.rs` as
   `ChannelSnapshots`'s home and says seven, and
@@ -1064,6 +1091,52 @@ expected count of 460 for this reason.
 move commits whose diffs are mechanically checkable as moves is
 the property this phase exists to produce, and it is worth more
 than a lower commit count.
+
+**Step 3d repoints nothing outside `bugreport/`, and changed no
+visibility.** The sorted-line comparison leaves three removed
+lines, all of them one import splitting into two or three as its
+names went to different files. `bugreport/mod.rs` declares
+`metadata`, `disconnect` and `pedantic` private and re-exports
+what callers need; `PerChannelDiagnostics`, `ChannelState` and
+`PEDANTIC_REPORT_CAP` have no user outside their own submodule
+and are not re-exported. The plan's instruction to repoint seven
+consumer files was wrong and is corrected above.
+`git mv` kept the rename detectable: `git status` reports
+`R ryll/src/bugreport.rs -> ryll/src/bugreport/mod.rs`.
+`register_pedantic_observer` sits in its own
+`impl BugReport { ... }` in `pedantic.rs`, per decision 2.
+
+**`ChannelEnd` forced a decision the definition of done had
+foreclosed, and the criterion was wrong rather than the code.**
+The slim lane named `pub use disconnect::ChannelEnd` as an
+unused re-export: `ChannelEnd` is `collect_per_channel`'s input
+type and only `app/` ever constructs one, so a build without the
+GUI compiles the type and never names it. The step reported it
+and stopped, as briefed, because the criterion
+`git grep -c 'allow(unused_imports)' -- ryll/src/bugreport/` is 0
+forbade the obvious fix. Gating the re-export on `gui` was the
+alternative and was rejected: the type exists in a slim build,
+only the name is unused, and a conditional public API would fail
+confusingly the first time a non-GUI caller wanted it. The
+criterion was a proxy -- the transitional re-export block's
+blanket attribute was the only `allow(unused_imports)` in the
+file when the criterion was written -- and as written it banned
+under `bugreport/` the exact pattern `traffic/mod.rs` and
+`snapshot/mod.rs` both carry. It is now anchored to match only
+the unconditional form, and the re-export is split so the
+narrow attribute covers `ChannelEnd` alone.
+
+**The size ratchet needed the baseline entry renamed, not
+raised.** `git mv` left the baseline naming a path that no longer
+exists while `bugreport/mod.rs` arrived at 2,000 lines with no
+entry, so `pre-commit` failed on a file that is halfway through
+being split. The entry is renamed to the new path and lowered
+from 4,367 to 2,000, which keeps the file sorted by path and the
+ratchet's never-raise property intact. Step 3e takes
+`bugreport/mod.rs` under the 1,500-line threshold and step 3g
+drops the entry, so the end state is still the one the
+*Definition of done* requires: one deletion against
+`honest-stats-2026-11-29` and no addition.
 
 **Back brief question 3 answered: yes.** This session may push
 and open the pull request once the *Definition of done* passes,
