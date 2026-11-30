@@ -181,9 +181,10 @@ path.
 
 Confirmed, and it is the single biggest difference between this
 phase and a block move. `mod tests` is flat, and traffic tests
-appear in three separate stretches -- 2,346 to 2,421, 3,574 to
-3,756 and 4,170 to 4,357 -- with keyboard, snapshot, helper,
-zip and assemble tests between them. So "tests move with the
+appear in four separate stretches -- three long ones, and a
+single test stranded between a metadata test and an assemble
+test -- with keyboard, snapshot, helper, zip and assemble
+tests between them. So "tests move with the
 code they test" is a per-test attribution of 58 items across ten
 files, not eleven range moves. `git blame -C -C` still follows
 each one, but no move commit is a contiguous range, and the
@@ -383,8 +384,8 @@ in phase 2's plan; the phase is not reopened.
 
    | Destination | Tests |
    |---|---|
-   | `traffic/ring.rs` | `test_ring_buffer_push_and_evict`, `test_recent_view_entries`, `traffic_entry_clone_shares_pcap_frame_via_arc`, `traffic_entry_segments_large_message`, `traffic_ring_byte_cap_evicts_segmented_entries` |
-   | `traffic/mod.rs` | `test_traffic_buffers_record`, `test_traffic_buffers_unknown_channel_ignored`, `test_drain_unknown_channel`, `traffic_buffer_per_channel_caps_match_plan`, `traffic_buffer_total_budget_is_50mb`, `traffic_buffer_display_holds_more_than_other_channels` |
+   | `traffic/ring.rs` | `test_ring_buffer_push_and_evict`, `traffic_entry_clone_shares_pcap_frame_via_arc`, `traffic_entry_segments_large_message`, `traffic_ring_byte_cap_evicts_segmented_entries` |
+   | `traffic/mod.rs` | `test_recent_view_entries`, `test_traffic_buffers_record`, `test_traffic_buffers_unknown_channel_ignored`, `test_drain_unknown_channel`, `traffic_buffer_per_channel_caps_match_plan`, `traffic_buffer_total_budget_is_50mb`, `traffic_buffer_display_holds_more_than_other_channels` |
    | `traffic/budget.rs` | the `segments` helper, `newest_within_budget_keeps_everything_that_fits`, `newest_within_budget_leaves_out_the_oldest`, `newest_within_budget_never_keeps_part_of_a_message`, `drain_within_budget_keeps_the_newest_and_says_so`, `report_pcap_budget_is_what_the_other_files_leave`, `display_report_with_a_full_ring_fits_a_github_attachment`, `oversized_for_attachment_reports_only_what_is_over_the_limit` |
    | `snapshot/mod.rs` | `test_app_snapshot_serialises`, `ui_snapshot_is_null_where_no_gui_keeps_it` |
    | `snapshot/keyboard.rs` | `keyboard_snapshot_serialises` |
@@ -522,9 +523,13 @@ out of `ryll/src/bugreport.rs` unchanged. Line numbers are at
   `impl TrafficSink for TrafficBuffers`.
 
 Move the nineteen tests named for these three files in decision
-4's table. They are **not** contiguous: they are at 2,355-2,430,
-3,583-3,765 and 4,179-4,366, interleaved with tests that stay.
-Take them one at a time, with the comment block above each one.
+4's table. They are **not** contiguous: they fall in four
+stretches, interleaved with tests that stay, and one of the four
+is a single test on its own -- `test_recent_view_entries`, which
+sits between a `BugReportType` test and an `assemble` test and
+is the one a range-based move loses. Take them one at a time,
+with the comment block above each one, and work from the names
+in decision 4 rather than from any line range.
 
 Non-obvious constraints:
 
@@ -533,16 +538,27 @@ Non-obvious constraints:
   `use crate::capture;` at line 28, and three
   `#[cfg(not(feature = "capture"))]` fallback arms at 643, 717
   and 736, all inside `impl TrafficBuffers` and so all bound
-  for `traffic/mod.rs`. Each of the three files needs its own
-  gated import; there is nothing to inherit. Eight more
-  positive attributes are on tests you are moving. Survey
+  for `traffic/mod.rs`. Only `traffic/mod.rs` needs the gated
+  `use crate::capture;`, because only it names `capture::`
+  unqualified; `ring.rs` and `budget.rs` each reach it once
+  through the fully qualified `crate::capture::pcap_header()`
+  and so must **not** import it, or the unused import fails
+  `-D warnings`. Eight more positive attributes are on tests
+  you are moving. Survey
   finding 3 lists every line number. Dropping a negative arm
   breaks the slim build only, so the default `make test` will
   not notice; the slim clippy lane will.
-* `TrafficSink` comes from `shakenfist_spice_renderer::traffic`,
-  and `shakenfist_spice_renderer::metrics::RuntimeMetrics` is
-  used by `TrafficCaptureSummary`'s region. Each file imports
-  what it uses; none of them may import what it does not.
+* `TrafficSink` comes from `shakenfist_spice_renderer::traffic`
+  and is needed only by `traffic/mod.rs`, which holds the
+  `impl TrafficSink for TrafficBuffers`. **No** traffic file
+  needs `shakenfist_spice_renderer::metrics::RuntimeMetrics`,
+  despite what this plan said: nothing between lines 45 and 811
+  mentions it, and `TrafficCaptureSummary` derives `Serialize`
+  only. `PcapWriter` and `PcapPacket` are imported
+  function-locally in both places that use them, so they travel
+  with the functions and need no file-level import. Each file
+  imports what it uses; none of them may import what it does
+  not.
 * Do not add `#![cfg_attr(not(feature = "gui")),
   allow(dead_code))]` to any of the three. Decision 3 says the
   slim lint lane decides who needs it, and the expectation is
@@ -904,6 +920,35 @@ workspace-wide, of which the ryll binary's own unit tests are
 "the ryll binary's unit-test count is unchanged from `develop`",
 and every step reports it. `ryll/src/bugreport.rs` is 4,366 lines
 and holds 58 of those tests.
+
+**Two of step 3b's non-obvious constraints were also wrong, and
+both would have been fought rather than noticed.** The plan said
+each of the three traffic files needs its own gated
+`use crate::capture;`. Only `traffic/mod.rs` does; the other two
+reach capture through a fully qualified path, and an import they
+do not use fails `-D warnings`, so an agent told to add one would
+have had to choose between the brief and the compiler. The plan
+also said `TrafficCaptureSummary`'s region uses `RuntimeMetrics`.
+It does not, and nothing else in the three regions does either.
+
+**Line numbers in the step plan are planning-time coordinates,
+and each brief carries freshly measured ones instead.** Seven
+sequential steps rewrite the same file, so a citation measured
+before step 3a is wrong by the time step 3e reads it -- step 3a
+alone moved every test-region line down by one, by reflowing an
+import list across two lines. Rather than re-edit the plan after
+each step, the management session measures the coordinates a step
+needs immediately before briefing it, and the step's brief is the
+authority on where things are. The plan's numbers stay as the
+record of what was measured at planning time. Two of them were
+wrong about content rather than position, and those are corrected
+above: `test_recent_view_entries` tests
+`TrafficBuffers::recent_view_entries` and so belongs to
+`traffic/mod.rs`, not `traffic/ring.rs`; and it sits outside all
+three line ranges survey finding 4 gave for the traffic tests,
+making four stretches rather than three. A step that had moved
+ranges instead of names would have left it behind, pointing at a
+type that had moved out from under it.
 
 **Back brief question 3 answered: yes.** This session may push
 and open the pull request once the *Definition of done* passes,
