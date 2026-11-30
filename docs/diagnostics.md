@@ -87,6 +87,18 @@ Ryll tracks:
   by the `platform` field. Implemented in
   `shakenfist-spice-renderer/src/metrics.rs`.
 
+Every figure above is per session: a reconnect clears the FPS window,
+the three sparklines (bandwidth, PING interval, RTT) and the recent
+render-lag rings, so what the status bar shows is the session in front
+of you. That matters most for the PING sparkline, whose 60 samples
+arrive at the server's ping cadence -- about one every 30 s against
+andris -- so the previous session's trace would otherwise still be on
+screen half an hour later. `RyllApp::reset_for_session` in
+`ryll/src/app/connection.rs` is the one place that decides what a new
+session inherits and what it does not; it names every field on the
+struct, so the compiler refuses a new one until it has been
+classified.
+
 This instrumentation is the primary purpose of ryll -- measuring kerbside proxy
 performance.
 
