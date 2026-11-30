@@ -23,4 +23,11 @@ ignore = [
     # rsa Marvin timing attack. No fixed version in the ecosystem.
     # See PLAN-supply-chain-followups.md item 2.
     "RUSTSEC-2023-0071",
+
+    # curve25519-dalek AVX-512 scalar multiplication bug. The
+    # affected backend cannot be selected in our builds, and the
+    # version in the tree is pinned by two upstream crates so no
+    # upgrade reaches the fix.
+    # See PLAN-supply-chain-followups.md item 9.
+    "RUSTSEC-2026-0620",
 ]
