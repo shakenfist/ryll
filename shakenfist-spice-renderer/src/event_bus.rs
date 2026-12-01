@@ -78,8 +78,7 @@ impl EventBus {
         self.mirror.clone()
     }
 
-    /// Draw ops that changed pixels on the mirror, counted by the
-    /// mirror task.
+    /// Draw ops that landed on a surface, counted by the mirror task.
     ///
     /// This is the frames-received quantity for every mode with a
     /// bus, defined by [`crate::surface_mirror::DrawOutcome::landed_on_a_surface`]
@@ -253,9 +252,10 @@ mod tests {
         }
     }
 
-    /// `frames_drawn` counts every draw that changed pixels, not just
-    /// the `ImageReady`s, and the bus's count agrees with applying the
-    /// same events to a bare mirror and asking `landed_on_a_surface`.
+    /// `frames_drawn` counts every draw that landed on a surface, not
+    /// just the `ImageReady`s, and the bus's count agrees with applying
+    /// the same events to a bare mirror and asking
+    /// `landed_on_a_surface`.
     ///
     /// The headless drain used to count `ImageReady` events off the
     /// bus while the GUI counted every landed draw op, so a
@@ -347,13 +347,23 @@ mod tests {
         // The pixels are repaired -- the resync above marks everything
         // damaged, so the guest's next redraw resends them -- but the
         // counter just stops short, so `frames=` undercounts from the
-        // lag onward. Ten draws went onto the bus; at most one was
-        // received before the capacity-1 bus overran. See the
-        // "Frames received" bullet in docs/diagnostics.md.
+        // lag onward. See the "Frames received" bullet in
+        // docs/diagnostics.md.
+        //
+        // Ten draws went onto the bus and at most two can be counted:
+        // the one the task had already received and was holding at the
+        // mirror lock when the flood began, plus the one a capacity-1
+        // ring still holds when the task resumes after `Lagged`. The
+        // bound is two rather than one because which of those two
+        // happens is up to the scheduler, and it is `<=` rather than
+        // `==` for the same reason -- but it is deliberately tight
+        // enough to fail if the counter ever drifts up toward ten, or
+        // if a future change counted the events the lag dropped.
+        let counted = frames.load(Ordering::Relaxed);
         assert!(
-            frames.load(Ordering::Relaxed) < 10,
-            "a lagged mirror cannot have counted every draw: {}",
-            frames.load(Ordering::Relaxed)
+            counted <= 2,
+            "a lagged mirror counts only what it received: {}",
+            counted
         );
     }
 

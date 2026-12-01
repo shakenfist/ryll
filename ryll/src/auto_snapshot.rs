@@ -151,6 +151,24 @@ pub struct PruneOutcome {
     pub remaining: usize,
 }
 
+/// Whether failing to list the output directory with this error is a
+/// routine condition rather than something to warn an operator about.
+///
+/// Only one is: the directory does not exist yet. The startup seeding
+/// listing runs before the first tick's `create_dir_all`, so on a first
+/// run -- or any run with a fresh `--bug-report-dir` -- `NotFound` is
+/// the expected answer, and warning about it would put
+/// `cannot read output dir` in the log of a perfectly healthy startup.
+/// Every other error means the directory is there and we cannot read
+/// it, which is worth saying out loud at either call site.
+///
+/// A named predicate rather than an inline `== NotFound` because the
+/// log level a healthy startup produces is a decision, and this is
+/// where a test can hold it.
+fn listing_failure_is_routine(kind: std::io::ErrorKind) -> bool {
+    kind == std::io::ErrorKind::NotFound
+}
+
 /// The auto-snapshot zips in `dir`, as `(path, size in bytes)` sorted
 /// lexicographically by filename.
 ///
@@ -164,7 +182,14 @@ pub struct PruneOutcome {
 /// call (an operator tidying up, a second ryll on the same directory)
 /// is dropped rather than counted at zero. An unreadable directory
 /// yields `None`, which callers distinguish from an empty one.
-fn list_auto_snapshots(dir: &std::path::Path) -> Option<Vec<(PathBuf, u64)>> {
+///
+/// `context` names the caller in the log line, because the two reach
+/// here at very different moments and only one of them can legitimately
+/// find no directory.
+///
+/// A listing failure [`listing_failure_is_routine`] calls routine logs
+/// at `debug`; anything else logs at `warn`.
+fn list_auto_snapshots(dir: &std::path::Path, context: &str) -> Option<Vec<(PathBuf, u64)>> {
     let mut files: Vec<(PathBuf, u64)> = match std::fs::read_dir(dir) {
         Ok(rd) => rd
             .filter_map(|e| e.ok())
@@ -176,8 +201,22 @@ fn list_auto_snapshots(dir: &std::path::Path) -> Option<Vec<(PathBuf, u64)>> {
             })
             .filter_map(|e| e.metadata().ok().map(|m| (e.path(), m.len())))
             .collect(),
+        Err(e) if listing_failure_is_routine(e.kind()) => {
+            debug!(
+                "auto-snapshot: output dir {} is not there yet ({}): {}",
+                dir.display(),
+                context,
+                e
+            );
+            return None;
+        }
         Err(e) => {
-            warn!("auto-snapshot: cannot read output dir: {}", e);
+            warn!(
+                "auto-snapshot: cannot read output dir {} ({}): {}",
+                dir.display(),
+                context,
+                e
+            );
             return None;
         }
     };
@@ -189,7 +228,12 @@ fn list_auto_snapshots(dir: &std::path::Path) -> Option<Vec<(PathBuf, u64)>> {
 /// files remain and their combined size is at most `byte_cap` bytes.
 ///
 /// Returns a [`PruneOutcome`]: the files this prune deleted, and the
-/// files left in the directory afterwards.
+/// files left in the directory afterwards. `None` when the directory
+/// could not be listed, so nothing was deleted and nothing is *known*
+/// about what is on disk -- which is not the same as knowing the
+/// directory is empty, and callers must not conflate the two. A
+/// `PruneOutcome { deleted: 0, remaining: 0 }` means a listing found an
+/// empty directory.
 ///
 /// Both budgets are enforced because neither alone bounds the
 /// directory: a count cap says nothing about size (see
@@ -203,13 +247,12 @@ fn list_auto_snapshots(dir: &std::path::Path) -> Option<Vec<(PathBuf, u64)>> {
 /// Errors from `std::fs::remove_file` are logged at `warn` level but do
 /// not abort the prune — we delete as many as we can, and the next tick
 /// retries whatever is still over budget.
-pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> PruneOutcome {
-    // An unreadable directory is reported by the helper and leaves the
-    // outcome at its default: nothing deleted, and nothing known to be
-    // on disk.
-    let Some(files) = list_auto_snapshots(dir) else {
-        return PruneOutcome::default();
-    };
+pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> Option<PruneOutcome> {
+    // An unlistable directory is reported by the helper and yields
+    // `None`, not a zero outcome: a fabricated `remaining: 0` would
+    // overwrite a known on-disk count with the same kind of dishonest
+    // number this module exists to stop rendering.
+    let files = list_auto_snapshots(dir, "for pruning")?;
 
     // Walk oldest-first, accruing the deletion set until what would
     // remain satisfies both budgets.
@@ -234,13 +277,13 @@ pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> PruneOu
             }
         }
     }
-    PruneOutcome {
+    Some(PruneOutcome {
         deleted,
         // What the listing found, less what we actually managed to
         // delete, so a failed `remove_file` is still counted as on
         // disk -- which it is.
         remaining: files.len() - deleted,
-    }
+    })
 }
 
 /// Yield until `cancel` becomes `true`. Polls every 500 ms so a
@@ -269,14 +312,54 @@ async fn wait_for_cancel(cancel: &AtomicBool) {
 /// job, and pruning here would delete the previous run's snapshots
 /// before this session has written one of its own.
 ///
-/// An unreadable directory leaves the field alone rather than
-/// asserting zero; `list_auto_snapshots` has already logged it.
+/// A directory that cannot be listed -- including the usual case of one
+/// that does not exist yet, since this runs before the first tick's
+/// `create_dir_all` -- leaves the field alone rather than asserting
+/// zero; `list_auto_snapshots` has already logged it, at `debug` for a
+/// missing directory and `warn` for an unreadable one.
 fn seed_on_disk_count(dir: &std::path::Path, app_snapshot: &Arc<Mutex<AppSnapshot>>) {
-    let Some(files) = list_auto_snapshots(dir) else {
+    let Some(files) = list_auto_snapshots(dir, "when seeding the on-disk count") else {
         return;
     };
     if let Ok(mut snap) = app_snapshot.lock() {
         snap.auto_snapshots_on_disk = files.len() as u64;
+    }
+}
+
+/// Record one completed write and the prune that followed it on
+/// `app_snapshot`.
+///
+/// `prune` is `None` when the prune could not list the directory. The
+/// write still happened, so `auto_snapshots_saved` advances either
+/// way, but nothing was learned about the directory: a `None` leaves
+/// `auto_snapshots_on_disk` standing at whatever the last successful
+/// listing -- a previous prune, or [`seed_on_disk_count`] at startup --
+/// found, rather than overwriting a known count with a zero no listing
+/// supports. A transient `read_dir` failure (EMFILE, a permission
+/// change, the directory swapped under the process) would otherwise
+/// render `Auto-snapshot: 0/20` with 20 zips present: the same
+/// dishonest number as the `97/20` of issue #433, arrived at from the
+/// other direction.
+///
+/// `auto_snapshots_pruned` is likewise only advanced by a prune that
+/// ran, since a prune that never listed deleted nothing.
+///
+/// A separate function from the loop because the loop body cannot be
+/// reached by a test: this is where the choice lives, so this is what
+/// the tests drive.
+fn record_write_and_prune(app_snapshot: &Arc<Mutex<AppSnapshot>>, prune: Option<PruneOutcome>) {
+    let Ok(mut snap) = app_snapshot.lock() else {
+        return;
+    };
+    snap.auto_snapshots_saved = snap.auto_snapshots_saved.saturating_add(1);
+    if let Some(prune) = prune {
+        snap.auto_snapshots_pruned = snap
+            .auto_snapshots_pruned
+            .saturating_add(prune.deleted as u64);
+        // An absolute reading, not a delta: it is what the prune just
+        // counted in the directory, so it stays right when the
+        // directory holds zips from an earlier run.
+        snap.auto_snapshots_on_disk = prune.remaining as u64;
     }
 }
 
@@ -298,8 +381,9 @@ fn seed_on_disk_count(dir: &std::path::Path, app_snapshot: &Arc<Mutex<AppSnapsho
 ///   2. Write the zip into `state.output_dir` with the auto-snapshot
 ///      filename scheme.
 ///   3. Prune the directory to `state.cap` files / `state.byte_cap` bytes.
-///   4. Bump `auto_snapshots_saved` / `auto_snapshots_pruned` and
-///      record `auto_snapshots_on_disk` in `AppSnapshot`.
+///   4. Bump `auto_snapshots_saved`, and -- only if the prune managed
+///      to list the directory -- `auto_snapshots_pruned` and
+///      `auto_snapshots_on_disk` in `AppSnapshot`.
 ///
 /// On write failure: `warn!` always; push a `NotifySeverity::Warn`
 /// notification at most once per `FAILURE_NOTIFY_COOLDOWN`.
@@ -412,17 +496,10 @@ pub async fn run_auto_snapshot_loop(state: AutoSnapshotState) {
         // other resident is the 500 ms cancel poll, so a stall here
         // delays nothing but the retire latency, by well under one
         // poll interval for a directory of at most `cap` files.
-        let prune = prune_to_cap(&state.output_dir, cap, byte_cap);
-        if let Ok(mut snap) = state.app_snapshot.lock() {
-            snap.auto_snapshots_saved = snap.auto_snapshots_saved.saturating_add(1);
-            snap.auto_snapshots_pruned = snap
-                .auto_snapshots_pruned
-                .saturating_add(prune.deleted as u64);
-            // An absolute reading, not a delta: it is what the prune
-            // just counted in the directory, so it stays right when
-            // the directory holds zips from an earlier run.
-            snap.auto_snapshots_on_disk = prune.remaining as u64;
-        }
+        record_write_and_prune(
+            &state.app_snapshot,
+            prune_to_cap(&state.output_dir, cap, byte_cap),
+        );
     }
 }
 
@@ -484,11 +561,48 @@ mod tests {
         assert_eq!((y, mo, d), (2026, 5, 18));
     }
 
+    // ── listing failures ────────────────────────────────────
+
+    /// A missing output directory is routine at startup; an
+    /// unreadable one never is.
+    ///
+    /// The log level is the point. `seed_on_disk_count` runs before
+    /// the first tick creates the directory, so treating `NotFound`
+    /// as an error put `cannot read output dir: No such file or
+    /// directory` at `warn` in the log of every healthy first run.
+    /// The permission and I/O cases must stay loud, so this is not
+    /// "ignore listing failures".
+    #[test]
+    fn only_a_missing_directory_is_a_routine_listing_failure() {
+        use std::io::ErrorKind;
+
+        assert!(listing_failure_is_routine(ErrorKind::NotFound));
+
+        for kind in [
+            ErrorKind::PermissionDenied,
+            ErrorKind::NotADirectory,
+            ErrorKind::Other,
+        ] {
+            assert!(
+                !listing_failure_is_routine(kind),
+                "{:?} must still warn",
+                kind
+            );
+        }
+    }
+
     // ── prune_to_cap ────────────────────────────────────────
 
     /// Byte cap large enough never to bind, for the tests that
     /// exercise the count cap in isolation.
     const NO_BYTE_LIMIT: u64 = u64::MAX;
+
+    /// Every test below prunes a directory it has just created, so a
+    /// `None` outcome would mean the listing failed for a reason the
+    /// test did not arrange. Unwrapping it is an assertion, not a
+    /// convenience: `prune_to_cap_on_an_unlistable_dir_reports_nothing`
+    /// is where `None` is the expected answer.
+    const LISTED: &str = "a listable directory must yield a prune outcome";
 
     fn write_fake_zip(dir: &std::path::Path, name: &str) {
         write_fake_zip_sized(dir, name, 4);
@@ -514,7 +628,7 @@ mod tests {
             write_fake_zip(dir, &name);
         }
 
-        let prune = prune_to_cap(dir, 20, NO_BYTE_LIMIT);
+        let prune = prune_to_cap(dir, 20, NO_BYTE_LIMIT).expect(LISTED);
         assert_eq!(prune.deleted, 5, "expected 5 pruned, got {:?}", prune);
         assert_eq!(prune.remaining, 20, "expected 20 left, got {:?}", prune);
 
@@ -540,7 +654,7 @@ mod tests {
             write_fake_zip(dir, &name);
         }
 
-        let deleted = prune_to_cap(dir, 20, NO_BYTE_LIMIT).deleted;
+        let deleted = prune_to_cap(dir, 20, NO_BYTE_LIMIT).expect(LISTED).deleted;
         assert_eq!(deleted, 0);
     }
 
@@ -558,7 +672,7 @@ mod tests {
         }
 
         // Cap of 3: 5 matching → 2 deleted.
-        let deleted = prune_to_cap(dir, 3, NO_BYTE_LIMIT).deleted;
+        let deleted = prune_to_cap(dir, 3, NO_BYTE_LIMIT).expect(LISTED).deleted;
         assert_eq!(deleted, 2);
         // Non-matching files must still exist.
         assert!(dir.join("other-file.zip").exists());
@@ -579,7 +693,7 @@ mod tests {
             write_fake_zip_sized(dir, &name, 100);
         }
 
-        let deleted = prune_to_cap(dir, 20, 450).deleted;
+        let deleted = prune_to_cap(dir, 20, 450).expect(LISTED).deleted;
         assert_eq!(deleted, 6, "expected 6 pruned, got {}", deleted);
         for i in 0..6u32 {
             let name = format!("ryll-auto-snapshot-2026-05-18T00-00-{:02}Z-T+0.0s.zip", i);
@@ -604,7 +718,7 @@ mod tests {
             write_fake_zip_sized(dir, &name, 100);
         }
 
-        let deleted = prune_to_cap(dir, 3, 250).deleted;
+        let deleted = prune_to_cap(dir, 3, 250).expect(LISTED).deleted;
         assert_eq!(deleted, 3, "expected 3 pruned, got {}", deleted);
     }
 
@@ -618,7 +732,7 @@ mod tests {
             write_fake_zip_sized(dir, &name, 100);
         }
 
-        assert_eq!(prune_to_cap(dir, 20, 1000).deleted, 0);
+        assert_eq!(prune_to_cap(dir, 20, 1000).expect(LISTED).deleted, 0);
     }
 
     #[test]
@@ -635,7 +749,7 @@ mod tests {
             write_fake_zip_sized(dir, &name, 100);
         }
 
-        assert_eq!(prune_to_cap(dir, 20, 500).deleted, 0);
+        assert_eq!(prune_to_cap(dir, 20, 500).expect(LISTED).deleted, 0);
         assert!(dir.join("unrelated-blob.zip").exists());
     }
 
@@ -662,7 +776,7 @@ mod tests {
         // This session's first write makes 21.
         write_fake_zip(dir, "ryll-auto-snapshot-2026-05-19T00-00-00Z-T+0.0s.zip");
 
-        let prune = prune_to_cap(dir, 20, NO_BYTE_LIMIT);
+        let prune = prune_to_cap(dir, 20, NO_BYTE_LIMIT).expect(LISTED);
         assert_eq!(prune.deleted, 1, "{:?}", prune);
         assert_eq!(prune.remaining, 20, "{:?}", prune);
 
@@ -714,7 +828,7 @@ mod tests {
         let original = std::fs::metadata(dir).unwrap().permissions();
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
 
-        let prune = prune_to_cap(dir, 20, NO_BYTE_LIMIT);
+        let prune = prune_to_cap(dir, 20, NO_BYTE_LIMIT).expect(LISTED);
 
         // Restore before asserting, so a failure does not leave a
         // read-only directory for `TempDir::drop` to choke on.
@@ -723,6 +837,96 @@ mod tests {
         assert_eq!(prune.deleted, 0, "{:?}", prune);
         assert_eq!(prune.remaining, 21, "{:?}", prune);
         assert_eq!(std::fs::read_dir(dir).unwrap().count(), 21);
+    }
+
+    /// A directory that cannot be listed yields `None`, not a zero
+    /// outcome.
+    ///
+    /// The distinction is the whole point of the `Option`: a
+    /// `PruneOutcome { deleted: 0, remaining: 0 }` is a listing that
+    /// found an empty directory, which is a fact about the directory.
+    /// A failed listing is the absence of any fact, and the two must
+    /// not render as the same number.
+    #[test]
+    fn prune_to_cap_on_an_unlistable_dir_reports_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("never-created");
+        assert_eq!(prune_to_cap(&missing, 20, NO_BYTE_LIMIT), None);
+
+        // An empty directory, by contrast, is a known zero.
+        assert_eq!(
+            prune_to_cap(tmp.path(), 20, NO_BYTE_LIMIT),
+            Some(PruneOutcome {
+                deleted: 0,
+                remaining: 0
+            })
+        );
+    }
+
+    // ── recording a write and its prune ─────────────────────
+
+    /// A prune that could not list the directory must not overwrite a
+    /// known on-disk count with a fabricated zero.
+    ///
+    /// Driven through the two real functions rather than a hand-made
+    /// `None`, so the test fails if either half stops agreeing: a
+    /// `prune_to_cap` that returns `Some(default())` for a missing
+    /// directory, or a `record_write_and_prune` that stores
+    /// `remaining` unconditionally.
+    #[test]
+    fn a_failed_listing_leaves_the_on_disk_count_standing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("never-created");
+
+        let snap = Arc::new(Mutex::new(AppSnapshot::default()));
+        {
+            let mut s = snap.lock().unwrap();
+            // What an earlier successful prune (or the startup seed)
+            // left behind: 20 zips really are on disk.
+            s.auto_snapshots_on_disk = 20;
+            s.auto_snapshots_saved = 5;
+            s.auto_snapshots_pruned = 3;
+        }
+
+        record_write_and_prune(&snap, prune_to_cap(&missing, 20, NO_BYTE_LIMIT));
+
+        let s = snap.lock().unwrap();
+        // The write happened, so this one advances.
+        assert_eq!(s.auto_snapshots_saved, 6);
+        // The prune never ran, so these two do not.
+        assert_eq!(s.auto_snapshots_pruned, 3);
+        assert_eq!(
+            s.auto_snapshots_on_disk, 20,
+            "a failed listing must not render as an empty directory"
+        );
+    }
+
+    /// A prune that did list the directory is authoritative: the
+    /// on-disk count is replaced by what it counted, not added to it.
+    #[test]
+    fn a_successful_prune_replaces_the_on_disk_count() {
+        let snap = Arc::new(Mutex::new(AppSnapshot::default()));
+        {
+            let mut s = snap.lock().unwrap();
+            s.auto_snapshots_on_disk = 7;
+            s.auto_snapshots_saved = 5;
+            s.auto_snapshots_pruned = 3;
+        }
+
+        record_write_and_prune(
+            &snap,
+            Some(PruneOutcome {
+                deleted: 2,
+                remaining: 20,
+            }),
+        );
+
+        let s = snap.lock().unwrap();
+        assert_eq!(s.auto_snapshots_saved, 6);
+        // Deletions accumulate across the session.
+        assert_eq!(s.auto_snapshots_pruned, 5);
+        // The on-disk reading does not: it is absolute.
+        assert_eq!(s.auto_snapshots_on_disk, 20);
     }
 
     // ── on-disk count seeded before the first tick ───

@@ -1036,6 +1036,20 @@ Key design points:
   Rendering the lifetime `auto_snapshots_saved` there instead gave
   an operator `97/20`, which they reasonably read as pruning having
   failed when the directory held exactly 20 zips (issue #433).
+
+  Two things follow from the numerator being a listing. One listing
+  runs at startup, before the first write, so a directory inherited
+  from an earlier run reads correctly from session start rather than
+  showing `0/{cap}` for a full interval. And a listing that fails --
+  a permission change, the directory swapped under the process, a
+  file-descriptor exhaustion -- leaves the last reading standing
+  instead of replacing it with a zero: the line can therefore be up
+  to one interval stale (the hover says "as of the last prune"), but
+  it never claims an empty directory it has not seen. A listing that
+  genuinely finds nothing does render `0/{cap}`. The `warn` for an
+  unreadable output directory is where to look when the number stops
+  advancing; a missing directory at startup is routine and logs at
+  `debug`, since the first write is what creates it.
 - Rolling cap: after each successful write, `prune_to_cap` lists
   `ryll-auto-snapshot-*.zip` in the output dir, sorts
   lexicographically (= chronologically by filename construction),

@@ -988,8 +988,12 @@ At session start, an `Info` notification confirms auto-snapshot mode is enabled
 with the interval, cap, and target path. The status bar shows
 `Auto-snapshot: N/{cap}` while the mode runs, where N is the number of zips in
 the directory: it rises with each write until the cap is reached and then stays
-there, because pruning keeps it bounded. Hover the line for how many this
-session wrote and pruned. No per-snapshot notifications are sent so the panel
+there, because pruning keeps it bounded. Reusing a `--bug-report-dir` starts it
+at whatever the previous run left behind, counted at startup. Hover the line for
+how many this session wrote and pruned. N comes from a listing taken after each
+write, so it holds its last value — rather than dropping to zero — if the
+directory ever cannot be read; a `cannot read output dir` warning in the log is
+the reason when it stops advancing. No per-snapshot notifications are sent so the panel
 doesn't spam.
 
 ### Finding and reading auto-snapshot files

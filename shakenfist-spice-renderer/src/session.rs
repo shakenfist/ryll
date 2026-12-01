@@ -834,8 +834,8 @@ pub async fn run_headless(
     // by any single consumer (e.g. a slow control-socket client).
     let event_bus = EventBus::new(EVENT_BROADCAST_CAPACITY);
     let event_broadcast_tx = event_bus.sender();
-    // Draws that changed pixels, counted by the bus's mirror task so
-    // the number means what the GUI's own frame count means. See
+    // Draws that landed on a surface, counted by the bus's mirror task
+    // so the number means what the GUI's own frame count means. See
     // `DrawOutcome::landed_on_a_surface` and issue #479.
     let frames_drawn = event_bus.frames_drawn();
 
