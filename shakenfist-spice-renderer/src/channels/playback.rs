@@ -1672,11 +1672,11 @@ impl Drop for UnlinkOnDrop {
     }
 }
 
-/// Map a SPICE audio-mode value to a [`PlaybackCodec`]. The
-/// mode comes from `SPICE_MSG_PLAYBACK_MODE`; values 1 and 3
-/// are the standard RAW and OPUS modes, anything else is
-/// surfaced via `Other` so a bug report can spot a codec we
-/// haven't seen.
+/// Map a SPICE audio-mode value to a
+/// [`crate::snapshots::PlaybackCodec`]. The mode comes from
+/// `SPICE_MSG_PLAYBACK_MODE`; values 1 and 3 are the standard
+/// RAW and OPUS modes, anything else is surfaced via `Other`
+/// so a bug report can spot a codec we haven't seen.
 fn codec_from_mode(mode: u16) -> crate::snapshots::PlaybackCodec {
     match mode {
         audio_data_mode::RAW => crate::snapshots::PlaybackCodec::Raw,

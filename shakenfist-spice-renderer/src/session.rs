@@ -836,7 +836,7 @@ pub async fn run_headless(
     let event_broadcast_tx = event_bus.sender();
     // Draws that changed pixels, counted by the bus's mirror task so
     // the number means what the GUI's own frame count means. See
-    // `DrawOutcome::changed_pixels` and issue #479.
+    // `DrawOutcome::landed_on_a_surface` and issue #479.
     let frames_drawn = event_bus.frames_drawn();
 
     // Headless mode does not paint anything, but the channel handlers still

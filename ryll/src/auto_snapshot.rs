@@ -134,18 +134,15 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
     (y as u64, m, d)
 }
 
-/// Prune the oldest auto-snapshot zips in `dir` until at most `cap`
-/// files remain and their combined size is at most `byte_cap` bytes.
-///
 /// What a prune did, and what it left behind.
 ///
 /// `remaining` is why this is a struct rather than a count: it is the
 /// number of auto-snapshot zips on disk after the prune, which the
-/// stats bar renders over the retention cap. Only the prune knows it,
-/// because the directory can hold zips this session did not write --
-/// an operator reusing one `--bug-report-dir` across restarts inherits
-/// the last run's -- so no counter of this session's writes can be
-/// turned into it. See issue #433.
+/// stats bar renders over the retention cap. Only a listing of the
+/// directory knows it, because the directory can hold zips this
+/// session did not write -- an operator reusing one `--bug-report-dir`
+/// across restarts inherits the last run's -- so no counter of this
+/// session's writes can be turned into it. See issue #433.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PruneOutcome {
     /// Files this prune deleted.
@@ -154,23 +151,20 @@ pub struct PruneOutcome {
     pub remaining: usize,
 }
 
-/// Both budgets are enforced because neither alone bounds the
-/// directory: a count cap says nothing about size (see
-/// `DEFAULT_AUTO_SNAPSHOT_BYTE_CAP`), and a byte cap alone would let a
-/// quiet session accumulate an unbounded number of tiny zips. Whichever
-/// binds first decides how many files go.
+/// The auto-snapshot zips in `dir`, as `(path, size in bytes)` sorted
+/// lexicographically by filename.
 ///
-/// Zips are sorted lexicographically by filename; by construction
-/// the filename embeds a UTC timestamp so lex order equals chronological
-/// order.
+/// Lex order equals chronological order by construction: the filename
+/// embeds a UTC timestamp as its leading component.
 ///
-/// Errors from `std::fs::remove_file` are logged at `warn` level but do
-/// not abort the prune — we delete as many as we can, and the next tick
-/// retries whatever is still over budget.
-pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> PruneOutcome {
-    // (path, size in bytes). A file that disappears between read_dir
-    // and its metadata call (operator tidying up, a second ryll on the
-    // same directory) is dropped rather than counted at zero.
+/// Shared by [`prune_to_cap`] and by the one listing
+/// [`run_auto_snapshot_loop`] takes before its first tick, so the
+/// definition of "an auto-snapshot zip in this directory" lives in one
+/// place. A file that disappears between `read_dir` and its metadata
+/// call (an operator tidying up, a second ryll on the same directory)
+/// is dropped rather than counted at zero. An unreadable directory
+/// yields `None`, which callers distinguish from an empty one.
+fn list_auto_snapshots(dir: &std::path::Path) -> Option<Vec<(PathBuf, u64)>> {
     let mut files: Vec<(PathBuf, u64)> = match std::fs::read_dir(dir) {
         Ok(rd) => rd
             .filter_map(|e| e.ok())
@@ -183,14 +177,39 @@ pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> PruneOu
             .filter_map(|e| e.metadata().ok().map(|m| (e.path(), m.len())))
             .collect(),
         Err(e) => {
-            warn!("auto-snapshot: cannot read output dir for pruning: {}", e);
-            return PruneOutcome::default();
+            warn!("auto-snapshot: cannot read output dir: {}", e);
+            return None;
         }
     };
-
-    // Lex sort = chronological sort by construction (timestamp is the
-    // leading component of the filename).
     files.sort();
+    Some(files)
+}
+
+/// Prune the oldest auto-snapshot zips in `dir` until at most `cap`
+/// files remain and their combined size is at most `byte_cap` bytes.
+///
+/// Returns a [`PruneOutcome`]: the files this prune deleted, and the
+/// files left in the directory afterwards.
+///
+/// Both budgets are enforced because neither alone bounds the
+/// directory: a count cap says nothing about size (see
+/// `DEFAULT_AUTO_SNAPSHOT_BYTE_CAP`), and a byte cap alone would let a
+/// quiet session accumulate an unbounded number of tiny zips. Whichever
+/// binds first decides how many files go.
+///
+/// The oldest go first: [`list_auto_snapshots`] returns them in
+/// chronological order.
+///
+/// Errors from `std::fs::remove_file` are logged at `warn` level but do
+/// not abort the prune — we delete as many as we can, and the next tick
+/// retries whatever is still over budget.
+pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> PruneOutcome {
+    // An unreadable directory is reported by the helper and leaves the
+    // outcome at its default: nothing deleted, and nothing known to be
+    // on disk.
+    let Some(files) = list_auto_snapshots(dir) else {
+        return PruneOutcome::default();
+    };
 
     // Walk oldest-first, accruing the deletion set until what would
     // remain satisfies both budgets.
@@ -234,11 +253,43 @@ async fn wait_for_cancel(cancel: &AtomicBool) {
     }
 }
 
+/// Record the auto-snapshot zips already in `dir` on `app_snapshot`,
+/// before any snapshot of this session's has been written.
+///
+/// `auto_snapshots_on_disk` is otherwise written only after a
+/// successful write and prune, so it reads 0 for a full interval (60 s
+/// and up, for the sessions operators arm this on). The case issue
+/// #433 is about -- an operator reusing one `--bug-report-dir` across
+/// restarts -- is exactly the one where the directory already holds
+/// `cap` zips at startup, so the stats bar would read
+/// `Auto-snapshot: 0/20` with 20 zips on disk: the same dishonest
+/// number as the `97/20` that issue reported.
+///
+/// A listing, not a prune. Enforcing the budget is the write path's
+/// job, and pruning here would delete the previous run's snapshots
+/// before this session has written one of its own.
+///
+/// An unreadable directory leaves the field alone rather than
+/// asserting zero; `list_auto_snapshots` has already logged it.
+fn seed_on_disk_count(dir: &std::path::Path, app_snapshot: &Arc<Mutex<AppSnapshot>>) {
+    let Some(files) = list_auto_snapshots(dir) else {
+        return;
+    };
+    if let Ok(mut snap) = app_snapshot.lock() {
+        snap.auto_snapshots_on_disk = files.len() as u64;
+    }
+}
+
 /// Run the auto-snapshot interval loop.
 ///
 /// This function is async and is intended to be called from a
 /// `tokio::spawn`ed task within a dedicated std::thread. It loops until
 /// `state.cancel` is set or the tokio runtime shuts down.
+///
+/// Before the first tick, one listing of `state.output_dir` seeds
+/// `auto_snapshots_on_disk` so the stats bar is right about an
+/// inherited directory from session start rather than from the first
+/// write (issue #433).
 ///
 /// Each tick:
 ///   1. Assemble a `BugReport` via `BugReport::new` (blocks ~2 s on a
@@ -265,6 +316,8 @@ pub async fn run_auto_snapshot_loop(state: AutoSnapshotState) {
     // snapshot after a full interval (they just saw the startup
     // notification and the mode is freshly armed).
     interval.tick().await;
+
+    seed_on_disk_count(&state.output_dir, &state.app_snapshot);
 
     let mut last_failure_notified_at: Option<Instant> = None;
 
@@ -613,9 +666,166 @@ mod tests {
         assert_eq!(prune.deleted, 1, "{:?}", prune);
         assert_eq!(prune.remaining, 20, "{:?}", prune);
 
-        // A file that cannot be deleted still counts as on disk.
+        // The listing agrees with `remaining` after a prune in which
+        // every deletion succeeded. The failed-deletion arithmetic has
+        // its own test below, which is where the directory is made
+        // undeletable on purpose.
         let listed = std::fs::read_dir(dir).unwrap().count();
         assert_eq!(listed, prune.remaining);
+    }
+
+    /// A zip the prune could not delete is still counted as on disk.
+    ///
+    /// `remaining` is `files.len() - deleted` rather than
+    /// `files.len() - to_delete`, so a `remove_file` that fails leaves
+    /// the file in the numerator -- which is honest, because the file
+    /// is still there and still counts against the cap. Without this
+    /// test the arithmetic is only ever exercised on the happy path
+    /// and nothing would notice it changing to the wrong subtrahend.
+    #[cfg(unix)]
+    #[test]
+    fn prune_to_cap_counts_an_undeletable_zip_as_on_disk() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        // Root (and anything holding CAP_DAC_OVERRIDE) bypasses the
+        // directory write bit, so the deletions would succeed and the
+        // test would assert the opposite of what it is for. Probe for
+        // the capability rather than comparing euid to 0: the probe
+        // tests the property the test depends on, and needs no libc.
+        let probe = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o555)).unwrap();
+        let mode_bits_bite = std::fs::write(probe.path().join("probe"), b"x").is_err();
+        std::fs::set_permissions(probe.path(), std::fs::Permissions::from_mode(0o755)).unwrap();
+        if !mode_bits_bite {
+            eprintln!("skipping: directory mode bits are bypassed for this user");
+            return;
+        }
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        for i in 0..21u32 {
+            let name = format!("ryll-auto-snapshot-2026-05-18T00-00-{:02}Z-T+0.0s.zip", i);
+            write_fake_zip(dir, &name);
+        }
+
+        // r-xr-xr-x: the zips are still listable and statable, but no
+        // entry can be removed from the directory.
+        let original = std::fs::metadata(dir).unwrap().permissions();
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let prune = prune_to_cap(dir, 20, NO_BYTE_LIMIT);
+
+        // Restore before asserting, so a failure does not leave a
+        // read-only directory for `TempDir::drop` to choke on.
+        std::fs::set_permissions(dir, original).unwrap();
+
+        assert_eq!(prune.deleted, 0, "{:?}", prune);
+        assert_eq!(prune.remaining, 21, "{:?}", prune);
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 21);
+    }
+
+    // ── on-disk count seeded before the first tick ───
+
+    /// The stats bar is right about an inherited directory from
+    /// session start, not from the first write.
+    ///
+    /// This is the half of issue #433 that survived the first fix:
+    /// `auto_snapshots_on_disk` was written only after a write and a
+    /// prune, so the operator reusing one `--bug-report-dir` -- the
+    /// case the issue is about -- read `0/20` for a full interval with
+    /// 20 zips on disk.
+    #[test]
+    fn seed_on_disk_count_reports_an_inherited_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        // 20 zips from the previous run, at the cap.
+        for i in 0..20u32 {
+            let name = format!("ryll-auto-snapshot-2026-05-18T00-00-{:02}Z-T+0.0s.zip", i);
+            write_fake_zip(dir, &name);
+        }
+
+        let snap = Arc::new(Mutex::new(AppSnapshot::default()));
+        seed_on_disk_count(dir, &snap);
+
+        let on_disk = snap.lock().unwrap().auto_snapshots_on_disk;
+        assert_eq!(on_disk, 20, "inherited zips must be counted at startup");
+    }
+
+    /// Only auto-snapshot zips count, and an empty directory seeds 0.
+    #[test]
+    fn seed_on_disk_count_ignores_unrelated_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        let snap = Arc::new(Mutex::new(AppSnapshot::default()));
+        seed_on_disk_count(dir, &snap);
+        assert_eq!(snap.lock().unwrap().auto_snapshots_on_disk, 0);
+
+        write_fake_zip(dir, "unrelated-blob.zip");
+        write_fake_zip(dir, "ryll-auto-snapshot-2026-05-18T00-00-00Z-T+0.0s.zip");
+        seed_on_disk_count(dir, &snap);
+        assert_eq!(snap.lock().unwrap().auto_snapshots_on_disk, 1);
+    }
+
+    /// The loop itself seeds the count, before its first tick.
+    ///
+    /// `seed_on_disk_count` being right is not enough: the reviewer of
+    /// #831 noted that nothing exercised the path from the loop into
+    /// `AppSnapshot`, so a dropped call at the one call site would go
+    /// unnoticed. Arming `cancel` up front makes that cheap to test --
+    /// the loop seeds, then exits at the first cancel poll without
+    /// assembling a bug report (which blocks ~2 s on a metrics
+    /// sample), so this test costs one poll interval and no I/O
+    /// beyond the listing.
+    #[tokio::test(flavor = "current_thread")]
+    async fn run_auto_snapshot_loop_seeds_the_on_disk_count_before_its_first_tick() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        for i in 0..3u32 {
+            let name = format!("ryll-auto-snapshot-2026-05-18T00-00-{:02}Z-T+0.0s.zip", i);
+            write_fake_zip(&dir, &name);
+        }
+
+        let app_snapshot = Arc::new(Mutex::new(AppSnapshot::default()));
+        let state = AutoSnapshotState {
+            traffic: Arc::new(TrafficBuffers::new()),
+            channel_snapshots: ChannelSnapshots::new(),
+            app_snapshot: app_snapshot.clone(),
+            notifications: Arc::new(Mutex::new(crate::notifications::NotificationStore::new())),
+            target: "test".to_string(),
+            output_dir: dir,
+            // Long enough that the loop cannot reach a tick: the only
+            // write to `auto_snapshots_on_disk` this test can observe
+            // is the seed.
+            interval: Duration::from_secs(3600),
+            cap: 20,
+            byte_cap: NO_BYTE_LIMIT,
+            // Already set, so the loop exits at its first cancel poll.
+            cancel: Arc::new(AtomicBool::new(true)),
+        };
+
+        run_auto_snapshot_loop(state).await;
+
+        let on_disk = app_snapshot.lock().unwrap().auto_snapshots_on_disk;
+        assert_eq!(on_disk, 3, "the loop must seed the count before ticking");
+        // The seed is a listing, not a prune: the inherited zips are
+        // still there.
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 3);
+    }
+
+    /// An unreadable directory leaves the field alone rather than
+    /// overwriting a known count with a fabricated zero.
+    #[test]
+    fn seed_on_disk_count_leaves_the_field_alone_when_the_dir_is_unreadable() {
+        let tmp = tempfile::tempdir().unwrap();
+        let missing = tmp.path().join("no-such-directory");
+
+        let snap = Arc::new(Mutex::new(AppSnapshot::default()));
+        snap.lock().unwrap().auto_snapshots_on_disk = 7;
+        seed_on_disk_count(&missing, &snap);
+        assert_eq!(snap.lock().unwrap().auto_snapshots_on_disk, 7);
     }
 
     // ── retire-and-respawn helper ───────────────────────────

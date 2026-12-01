@@ -82,7 +82,8 @@ impl EventBus {
     /// mirror task.
     ///
     /// This is the frames-received quantity for every mode with a
-    /// bus, defined by [`DrawOutcome::changed_pixels`] so it means
+    /// bus, defined by [`crate::surface_mirror::DrawOutcome::landed_on_a_surface`]
+    /// so it means
     /// the same thing as the GUI's own count rather than being
     /// `ImageReady` events off the bus. A counter rather than a
     /// return value because the mirror task owns the apply loop and
@@ -91,6 +92,15 @@ impl EventBus {
     ///
     /// Monotonic for the life of the bus, and `Relaxed`: it is read
     /// for display, never to order anything.
+    ///
+    /// Counted off a `broadcast`, so a slow mirror task that sees
+    /// `RecvError::Lagged(n)` never counts those `n` events: the
+    /// mirror resyncs its surfaces and marks everything damaged, so
+    /// the pixels recover, but this counter undercounts from the lag
+    /// onward. A `surface mirror lagged by N events` warning in the
+    /// log is how much. The GUI's own count does not have that gap:
+    /// it counts off an mpsc, which drops nothing. See
+    /// `lagged_mirror_ends_fully_damaged`.
     pub fn frames_drawn(&self) -> Arc<AtomicU64> {
         self.frames_drawn.clone()
     }
@@ -151,7 +161,7 @@ impl EventBus {
                 match mirror_rx.recv().await {
                     Ok(event) => {
                         let mut m = mirror.lock().await;
-                        if m.apply_event(&event).changed_pixels() {
+                        if m.apply_event(&event).landed_on_a_surface() {
                             frames_drawn.fetch_add(1, Ordering::Relaxed);
                         }
                     }
@@ -245,7 +255,7 @@ mod tests {
 
     /// `frames_drawn` counts every draw that changed pixels, not just
     /// the `ImageReady`s, and the bus's count agrees with applying the
-    /// same events to a bare mirror and asking `changed_pixels`.
+    /// same events to a bare mirror and asking `landed_on_a_surface`.
     ///
     /// The headless drain used to count `ImageReady` events off the
     /// bus while the GUI counted every landed draw op, so a
@@ -285,7 +295,7 @@ mod tests {
         let mut reference = SurfaceMirror::new();
         let expected = events
             .iter()
-            .filter(|event| reference.apply_event(event).changed_pixels())
+            .filter(|event| reference.apply_event(event).landed_on_a_surface())
             .count();
         assert_eq!(expected as u64, frames.load(Ordering::Relaxed));
     }
@@ -297,6 +307,7 @@ mod tests {
         // `Lagged` however far it had got.
         let bus = EventBus::new(1);
         let mirror = bus.mirror();
+        let frames = bus.frames_drawn();
         let (tx, rx) = mpsc::channel(16);
 
         // Start from a surface with no pending damage, created through
@@ -330,6 +341,20 @@ mod tests {
         // Draws of 1x1 alone would leave a 1x1 damage rect.
         assert_eq!(s.damage().rects(), &[DamageRect::new(0, 0, 4, 4)]);
         assert!(s.is_dirty());
+
+        // Known behaviour, pinned so it is a decision and not a
+        // surprise: the draws dropped by the lag are never counted.
+        // The pixels are repaired -- the resync above marks everything
+        // damaged, so the guest's next redraw resends them -- but the
+        // counter just stops short, so `frames=` undercounts from the
+        // lag onward. Ten draws went onto the bus; at most one was
+        // received before the capacity-1 bus overran. See the
+        // "Frames received" bullet in docs/diagnostics.md.
+        assert!(
+            frames.load(Ordering::Relaxed) < 10,
+            "a lagged mirror cannot have counted every draw: {}",
+            frames.load(Ordering::Relaxed)
+        );
     }
 
     /// Wait until the mirror holds exactly `keys`.

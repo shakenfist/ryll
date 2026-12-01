@@ -5,9 +5,9 @@
 //!
 //! - [`SyntheticFrameSource`] — deterministic test pattern,
 //!   used by encoder unit tests and `--web` bring-up.
-//! - [`RealFrameSource`] — reads from a [`SurfaceMirror`] under
-//!   a non-blocking [`tokio::sync::Mutex::try_lock`]; this is
-//!   the substrate that turns SPICE pixels into encoder input.
+//! - [`RealFrameSource`] — reads from a [`crate::SurfaceMirror`]
+//!   under a non-blocking [`tokio::sync::Mutex::try_lock`]; this
+//!   is the substrate that turns SPICE pixels into encoder input.
 
 /// A reference to one frame's pixel data.
 ///
@@ -34,7 +34,8 @@ pub struct FrameRef<'a> {
 /// Provides frames of RGBA pixels to the encoder.
 ///
 /// Implementors handle dirty tracking and any synchronisation
-/// with concurrent writers. The encoder calls [`next_frame`]
+/// with concurrent writers. The encoder calls
+/// [`FrameSource::next_frame`]
 /// on each tick and skips the tick when `None` is returned,
 /// so implementations should return `None` when no new pixels
 /// are available since the last call.
@@ -52,7 +53,8 @@ pub trait FrameSource: Send + 'static {
     fn next_frame(&mut self) -> Option<FrameRef<'_>>;
 }
 
-/// A `FrameSource` that reads from a [`SurfaceMirror`]'s primary
+/// A `FrameSource` that reads from a
+/// [`crate::SurfaceMirror`]'s primary
 /// surface.
 ///
 /// On each [`FrameSource::next_frame`] call:
@@ -64,7 +66,8 @@ pub trait FrameSource: Send + 'static {
 /// 2. Look up the primary surface. Return `None` if the SPICE
 ///    session has not yet produced a primary (e.g. the first
 ///    `SurfaceCreated` / `ImageReady` is still in flight).
-/// 3. Check [`DisplaySurface::consume_dirty`]. Return `None`
+/// 3. Check [`crate::display::DisplaySurface::consume_dirty`].
+///    Return `None`
 ///    when the surface is unchanged since the last call so the
 ///    encoder genuinely encodes-on-dirty rather than re-encoding
 ///    static frames at FPS cadence.
@@ -93,7 +96,7 @@ pub struct RealFrameSource {
 }
 
 impl RealFrameSource {
-    /// Wrap an existing [`SurfaceMirror`] handle. The mirror is
+    /// Wrap an existing [`crate::SurfaceMirror`] handle. The mirror is
     /// shared with the apply-event task — both ends use
     /// `tokio::sync::Mutex` so the apply-event side can `lock`
     /// asynchronously while the encoder side `try_lock`s

@@ -178,8 +178,8 @@ impl RyllApp {
             ui.separator();
             ui.label(auto_snapshot_label(on_disk, self.auto_snapshot_cap))
                 .on_hover_text(format!(
-                    "{} zips on disk, which the cap bounds. \
-                     {} written and {} pruned this session.",
+                    "{} zips on disk as of the last prune, which the cap \
+                     bounds. {} written and {} pruned this session.",
                     on_disk, saved, pruned
                 ));
         }

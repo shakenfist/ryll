@@ -14,12 +14,12 @@ Ryll tracks:
   boundaries (true frame completions), not individual draw operations.
   The window keeps the most recent 120 timestamps for an accurate
   short-term reading.
-- **Frames received**: Draw ops that changed pixels -- a draw that
-  landed on a surface, including the one that auto-created the surface
-  it landed on. Not `DisplayMark` boundaries (those drive FPS above)
-  and not image draws alone: a `FillRect` that painted counts, and a
-  draw naming a surface that does not exist does not. One definition,
-  `DrawOutcome::changed_pixels` in
+- **Frames received**: Draw ops that landed on a surface, including
+  the one that auto-created the surface it landed on. Not
+  `DisplayMark` boundaries (those drive FPS above) and not image draws
+  alone: a `FillRect` that painted counts, and a draw naming a surface
+  that does not exist does not. One definition,
+  `DrawOutcome::landed_on_a_surface` in
   `shakenfist-spice-renderer/src/surface_mirror.rs`, so the number
   means the same thing in every mode: the GUI counts it as it applies
   events to its own surfaces (`frames_received` in the bug report's
@@ -30,6 +30,20 @@ Ryll tracks:
   landed, so a draw-heavy workload such as a boot console reported far
   fewer frames headless than in the GUI under the same name
   (issue #479).
+
+  Two things the count deliberately does not promise. It measures
+  landing, not pixels: a draw whose rect clips away entirely still
+  counts, because the draw found its surface. And the bus-side count
+  is taken by the surface-mirror task, which reads a `broadcast`, so a
+  `surface mirror lagged by N events` warning in the log means those
+  N draws went uncounted and `frames=` undercounts by at least that
+  much from then on. The GUI's count has no such gap -- it counts off
+  an mpsc, which drops nothing -- so a lagging session is the one case
+  where the two readings legitimately differ.
+
+  Not to be confused with the control socket's per-video-stream
+  `frames_received` (see `docs/control-socket-protocol.md`), which is
+  a decode count for one stream rather than this app-level total.
 - **Bytes in/out**: Network throughput per channel
 - **RTT**: Round trip on the inputs channel, in milliseconds, shown in
   the status bar as `RTT` once the pointer has moved. SPICE has no

@@ -261,10 +261,10 @@ impl RyllApp {
             | DrawOutcome::NotDisplay => {}
         }
         // Every draw that lands counts, including the one that
-        // auto-created its surface. `changed_pixels` is the shared
+        // auto-created its surface. `landed_on_a_surface` is the shared
         // definition, so this and the count the non-GUI modes take
         // from the event bus's mirror task are the same quantity.
-        if outcome.changed_pixels() {
+        if outcome.landed_on_a_surface() {
             self.stats.frames_received += 1;
         }
     }
