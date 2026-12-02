@@ -17,7 +17,15 @@
 ///   - write_zip failures: always `warn!`. A `NotifySeverity::Warn`
 ///     notification is pushed once per 5-minute window so the operator
 ///     knows something is wrong without being spammed.
-///   - prune failures: `warn!` only; the interval loop continues.
+///   - prune failures: `warn!` only; the interval loop continues. Two
+///     exceptions, both because an absent path is routine rather than
+///     a fault (see `path_is_absent`): a directory that does not exist
+///     yet logs at `debug`, which is every run's startup listing, and
+///     a zip another process removed before the prune reached it is
+///     not a failure at all. A prune that could not list the
+///     directory returns `None` and leaves the on-disk reading
+///     standing, rather than overwriting it with a zero nothing
+///     measured.
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -153,27 +161,42 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
 /// nobody reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PruneOutcome {
-    /// Files this prune deleted.
+    /// Files this prune deleted. Not the same as files it took off
+    /// disk: a zip someone else removed between the listing and the
+    /// removal is gone without this prune having deleted it, so it
+    /// lowers `remaining` without raising this.
     pub deleted: usize,
     /// Files left in the directory afterwards.
     pub remaining: usize,
 }
 
-/// Whether failing to list the output directory with this error is a
-/// routine condition rather than something to warn an operator about.
+/// Whether a filesystem error on a path in the output directory means
+/// the path simply is not there, as opposed to being there and
+/// refusing us.
 ///
-/// Only one is: the directory does not exist yet. The startup seeding
-/// listing runs before the first tick's `create_dir_all`, so on a first
-/// run -- or any run with a fresh `--bug-report-dir` -- `NotFound` is
-/// the expected answer, and warning about it would put
-/// `cannot read output dir` in the log of a perfectly healthy startup.
-/// Every other error means the directory is there and we cannot read
-/// it, which is worth saying out loud at either call site.
+/// Both of this module's filesystem failure paths turn on it, and both
+/// read an absence as routine rather than as a fault:
 ///
-/// A named predicate rather than an inline `== NotFound` because the
-/// log level a healthy startup produces is a decision, and this is
-/// where a test can hold it.
-fn listing_failure_is_routine(kind: std::io::ErrorKind) -> bool {
+///   - A `read_dir` that cannot find the directory. The startup
+///     seeding listing runs before the first tick's `create_dir_all`,
+///     so on a first run -- or any run with a fresh
+///     `--bug-report-dir` -- `NotFound` is the expected answer, and
+///     warning about it would put `cannot read output dir` in the log
+///     of a perfectly healthy startup.
+///   - A `remove_file` that cannot find the zip it was pruning. A
+///     second ryll on the same directory, or an operator tidying up,
+///     can take it between [`list_auto_snapshots`] and the removal.
+///     The zip is not on disk, so counting it as deleted is the
+///     honest reading; counting it as remaining reports a file that
+///     is gone, and warning reports a success as a failure.
+///
+/// Every other error means the path is there and we could not act on
+/// it, which is worth saying out loud at every call site.
+///
+/// A named predicate rather than an inline `== NotFound` because what
+/// a healthy session is allowed to log, and what counts as on disk,
+/// are decisions -- and this is where a test can hold them.
+fn path_is_absent(kind: std::io::ErrorKind) -> bool {
     kind == std::io::ErrorKind::NotFound
 }
 
@@ -195,8 +218,8 @@ fn listing_failure_is_routine(kind: std::io::ErrorKind) -> bool {
 /// here at very different moments and only one of them can legitimately
 /// find no directory.
 ///
-/// A listing failure [`listing_failure_is_routine`] calls routine logs
-/// at `debug`; anything else logs at `warn`.
+/// A failure [`path_is_absent`] calls an absence logs at `debug`;
+/// anything else logs at `warn`.
 fn list_auto_snapshots(dir: &std::path::Path, context: &str) -> Option<Vec<(PathBuf, u64)>> {
     let mut files: Vec<(PathBuf, u64)> = match std::fs::read_dir(dir) {
         Ok(rd) => rd
@@ -209,7 +232,7 @@ fn list_auto_snapshots(dir: &std::path::Path, context: &str) -> Option<Vec<(Path
             })
             .filter_map(|e| e.metadata().ok().map(|m| (e.path(), m.len())))
             .collect(),
-        Err(e) if listing_failure_is_routine(e.kind()) => {
+        Err(e) if path_is_absent(e.kind()) => {
             debug!(
                 "auto-snapshot: output dir {} is not there yet ({}): {}",
                 dir.display(),
@@ -254,14 +277,28 @@ fn list_auto_snapshots(dir: &std::path::Path, context: &str) -> Option<Vec<(Path
 ///
 /// Errors from `std::fs::remove_file` are logged at `warn` level but do
 /// not abort the prune — we delete as many as we can, and the next tick
-/// retries whatever is still over budget.
+/// retries whatever is still over budget. A zip [`path_is_absent`]
+/// says was already gone is the exception: see [`prune_listed`].
 pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> Option<PruneOutcome> {
     // An unlistable directory is reported by the helper and yields
     // `None`, not a zero outcome: a fabricated `remaining: 0` would
     // overwrite a known on-disk count with the same kind of dishonest
     // number this module exists to stop rendering.
     let files = list_auto_snapshots(dir, "for pruning")?;
+    Some(prune_listed(&files, cap, byte_cap))
+}
 
+/// Enforce both budgets over an already-taken listing.
+///
+/// Split from [`prune_to_cap`] so that `files` is an argument rather
+/// than something a test has to arrange on disk. The case that needs
+/// it is the one the listing cannot represent: an entry that was real
+/// when the directory was read and is gone by the time
+/// `remove_file` reaches it, because a second ryll on the same
+/// directory or an operator tidying up took it in between. Passing a
+/// path that does not exist *is* that race, with no second process to
+/// orchestrate.
+fn prune_listed(files: &[(PathBuf, u64)], cap: usize, byte_cap: u64) -> PruneOutcome {
     // Walk oldest-first, accruing the deletion set until what would
     // remain satisfies both budgets.
     let mut remaining_count = files.len();
@@ -273,25 +310,47 @@ pub fn prune_to_cap(dir: &std::path::Path, cap: usize, byte_cap: u64) -> Option<
         to_delete += 1;
     }
 
+    // Two counts, not one, because they answer different questions:
+    // `deleted` is what this prune removed and feeds the session's
+    // lifetime prune counter, while a zip someone else removed is off
+    // disk without this prune having pruned it. Only `remaining`
+    // cares about the second.
     let mut deleted = 0usize;
+    let mut already_gone = 0usize;
     for (path, len) in files.iter().take(to_delete) {
         match std::fs::remove_file(path) {
             Ok(()) => {
                 debug!("auto-snapshot: pruned {} ({} bytes)", path.display(), len);
                 deleted += 1;
             }
+            // Already gone -- a second ryll on this directory, or an
+            // operator tidying up, between the listing and this call.
+            // The zip is off disk, which is the state the prune was
+            // reaching for, so it lowers `remaining` and says so at
+            // `debug`. Lumping it in with the failures would both warn
+            // about a success and leave `remaining` claiming a file
+            // that is not there.
+            Err(e) if path_is_absent(e.kind()) => {
+                debug!(
+                    "auto-snapshot: {} was already gone when pruning: {}",
+                    path.display(),
+                    e
+                );
+                already_gone += 1;
+            }
             Err(e) => {
                 warn!("auto-snapshot: failed to prune {}: {}", path.display(), e);
             }
         }
     }
-    Some(PruneOutcome {
+    PruneOutcome {
         deleted,
-        // What the listing found, less what we actually managed to
-        // delete, so a failed `remove_file` is still counted as on
-        // disk -- which it is.
-        remaining: files.len() - deleted,
-    })
+        // What the listing found, less everything that is no longer on
+        // disk, so a `remove_file` that genuinely failed (EPERM,
+        // EBUSY) is still counted as present -- which it is -- while
+        // one that found the zip already gone is not.
+        remaining: files.len() - deleted - already_gone,
+    }
 }
 
 /// Yield until `cancel` becomes `true`. Polls every 500 ms so a
@@ -362,9 +421,12 @@ fn seed_on_disk_count(dir: &std::path::Path, app_snapshot: &Arc<Mutex<AppSnapsho
 /// `auto_snapshots_pruned` is likewise only advanced by a prune that
 /// ran, since a prune that never listed deleted nothing.
 ///
-/// A separate function from the loop because the loop body cannot be
-/// reached by a test: this is where the choice lives, so this is what
-/// the tests drive.
+/// A separate function from the loop because driving the loop body
+/// costs a real tick, and a real tick assembles a whole `BugReport`:
+/// this is where the choice lives, so this is what most of the tests
+/// drive. One does pay for the tick, to pin the fact that the loop
+/// calls this at all
+/// (`run_auto_snapshot_loop_records_the_write_and_its_prune`).
 fn record_write_and_prune(app_snapshot: &Arc<Mutex<AppSnapshot>>, prune: Option<PruneOutcome>) {
     let Ok(mut snap) = app_snapshot.lock() else {
         return;
@@ -593,23 +655,22 @@ mod tests {
     /// as an error put `cannot read output dir: No such file or
     /// directory` at `warn` in the log of every healthy first run.
     /// The permission and I/O cases must stay loud, so this is not
-    /// "ignore listing failures".
+    /// "ignore filesystem failures" -- and on the prune path the same
+    /// distinction decides whether a zip counts as on disk, so a
+    /// `PermissionDenied` widened into this predicate would make
+    /// `remaining` undercount rather than merely go quiet.
     #[test]
-    fn only_a_missing_directory_is_a_routine_listing_failure() {
+    fn only_a_missing_path_counts_as_absent() {
         use std::io::ErrorKind;
 
-        assert!(listing_failure_is_routine(ErrorKind::NotFound));
+        assert!(path_is_absent(ErrorKind::NotFound));
 
         for kind in [
             ErrorKind::PermissionDenied,
             ErrorKind::NotADirectory,
             ErrorKind::Other,
         ] {
-            assert!(
-                !listing_failure_is_routine(kind),
-                "{:?} must still warn",
-                kind
-            );
+            assert!(!path_is_absent(kind), "{:?} must still warn", kind);
         }
     }
 
@@ -812,12 +873,17 @@ mod tests {
 
     /// A zip the prune could not delete is still counted as on disk.
     ///
-    /// `remaining` is `files.len() - deleted` rather than
-    /// `files.len() - to_delete`, so a `remove_file` that fails leaves
+    /// `remaining` subtracts what came off disk rather than what the
+    /// prune set out to delete, so a `remove_file` that fails leaves
     /// the file in the numerator -- which is honest, because the file
     /// is still there and still counts against the cap. Without this
     /// test the arithmetic is only ever exercised on the happy path
     /// and nothing would notice it changing to the wrong subtrahend.
+    ///
+    /// This is the `PermissionDenied` half of the pair.
+    /// `prune_listed_counts_a_zip_someone_else_removed_as_gone` is the
+    /// other, where the file is absent rather than defended, and the
+    /// two must not be answered the same way.
     #[cfg(unix)]
     #[test]
     fn prune_to_cap_counts_an_undeletable_zip_as_on_disk() {
@@ -859,6 +925,62 @@ mod tests {
         assert_eq!(prune.deleted, 0, "{:?}", prune);
         assert_eq!(prune.remaining, 21, "{:?}", prune);
         assert_eq!(std::fs::read_dir(dir).unwrap().count(), 21);
+    }
+
+    /// A zip another process removed between the listing and the prune
+    /// is counted as gone, not as remaining -- and not as pruned.
+    ///
+    /// `list_auto_snapshots`'s own doc comment contemplates a second
+    /// ryll on the same directory and an operator tidying up, and in
+    /// exactly that case `remove_file` returns `NotFound`. Counting it
+    /// against `remaining` reports a zip that is not on disk, which is
+    /// the fabricated number this module exists to stop rendering,
+    /// arrived at from a third direction. Counting it as `deleted`
+    /// would instead credit this prune with a removal it did not make,
+    /// so the two counts move independently here.
+    ///
+    /// The race is delivered as an argument rather than orchestrated:
+    /// to `prune_listed`, a listed path that does not exist is
+    /// indistinguishable from one that vanished a microsecond ago.
+    #[test]
+    fn prune_listed_counts_a_zip_someone_else_removed_as_gone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+
+        for i in 0..3u32 {
+            let name = format!("ryll-auto-snapshot-2026-05-18T00-00-{:02}Z-T+0.0s.zip", i);
+            write_fake_zip(dir, &name);
+        }
+        let mut files = list_auto_snapshots(dir, "test").expect(LISTED);
+        assert_eq!(files.len(), 3);
+
+        // The oldest two are the prune set at cap 1. Unlink the very
+        // oldest after the listing, as a second process would.
+        std::fs::remove_file(&files[0].0).unwrap();
+
+        let prune = prune_listed(&files, 1, NO_BYTE_LIMIT);
+        assert_eq!(
+            prune.deleted, 1,
+            "only the one this prune removed itself: {:?}",
+            prune
+        );
+        assert_eq!(
+            prune.remaining, 1,
+            "both of the oldest two are off disk: {:?}",
+            prune
+        );
+        assert_eq!(
+            std::fs::read_dir(dir).unwrap().count(),
+            prune.remaining,
+            "the directory must agree with `remaining`"
+        );
+
+        // A listed path that never existed is the same answer, which
+        // is what makes the arithmetic independent of how the file
+        // came to be absent.
+        files[0].0 = dir.join("ryll-auto-snapshot-2026-05-18T00-00-99Z-T+0.0s.zip");
+        let prune = prune_listed(&files, 0, NO_BYTE_LIMIT);
+        assert_eq!(prune.remaining, 0, "{:?}", prune);
     }
 
     /// A directory that cannot be listed yields `None`, not a zero
@@ -1048,6 +1170,83 @@ mod tests {
         // The seed is a listing, not a prune: the inherited zips are
         // still there.
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 3);
+    }
+
+    /// The loop's write path records the write and the prune that
+    /// followed it.
+    ///
+    /// The test above stops before the first tick, so it cannot see
+    /// the other call into `AppSnapshot`: a change that dropped
+    /// `record_write_and_prune` from the loop body, or reordered it
+    /// before the write, would have left the suite green with the
+    /// status line rendering the startup seed for the life of the
+    /// session. `record_write_and_prune` and `prune_to_cap` are each
+    /// pinned on their own; this is the wire between them and a
+    /// completed write.
+    ///
+    /// It costs a real tick, which assembles a whole `BugReport` and
+    /// so blocks about two seconds on a runtime-metrics sample. That
+    /// is why it is the only test here that takes one, and why the
+    /// assertion is the invariant (the on-disk reading agrees with the
+    /// writes this session made) rather than a fixed count: whether
+    /// the cancel lands during the first write or a second tick slips
+    /// in first, the relationship is what the call site is for.
+    ///
+    /// `cancel` is set from a spawned task a good second into a write
+    /// that takes two, so the loop's post-select cancel check stops it
+    /// at the next iteration rather than before the first tick.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn run_auto_snapshot_loop_records_the_write_and_its_prune() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+
+        let app_snapshot = Arc::new(Mutex::new(AppSnapshot::default()));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let state = AutoSnapshotState {
+            traffic: Arc::new(TrafficBuffers::new()),
+            channel_snapshots: ChannelSnapshots::new(),
+            app_snapshot: app_snapshot.clone(),
+            notifications: Arc::new(Mutex::new(crate::notifications::NotificationStore::new())),
+            target: "test".to_string(),
+            output_dir: dir.clone(),
+            // Short enough to tick promptly; the loop skips the first
+            // immediate tick, so this is the wait before the one write
+            // this test is about.
+            interval: Duration::from_millis(50),
+            cap: 20,
+            byte_cap: NO_BYTE_LIMIT,
+            cancel: cancel.clone(),
+        };
+
+        let stopper = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            cancel.store(true, Ordering::Relaxed);
+        });
+
+        // Bounded so a loop that never notices the cancel fails the
+        // test instead of hanging the suite.
+        tokio::time::timeout(Duration::from_secs(120), run_auto_snapshot_loop(state))
+            .await
+            .expect("the loop must exit once cancel is set");
+        stopper.await.unwrap();
+
+        let snap = app_snapshot.lock().unwrap();
+        assert!(
+            snap.auto_snapshots_saved >= 1,
+            "the loop must reach one tick: {:?}",
+            snap.auto_snapshots_saved
+        );
+        assert_eq!(
+            snap.auto_snapshots_on_disk,
+            Some(snap.auto_snapshots_saved),
+            "the write path must record the prune's listing, not leave \
+             the seed standing"
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count() as u64,
+            snap.auto_snapshots_saved,
+            "the zips are really there"
+        );
     }
 
     /// An unreadable directory leaves the field alone rather than

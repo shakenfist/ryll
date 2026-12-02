@@ -24,8 +24,9 @@ Ryll tracks:
   means the same thing in every mode: the GUI counts it as it applies
   events to its own surfaces (`frames_received` in the bug report's
   `app_snapshot`), and headless, web and RDP count it in the event
-  bus's surface-mirror task (`EventBus::frames_drawn`, which headless
-  logs as `frames=` in its periodic `Stats:` line). The headless count
+  bus's surface-mirror task (read with
+  `EventBus::frames_drawn_handle`, which headless logs as `frames=` in
+  its periodic `Stats:` line). The headless count
   used to be `ImageReady` events off the bus whether or not they
   landed, so a draw-heavy workload such as a boot console reported far
   fewer frames headless than in the GUI under the same name
