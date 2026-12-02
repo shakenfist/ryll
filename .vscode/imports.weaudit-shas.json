@@ -1,6 +1,28 @@
 {
   "version": 1,
   "files": {
+    ".github/workflows/codeql-analysis.yml": {
+      "sha": "d47d989db0b635f5c811da4f06f0607bcfdaf526",
+      "date": "2026-12-01",
+      "imported": {
+        "repo": "shakenfist/development",
+        "reviewer": "mikal",
+        "path": ".github/workflows/codeql-analysis.yml",
+        "commit": "db0cfcb0cbdbe0d927ab2b76d32f69e414f7c7c7",
+        "verified": true
+      }
+    },
+    ".github/workflows/mermaid-lint.yml": {
+      "sha": "662b844fa020d0a5f85d6b2affc185ccb92da0e1",
+      "date": "2026-11-16",
+      "imported": {
+        "repo": "shakenfist/development",
+        "reviewer": "mikal",
+        "path": ".github/workflows/mermaid-lint.yml",
+        "commit": "28ebac12ef1aa4d9a05d6400e073602aa8f4ecdf",
+        "verified": true
+      }
+    },
     "tools/source-size-ratchet.py": {
       "sha": "f07378a356f391be5a6c6d8d949bc1607786c618",
       "date": "2026-11-17",

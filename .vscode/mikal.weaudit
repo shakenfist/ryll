@@ -180,18 +180,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/actions/cargo-cache/action.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/actions/cargo-cache",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/actions",
-      "author": "mikal"
-    },
-    {
       "path": ".devcontainer/fuzz/Dockerfile",
       "author": "mikal"
     },
@@ -328,10 +316,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/supply-chain.yml",
-      "author": "mikal"
-    },
-    {
       "path": ".github/actionlint.yaml",
       "author": "mikal"
     },
@@ -344,23 +328,11 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/proxmox-functional.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/codeql-analysis.yml",
-      "author": "mikal"
-    },
-    {
       "path": "tools/mermaid-lint.sh",
       "author": "mikal"
     },
     {
       "path": ".github/workflows/export-repo-config.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/pr-re-review.yml",
       "author": "mikal"
     },
     {
@@ -381,10 +353,6 @@
     },
     {
       "path": ".devcontainer/wheel",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/manual-build.yml",
       "author": "mikal"
     },
     {
@@ -513,14 +481,6 @@
     },
     {
       "path": "shakenfist-spice-protocol/README.md",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/fuzz.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/mermaid-lint.yml",
       "author": "mikal"
     },
     {
@@ -808,10 +768,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/release.yml",
-      "author": "mikal"
-    },
-    {
       "path": "docs/releasing.md",
       "author": "mikal"
     },
@@ -1017,18 +973,6 @@
     },
     {
       "path": "ryll/src/web/audio.rs",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/rdp-smoke.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows",
       "author": "mikal"
     },
     {
