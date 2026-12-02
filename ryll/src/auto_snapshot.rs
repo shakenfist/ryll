@@ -1184,17 +1184,28 @@ mod tests {
     /// pinned on their own; this is the wire between them and a
     /// completed write.
     ///
-    /// It costs a real tick, which assembles a whole `BugReport` and
-    /// so blocks about two seconds on a runtime-metrics sample. That
-    /// is why it is the only test here that takes one, and why the
-    /// assertion is the invariant (the on-disk reading agrees with the
-    /// writes this session made) rather than a fixed count: whether
-    /// the cancel lands during the first write or a second tick slips
-    /// in first, the relationship is what the call site is for.
+    /// It costs a real tick, which assembles a whole `BugReport`,
+    /// which is why it is the only test here that takes one.
     ///
-    /// `cancel` is set from a spawned task a good second into a write
-    /// that takes two, so the loop's post-select cancel check stops it
-    /// at the next iteration rather than before the first tick.
+    /// What it asserts is that the recorded on-disk reading matches
+    /// the directory -- deliberately not that it matches this
+    /// session's write count, which is not an invariant of the loop.
+    /// `metrics::sample` only sleeps its window on Linux and macOS,
+    /// so there a tick costs about two seconds and one write fits the
+    /// cancel window below; on every other platform the sample
+    /// returns immediately, a tick costs milliseconds, and a couple
+    /// of dozen ticks fit. `auto_snapshot_filename` resolves the
+    /// uptime it embeds to 0.1 s, so ticks closer together than that
+    /// write the same name twice and leave one file: writes exceed
+    /// files, and an `== auto_snapshots_saved` assertion here failed
+    /// on Windows while passing on Linux (PR #831). A real session
+    /// cannot collide -- `--auto-snapshot-interval` is whole seconds,
+    /// so consecutive writes always fall in different wall-clock
+    /// seconds -- it takes this test's sub-tenth-of-a-second interval.
+    ///
+    /// `cancel` is set from a spawned task a second in, so the loop's
+    /// post-select cancel check stops it at a later iteration rather
+    /// than before the first tick.
     #[tokio::test(flavor = "multi_thread")]
     async fn run_auto_snapshot_loop_records_the_write_and_its_prune() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1236,16 +1247,18 @@ mod tests {
             "the loop must reach one tick: {:?}",
             snap.auto_snapshots_saved
         );
+        let on_disk = std::fs::read_dir(&dir).unwrap().count() as u64;
         assert_eq!(
             snap.auto_snapshots_on_disk,
-            Some(snap.auto_snapshots_saved),
+            Some(on_disk),
             "the write path must record the prune's listing, not leave \
              the seed standing"
         );
-        assert_eq!(
-            std::fs::read_dir(&dir).unwrap().count() as u64,
+        assert!(
+            snap.auto_snapshots_saved >= on_disk,
+            "every zip on disk came from a write: {:?} saved, {} on disk",
             snap.auto_snapshots_saved,
-            "the zips are really there"
+            on_disk
         );
     }
 
