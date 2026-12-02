@@ -1329,6 +1329,14 @@ mod tests {
         // longer does is raise the dependency tree with it.
         let verbose = log_directive(true, None);
         assert_eq!(verbose.directive, verbose_directive());
+        // Pinned literally as well as against the helper, which an
+        // assertion comparing the two cannot do: the base level is
+        // what holds every unnamed target down.
+        assert!(
+            verbose.directive.starts_with("info,"),
+            "{}",
+            verbose.directive
+        );
         assert!(verbose.rejected.is_none());
 
         assert!(!quiet.from_rust_log);

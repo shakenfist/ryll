@@ -693,3 +693,162 @@ times out of three on an idle machine.
 
 Scripts and logs were written to this session's scratchpad, which is
 not durable; the table above is the record.
+
+### Review round 1
+
+**2026-12-03 (+1100).** The automated reviewer raised 12 items on the
+pull request: 2 `fix`, 1 `document`, 6 `consider` and 3 `none`. Both
+`fix` items are taken, the `document` item is taken, four of the
+`consider` items are taken as the one-line or doc-only change each
+offered, one is filed as shakenfist/ryll#861, and one is declined.
+
+**Item 1, the `fix` that mattered: a client dropped for backpressure
+was never closed towards the guest.** Step 3e's drop path removed the
+client and aborted its tasks but sent no mux close frame, and
+aborting the reader task guarantees the EOF-driven close path cannot
+fire either -- so `spice-webdavd` kept the connection open and kept
+sending, and `handle_mux_frame`'s final `else` arm treats an unknown
+id as a new client, which would start a fresh hyper/dav-server
+instance on the middle of an HTTP request. Both the
+`channel-diagnostics-audit.md` entry and the `troubleshooting.md`
+entry this phase wrote claimed the guest sees a clean EOF and
+reconnects, which the code did not do.
+
+Rather than adding the one call the review asked for, every path
+where ryll -- not the guest -- ends a client now goes through one
+`close_client`, for the reason `MuxClient::abort` is one function.
+The review found the backpressure drop; three more paths had the same
+gap and it named none of them: the concurrent-client cap, a frame
+arriving with no directory shared, and the initial-queue failure. All
+three returned `Ok(())` silently, leaving the guest holding a
+connection nothing would answer and re-deciding the same refusal for
+every frame of the request it kept sending.
+
+The resurrection half is closed with a bounded window of ids ryll
+closed itself (`RECENTLY_CLOSED_IDS`, `MAX_CONCURRENT_CLIENTS`
+entries, oldest evicted). A non-empty frame for an id in it is
+discarded and counted in a new `mux_frames_discarded_after_close`
+rather than starting a client, and the guest's own disconnect frame
+releases the id -- which is also the frame the pre-existing "stale
+close" arm was already written for, so an honest guest frees its own
+ids. `shutdown_all_clients` is deliberately left without closes: the
+socket-close path has nowhere to send them, and after `StopSharing`
+the no-share path tells the guest the moment it writes again.
+
+**Item 3, the second `fix`: three of the six counters warned on every
+occurrence**, which made this phase's own "the log carries the first
+occurrence only" sentence false and left a server able to drive
+unbounded warn-level output. Taken by converting the log sites rather
+than narrowing the sentence, because `STYLEGUIDE.md`'s level table
+already says `warn_once!` is for "anything a server can send again
+and again" -- the three sites were style-guide violations, not a
+documentation error. Swept by shape rather than by the three lines
+the review cited: the display clamp, both VMC compressed-data
+handlers (webdav and usbredir: short payload, size cap, size
+mismatch, unknown compression type in each) and the whole webdav
+client lifecycle. Two of the conversions are pinned by a test
+asserting the `warn_once` key is in the registry, so a regression to
+`warn!` fails rather than waiting for the next reviewer. Left alone,
+and said here rather than left to be inferred: usbredir's
+device-path `warn!`s (no device connected, transfer too large, reset
+failed) are the same violation, pre-existing, outside this counter
+group, and a sweep of them belongs in its own commit.
+
+**Item 4's check was run rather than argued.** The claim this phase
+wrote -- that holding dependencies at `RUST_LOG_BASE_LEVEL` is "the
+only lever there is" -- is true of `debug` and says nothing about
+`info` and above, where a dependency's log record reaches the default
+log with no `--verbose` at all. Nothing in the tree does it today:
+hyper's own `info!`/`warn!`/`error!` macros expand to nothing unless
+its `tracing` feature is on, which is a `compile_error!` without
+`RUSTFLAGS='--cfg hyper_unstable_tracing'` and therefore provably off
+in any build that links, and dav-server's three error-level lines
+carry a unit-variant `FsError` and two fixed strings, no path.
+`STYLEGUIDE.md` and `docs/configuration.md` now say that target
+admission is a lever over `debug` and nothing above it, and name what
+to re-check on a dependency bump.
+
+**Items 5, 8 and 12 were taken as the smallest honest change each
+offered.** The GLZ budget's doc comment now says that a slow but
+honest peer channel loses the rest of the image, which is the trade
+the per-image budget makes deliberately; the deadline is *not*
+refreshed on a successful wait, because that reopens the hold the
+budget exists to bound. `channel-diagnostics-audit.md` no longer says
+a clamped `STREAM_ACTIVATE_REPORT` "was acted on" -- the increment
+sits ahead of the stream lookup, so the counter records what the
+server asked for, and a report naming a stream that does not exist is
+counted and then dropped. The increment was left where it is for that
+reason: a hostile server sending clamped reports for streams that do
+not exist is exactly what the counter is read to find. Item 12's
+literal `starts_with("info,")` assertion is in, and a mutant that
+changes the base level inside `verbose_directive` shows it is not
+vacuous -- the pre-existing `chosen.directive == verbose_directive()`
+assertions hold under that mutant by construction.
+
+**Item 6 is filed, not fixed: shakenfist/ryll#861.** A `WRITE(10)`
+declaring zero blocks sets `BotState::DataOut { remaining: 0 }`,
+`handle_cbw` skips the CSW for any data-out state, and the guest's
+bulk IN for the status falls into `handle_bulk_in`'s `_` arm, so the
+command never completes until a BOT reset. Verified in the code, and
+pre-existing: step 3c added only the overshoot check in
+`handle_data_out`. Completing a zero-length transfer early in
+`scsi_write_10` is a BOT behaviour change and wants its own commit and
+test.
+
+**Item 2 is declined.** Moving the duplex write off the channel task
+does remove the end-to-end backpressure the inline `write_all`
+provided, and the review is right that only a real transfer answers
+whether `CLIENT_WRITE_QUEUE_DEPTH` plus the duplex is headroom
+enough. That run is already this phase's mitigation for the same risk
+(the `nautilus`/Explorer session in *Risks and mitigations*) and is
+Michael's to do. Deferring the SPICE ACK behind a queue high-water
+mark would be a redesign of the fix this round is verifying, which is
+not what an optional item buys.
+
+**Found while here, and not by the review.**
+`docs/device-redirection.md` still described the pre-3e shape: the
+duplex write half "held in `MuxClient`" with the main loop writing
+into it, and two tasks per client rather than three. Step 3e made both
+false and did not touch that file. Corrected, together with a
+known-gap note claiming no test drives mux frames through the channel
+to a served file -- which step 3e's own
+`a_request_still_reaches_the_dav_server_and_its_response_the_guest`
+does. #776 stays open for the part that is still true: nothing tests
+the 64 MiB decompression cap.
+
+#### Round 1's mutation check
+
+Eight mutants on the round's own guards, run the same way as step 3h
+(`~/bin/mutation-check`, one mutant at a time, files restored and
+verified afterwards) but against a narrower command -- `cargo test
+--frozen --no-fail-fast -p shakenfist-spice-renderer -p ryll --lib
+--bins` in the devcontainer, under `timeout --signal=KILL 1200`
+inside it -- because every guard this round added lives in those two
+packages. That brings the phase to 36 mutants.
+
+**All eight killed, each by a test written for it.**
+
+| # | Mutant | Outcome | Killed by |
+|---|--------|---------|-----------|
+| 29 | `close_client` sends no mux close frame | killed | `channels::webdav::tests::a_full_request_queue_drops_the_client`, `the_client_cap_rejects_without_disturbing_the_open_clients`, `an_in_flight_frame_does_not_resurrect_a_closed_client` |
+| 30 | `close_client` does not remember the id it closed | killed | `channels::webdav::tests::an_in_flight_frame_does_not_resurrect_a_closed_client` |
+| 31 | the stale-frame branch removed, so in-flight bytes start a new client | killed | `channels::webdav::tests::an_in_flight_frame_does_not_resurrect_a_closed_client` |
+| 32 | `forget_closed` made a no-op, so a closed id is never released | killed | `channels::webdav::tests::an_in_flight_frame_does_not_resurrect_a_closed_client` |
+| 33 | `mux_frames_discarded_after_close.saturating_add(1)` removed | killed | `channels::webdav::tests::an_in_flight_frame_does_not_resurrect_a_closed_client` |
+| 34 | the drop's `warn_once!` key changed, so it logs once per frame | killed | `channels::webdav::tests::a_full_request_queue_drops_the_client` |
+| 35 | the clamp's `warn_once!` key changed, so it logs once per message | killed | `channels::display::tests::an_activate_report_below_the_window_floor_is_clamped_and_counted` |
+| 36 | `verbose_directive`'s base level changed under the helper | killed | `tests::rust_log_unset_keeps_verbose_all_or_nothing`, `tests::verbose_keeps_dependencies_off_debug` |
+
+Mutant 36 is the one that matters for item 12: the pre-existing
+`chosen.directive == verbose_directive()` assertions hold under it by
+construction, so only the new literal `starts_with("info,")` and the
+filter spot-check in `verbose_keeps_dependencies_off_debug` catch it.
+
+**Mutant 29 hung on its first run, and that was a finding.**
+`read_mux_close` read the frame with `TestChannelPeers::read_sent`,
+which is a bare `read_exact`, so a close that is never sent left the
+test waiting rather than failing: the mutant came back UNRECOGNISED
+after the container's own 1,200 s kill, with no test name. The read is
+now wrapped in `TEST_TIMEOUT`, which is what that constant exists for,
+and the mutant dies in seconds naming all three tests. A test asserting
+that something is sent has to fail when it is not, not hang.

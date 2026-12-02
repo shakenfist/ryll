@@ -28,7 +28,9 @@ use shakenfist_spice_protocol::logging::{self, message_names};
 use shakenfist_spice_protocol::messages::{
     make_message, Notify as NotifyMessage, Ping, ReceiveBuffer, SetAck, WireType,
 };
-use shakenfist_spice_protocol::{spicevmc_client, spicevmc_server, ChannelType, NotifySeverity};
+use shakenfist_spice_protocol::{
+    spicevmc_client, spicevmc_server, warn_once, ChannelType, NotifySeverity,
+};
 use shakenfist_spice_usbredir::constants::{self, msg_type, msg_type_name, Status, RYLL_CAPS};
 use shakenfist_spice_usbredir::messages::{
     make_usbredir_message, AltSettingStatus, BulkPacketHeader, ConfigurationStatus,
@@ -387,7 +389,8 @@ impl UsbredirChannel {
 
     async fn handle_vmc_compressed_data(&mut self, payload: &[u8]) -> Result<()> {
         if payload.len() < 5 {
-            warn!(
+            warn_once!(
+                "usbredir:compressed_data:short",
                 "usbredir: compressed_data too short: {} bytes",
                 payload.len()
             );
@@ -401,7 +404,8 @@ impl UsbredirChannel {
 
         // Cap decompression size to prevent OOM from malicious server
         if uncompressed_size > 64 * 1024 * 1024 {
-            warn!(
+            warn_once!(
+                "usbredir:compressed_data:size_cap",
                 "usbredir: decompressed size {} exceeds limit, dropping",
                 uncompressed_size
             );
@@ -426,7 +430,8 @@ impl UsbredirChannel {
                 let decompressed = lz4_flex::decompress(compressed, uncompressed_size)
                     .map_err(|e| anyhow::anyhow!("usbredir: LZ4 decompress failed: {}", e))?;
                 if decompressed.len() != uncompressed_size {
-                    warn!(
+                    warn_once!(
+                        "usbredir:compressed_data:size_mismatch",
                         "usbredir: LZ4 size mismatch: expected {} got {}",
                         uncompressed_size,
                         decompressed.len(),
@@ -438,7 +443,11 @@ impl UsbredirChannel {
                 self.handle_vmc_data(compressed).await?;
             }
             _ => {
-                warn!("usbredir: unknown compression type {}", compression_type);
+                warn_once!(
+                    "usbredir:compressed_data:unknown_type",
+                    "usbredir: unknown compression type {}",
+                    compression_type
+                );
             }
         }
 

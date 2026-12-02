@@ -1060,6 +1060,16 @@ pub struct WebdavSnapshot {
     /// fell far enough behind the guest to be given up on, which an
     /// ordinary file transfer does not do.
     pub mux_clients_dropped_backpressure: u64,
+    /// Cumulative count of mux frames discarded because they named a
+    /// client ryll had already closed. The guest keeps sending for a
+    /// few frames after a close ryll sent, and those bytes are the
+    /// middle of an HTTP request: taken for a new client they would
+    /// start one mid-stream, so they are dropped until the guest's own
+    /// disconnect frame releases the id. Non-zero accompanies
+    /// `mux_clients_dropped_backpressure` or a refused client, and on
+    /// its own means a guest that keeps writing to a connection ryll
+    /// closed.
+    pub mux_frames_discarded_after_close: u64,
 }
 
 /// Holds every per-channel snapshot `Arc<Mutex<T>>`. Includes

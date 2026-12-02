@@ -422,6 +422,13 @@ embedded WebDAV server logs request paths, for one) reaches the log
 and your terminal without ryll's sanitising, and an escape sequence in
 it is acted on. Use it for a diagnosis and not as a standing setting.
 
+Holding dependencies at INFO bounds what they log *at* debug, and
+nothing above it: a crate that logged guest-chosen text at INFO or
+WARN would reach the default log whatever `--verbose` does. None of
+ryll's do today -- that was checked against the embedded WebDAV
+server and the HTTP stack behind it, whose lines above debug name no
+request path -- and it is worth re-checking when either is upgraded.
+
 `RUST_LOG` is not a replacement for `--verbose`. Many per-channel
 protocol lines are gated on `--verbose` itself as well as on the log
 level, so `RUST_LOG=debug` alone still logs less than `--verbose`

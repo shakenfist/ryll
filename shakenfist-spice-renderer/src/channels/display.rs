@@ -2229,7 +2229,8 @@ impl DisplayChannel {
                     timeout_ms: raw_timeout_ms,
                 }) = StreamActivateReport::decode(payload)
                 else {
-                    warn!(
+                    warn_once!(
+                        "display:stream_activate_report:short",
                         "display: short stream_activate_report payload ({} bytes)",
                         payload.len()
                     );
@@ -2244,10 +2245,15 @@ impl DisplayChannel {
                     // needed both clamped is still one message the
                     // server got wrong.
                     self.activate_reports_clamped = self.activate_reports_clamped.saturating_add(1);
-                    warn!(
+                    warn_once!(
+                        "display:stream_activate_report:clamped",
                         "display: stream_activate_report: id={} clamped window {}→{} \
                          timeout_ms {}→{}",
-                        stream_id, raw_max_window_size, max_window_size, raw_timeout_ms, timeout_ms
+                        stream_id,
+                        raw_max_window_size,
+                        max_window_size,
+                        raw_timeout_ms,
+                        timeout_ms
                     );
                 }
 
@@ -4717,6 +4723,12 @@ mod tests {
                 .expect("lock poisoned")
                 .activate_reports_clamped,
             1
+        );
+        // A server can send this message as often as it likes, so the
+        // log line is bounded and the counter carries the repeats.
+        assert!(
+            logging::warn_once_keys().contains(&"display:stream_activate_report:clamped"),
+            "the clamp has to log once per session, not once per message"
         );
     }
 

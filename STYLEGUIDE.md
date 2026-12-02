@@ -409,6 +409,17 @@ escape hatch and is honoured as given: it admits every target at
 `debug`, so with it a guest's escape sequences and bidi overrides can
 reach the log and the terminal of whoever reads it.
 
+Target admission is a lever over `debug` and nothing above it. A
+dependency that logs guest- or server-chosen text at `info`, `warn` or
+`error` reaches the default log with no `--verbose` at all, and no
+directive ryll writes changes that. Nothing in the tree does today:
+hyper compiles its own logging out altogether unless its unstable
+`tracing` feature is enabled, which ryll does not do, and the embedded
+WebDAV server's lines above `debug` name no request path. That is the
+check to re-run when either is bumped -- what a dependency logs
+*above* `debug`, not only at it -- because the list of admitted
+targets cannot answer it.
+
 ### Message framing
 
 Channel read loops keep their received bytes in a `ReceiveBuffer`

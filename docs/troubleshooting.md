@@ -879,8 +879,8 @@ time a bound had to act. None of these counters is in the control
 socket's `stats` result; read them from the `channel-state.json` of
 the channel's bug report. A real server leaves all of them at zero, so
 a non-zero value means something upstream is malformed or hostile, not
-that ryll is misconfigured. The log carries the first occurrence only;
-the counter carries the rest.
+that ryll is misconfigured. The log carries the first occurrence only,
+at `warn`; the counter carries the rest.
 
 - **`channel_lists_refused` > 0** (main): a `CHANNELS_LIST` held more
   than 64 entries and was dropped whole. The session carries on with
@@ -912,6 +912,15 @@ the counter carries the rest.
   was closed. The guest reconnects, so the visible symptom is a
   transfer that restarted. An ordinary file transfer does not do this;
   look at what the host disk or the WebDAV directory was doing.
+- **`mux_frames_discarded_after_close` > 0** (webdav): request bytes
+  arrived for a shared-folder client ryll had closed, and were dropped
+  rather than being read as a new connection starting mid-request. In
+  ordinary operation the guest has finished sending before a close goes
+  out, so this stays at zero; it rises alongside a client ryll gave up
+  on, where the close and the rest of the request cross in flight. Read
+  it beside `mux_clients_dropped_backpressure` and the 64-client cap:
+  climbing with neither of those is a guest writing to a connection it
+  has been told is closed.
 
 ## Guest agent diagnostics
 

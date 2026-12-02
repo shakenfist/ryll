@@ -384,6 +384,15 @@ pub async fn decompress_glz(data: &[u8], dictionary: &GlzDictionary) -> Result<D
     // Charging the image once bounds that at a single
     // `CROSS_REF_TIMEOUT_MS` however many ids its stream names, while
     // still giving a genuinely racing insert the window it needs.
+    //
+    // The deadline is not reset by a reference that resolves, so a
+    // peer channel that is honest but slow costs the rest of the
+    // image: every reference after the budget is spent is skipped
+    // without waiting, and the pixels it would have copied stay as
+    // they were. That is the deliberate trade -- a bounded hold on
+    // the display channel's task against some missing pixels in one
+    // image -- and `glz_dictionary_cross_refs_abandoned` is how a bug
+    // report tells the two causes apart.
     let mut cross_ref_deadline: Option<tokio::time::Instant> = None;
 
     while out_idx < output_size && data_offset < data.len() {

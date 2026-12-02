@@ -14,7 +14,7 @@
 1795 ryll/src/capture.rs
 1703 ryll/src/config.rs
 1746 ryll/src/input_egui.rs
-1611 ryll/src/main.rs
+1619 ryll/src/main.rs
 1588 ryll/src/web/signalling.rs
 2319 shakenfist-spice-compression/src/jpeg.rs
 1918 shakenfist-spice-compression/src/quic.rs
@@ -24,11 +24,11 @@
 2011 shakenfist-spice-rdp/src/display.rs
 1661 shakenfist-spice-rdp/tests/loopback.rs
 1543 shakenfist-spice-renderer/src/channels/cursor.rs
-6500 shakenfist-spice-renderer/src/channels/display.rs
+6512 shakenfist-spice-renderer/src/channels/display.rs
 3210 shakenfist-spice-renderer/src/channels/inputs.rs
 4061 shakenfist-spice-renderer/src/channels/main_channel.rs
 2444 shakenfist-spice-renderer/src/channels/playback.rs
-2068 shakenfist-spice-renderer/src/channels/webdav.rs
+2549 shakenfist-spice-renderer/src/channels/webdav.rs
 1946 shakenfist-spice-renderer/src/control/server.rs
 1683 shakenfist-spice-renderer/src/session.rs
 2646 shakenfist-spice-renderer/tests/control_socket.rs

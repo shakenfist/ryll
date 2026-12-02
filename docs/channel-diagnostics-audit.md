@@ -27,7 +27,7 @@ channel's snapshot changes.
 | cursor | 18 | cache_entries, cache_contents, ack-window state | complete |
 | playback | 37 | full session / decode / device pipeline, output device and stream-failure state | complete |
 | usbredir | 20 | caps handshake, redirected-device list, connect/disconnect totals | complete |
-| webdav | 19 | HTTP request/response counters | complete |
+| webdav | 20 | HTTP request/response counters | complete |
 | record | 0 | channel skipped at link time | intentional — see below |
 
 ## Minimum diagnostic baseline
@@ -131,8 +131,12 @@ for server-chosen values it bounded:
   timeout outside 100 to 60,000 ms, which ryll raised or lowered to the
   bound. One per message, not per field. A window of zero or one would
   otherwise make a report fire on every frame. Non-zero means the
-  server asked for a reporting cadence no real server uses. The
-  message was acted on, with the bounded values.
+  server asked for a cadence below the floor or a timeout outside the
+  range; a window under 5 is raised to 5, which an honest server
+  asking for 2 also meets. Counted where the message is decoded,
+  before the stream it names is looked up, so it records what the
+  server asked for rather than what was applied -- a report for a
+  stream that does not exist is counted and then dropped.
 - `glz_dictionary_cross_refs_abandoned` — GLZ cross-image references
   skipped without waiting because the image being decoded had already
   spent its single 100 ms wait budget. Nothing is refused: the
@@ -338,11 +342,19 @@ apply on top of anything the guest sends.
   guest sees a clean EOF and reconnects. Non-zero means a shared-folder
   client fell far enough behind the guest to be given up on, which an
   ordinary file transfer does not do
+- `mux_frames_discarded_after_close` — mux frames dropped because they
+  named a client ryll had already closed. A close and the frames the
+  guest had already sent cross in flight, and those bytes are the
+  middle of an HTTP request: read as a new client they would start one
+  mid-stream, so the id is held closed until the guest's own disconnect
+  frame releases it. It accompanies a dropped or refused client rather
+  than standing alone
 
 The counters for bounded server-chosen values (`channel_lists_refused`,
 `activate_reports_clamped`, `glz_dictionary_cross_refs_abandoned`,
-`bulk_writes_refused`, the usbredir `decompressed_size_limit_exceeded_count`
-and `mux_clients_dropped_backpressure`) are not in the control socket's
+`bulk_writes_refused`, the usbredir `decompressed_size_limit_exceeded_count`,
+`mux_clients_dropped_backpressure` and
+`mux_frames_discarded_after_close`) are not in the control socket's
 `stats` result, and the control-socket protocol version is unchanged by
 them. They are read from the channel's `channel-state.json` in a bug
 report, so a poll cannot see them.
