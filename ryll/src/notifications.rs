@@ -646,6 +646,83 @@ mod tests {
         assert_eq!(round, entries);
     }
 
+    /// The sink the headless and RDP drains hand the renderer puts
+    /// entries into the store behind it.
+    ///
+    /// `NotificationStoreSink` exists only to get around the orphan
+    /// rules, so the thing worth pinning is that an entry pushed
+    /// through the renderer's trait -- the only way the renderer ever
+    /// calls it -- arrives in the `SharedNotifications` the GUI and
+    /// the bug report read. Nothing tested the wrapper at all, in any
+    /// of the three modes that install it.
+    #[test]
+    fn store_sink_pushes_through_the_renderer_trait() {
+        use shakenfist_spice_renderer::NotificationSink;
+
+        let store: SharedNotifications = Arc::new(Mutex::new(NotificationStore::new()));
+        // Behind the trait object, as `main.rs` installs it.
+        let sink: Arc<dyn NotificationSink> = Arc::new(NotificationStoreSink(store.clone()));
+
+        sink.push(entry(
+            NotifySeverity::Warn,
+            NotificationSource::Internal,
+            "sink-forwards-this",
+            at(10),
+        ));
+
+        let guard = store.lock().expect("store is not poisoned");
+        let found = guard.iter_newest_first().any(|e| {
+            e.message == "sink-forwards-this"
+                && e.severity == NotifySeverity::Warn
+                && e.source == NotificationSource::Internal
+        });
+        assert!(found, "the sink did not put the entry in the store");
+    }
+
+    /// A poisoned store costs the entry, not the process.
+    ///
+    /// `push` swallows a poisoned lock on purpose -- the doc comment
+    /// calls it best-effort, matching the gap observer -- so the
+    /// failure mode is a dropped notification rather than a panic in
+    /// whichever channel task happened to be reporting. That is the
+    /// branch nothing exercised, and the one that would turn an
+    /// unrelated panic elsewhere into a second panic here.
+    #[test]
+    fn store_sink_drops_the_entry_when_the_store_is_poisoned() {
+        use shakenfist_spice_renderer::NotificationSink;
+
+        let store: SharedNotifications = Arc::new(Mutex::new(NotificationStore::new()));
+
+        // Poison the mutex: panic while holding the guard.
+        let poisoner = store.clone();
+        std::thread::spawn(move || {
+            let _guard = poisoner.lock().expect("fresh store is not poisoned");
+            panic!("poisoning the store on purpose");
+        })
+        .join()
+        .expect_err("the poisoning thread is expected to panic");
+        assert!(store.is_poisoned(), "the store should now be poisoned");
+
+        let sink = NotificationStoreSink(store.clone());
+        // The assertion is that this returns at all.
+        sink.push(entry(
+            NotifySeverity::Error,
+            NotificationSource::Internal,
+            "dropped-on-the-floor",
+            at(20),
+        ));
+
+        // And that the entry really was dropped rather than stored
+        // some other way: reach past the poison to look.
+        let guard = store.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(
+            !guard
+                .iter_newest_first()
+                .any(|e| e.message == "dropped-on-the-floor"),
+            "a poisoned store cannot have taken the entry"
+        );
+    }
+
     #[test]
     fn gap_observer_pushes_warn_entry() {
         let store: SharedNotifications = Arc::new(Mutex::new(NotificationStore::new()));

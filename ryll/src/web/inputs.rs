@@ -509,6 +509,94 @@ mod tests {
         }
     }
 
+    /// `denormalise` lands inside the surface for every float a
+    /// browser can send, including the ones it should never send.
+    ///
+    /// The normalised pointer position arrives as JSON from the
+    /// browser, so it is whatever the page put there: `serde_json`
+    /// accepts a float outside 0..=1, and a tampered or buggy client
+    /// can send one. The result indexes the guest's surface, so the
+    /// property worth pinning is that the pair is always in range --
+    /// the clamp before the multiply and the saturating cast after
+    /// the round are both load-bearing, and neither was tested.
+    ///
+    /// NaN is the case that needs stating: `f32::clamp` returns NaN
+    /// for a NaN input, the multiply and `round` keep it, and `as
+    /// i64` saturates it to 0. So a NaN reads as the top-left pixel
+    /// rather than as a panic or a wild index.
+    ///
+    /// The two clamps are not both load-bearing, and no test can say
+    /// otherwise: a mutation check removing the normalised clamp
+    /// changed no result here, because the saturating clamp below it
+    /// bounds every float the first one would have -- an infinity
+    /// through the saturating cast, and the 0 a NaN casts to
+    /// included. It is defence in depth rather than dead code, so it
+    /// stays; this says why its removal would look free.
+    #[test]
+    fn denormalise_stays_inside_the_surface_for_any_float() {
+        const W: u32 = 1920;
+        const H: u32 = 1080;
+
+        let cases: [(f32, f32, u32, u32, &str); 11] = [
+            (0.0, 0.0, 0, 0, "the origin"),
+            (0.5, 0.5, 960, 540, "the centre"),
+            // 1.0 is in range and must still land on a pixel that
+            // exists: w * 1.0 is w, one past the last column.
+            (1.0, 1.0, W - 1, H - 1, "the far corner"),
+            // Out of range: clamped, not wrapped or rejected.
+            (1.5, 2.0, W - 1, H - 1, "past the far corner"),
+            (-0.5, -1.0, 0, 0, "before the origin"),
+            (1e30, -1e30, W - 1, 0, "absurd magnitudes"),
+            (f32::INFINITY, f32::INFINITY, W - 1, H - 1, "+inf"),
+            (f32::NEG_INFINITY, f32::NEG_INFINITY, 0, 0, "-inf"),
+            (f32::NAN, 0.5, 0, 540, "NaN in x only"),
+            (0.5, f32::NAN, 960, 0, "NaN in y only"),
+            (f32::NAN, f32::NAN, 0, 0, "NaN in both"),
+        ];
+
+        for (x_norm, y_norm, want_x, want_y, what) in cases {
+            let (x, y) = denormalise(x_norm, y_norm, W, H);
+            assert_eq!(
+                (x, y),
+                (want_x, want_y),
+                "{} ({}, {}) should denormalise to ({}, {}), got ({}, {})",
+                what,
+                x_norm,
+                y_norm,
+                want_x,
+                want_y,
+                x,
+                y
+            );
+            assert!(
+                x < W && y < H,
+                "{} escaped the surface: ({}, {}) is outside {}x{}",
+                what,
+                x,
+                y,
+                W,
+                H
+            );
+        }
+    }
+
+    /// A degenerate surface does not make `denormalise` panic.
+    ///
+    /// `w - 1` on a zero-width surface would underflow, which is why
+    /// the function uses `saturating_sub`. A zero-sized surface is
+    /// not supposed to reach here -- `pointer_move_without_primary_is_dropped`
+    /// covers the missing-surface case -- but the arithmetic is the
+    /// kind that panics in a release build's debug assertions and
+    /// wraps silently otherwise, so it is pinned rather than
+    /// reasoned about.
+    #[test]
+    fn denormalise_survives_a_zero_sized_surface() {
+        assert_eq!(denormalise(0.5, 0.5, 0, 0), (0, 0));
+        assert_eq!(denormalise(1.0, 1.0, 0, 0), (0, 0));
+        assert_eq!(denormalise(1.0, 1.0, 1, 1), (0, 0));
+        assert_eq!(denormalise(f32::NAN, f32::NAN, 0, 0), (0, 0));
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn pointer_move_denormalises_to_centre() {
         let mirror = primary_mirror(1920, 1080).await;
