@@ -837,7 +837,7 @@ pub async fn run_headless(
     // Draws that landed on a surface, counted by the bus's mirror task
     // so the number means what the GUI's own frame count means. See
     // `DrawOutcome::landed_on_a_surface` and issue #479.
-    let frames_drawn = event_bus.frames_drawn();
+    let frames_drawn = event_bus.frames_drawn_handle();
 
     // Headless mode does not paint anything, but the channel handlers still
     // call notify_one().  Give them a Notify whose notifications nobody

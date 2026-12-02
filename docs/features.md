@@ -172,6 +172,8 @@ A startup `Info` notification confirms the mode is active. The
 status bar shows `Auto-snapshot: {on disk}/{cap}` while the mode
 is enabled -- the zips in the directory, which the cap bounds, not
 a lifetime count; hover for how many this session wrote and pruned.
+The numerator is `?` until a listing of the directory succeeds, so
+a directory nothing can read never reads as an empty one.
 The default rolling cap is 20 zips; oldest are pruned when the cap
 is exceeded.
 

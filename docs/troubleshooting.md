@@ -993,8 +993,12 @@ at whatever the previous run left behind, counted at startup. Hover the line for
 how many this session wrote and pruned. N comes from a listing taken after each
 write, so it holds its last value — rather than dropping to zero — if the
 directory ever cannot be read; a `cannot read output dir` warning in the log is
-the reason when it stops advancing. No per-snapshot notifications are sent so the panel
-doesn't spam.
+the reason when it stops advancing. Where *no* listing has succeeded yet, N is
+`?` rather than 0: a directory carrying the write bit but not the read bit lets
+every snapshot land while no listing ever counts them, and `0/{cap}` would be a
+number nothing measured. The same warning says why, and the report JSON carries
+`auto_snapshots_on_disk` as null in that case. No per-snapshot notifications are
+sent so the panel doesn't spam.
 
 ### Finding and reading auto-snapshot files
 

@@ -143,7 +143,15 @@ fn days_to_ymd(days: u64) -> (u64, u64, u64) {
 /// session did not write -- an operator reusing one `--bug-report-dir`
 /// across restarts inherits the last run's -- so no counter of this
 /// session's writes can be turned into it. See issue #433.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+///
+/// Deliberately not `Default`. The whole point of the
+/// `Option<PruneOutcome>` [`prune_to_cap`] returns is that
+/// `remaining: 0` cannot stand in for "could not list the directory",
+/// and a `Default` impl would let a future `prune_to_cap(..)
+/// .unwrap_or_default()` compile and reintroduce exactly that. Without
+/// one, the mistake is a compile error rather than a doc comment
+/// nobody reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PruneOutcome {
     /// Files this prune deleted.
     pub deleted: usize,
@@ -300,13 +308,14 @@ async fn wait_for_cancel(cancel: &AtomicBool) {
 /// before any snapshot of this session's has been written.
 ///
 /// `auto_snapshots_on_disk` is otherwise written only after a
-/// successful write and prune, so it reads 0 for a full interval (60 s
-/// and up, for the sessions operators arm this on). The case issue
-/// #433 is about -- an operator reusing one `--bug-report-dir` across
-/// restarts -- is exactly the one where the directory already holds
-/// `cap` zips at startup, so the stats bar would read
-/// `Auto-snapshot: 0/20` with 20 zips on disk: the same dishonest
-/// number as the `97/20` that issue reported.
+/// successful write and prune, so it stays unset for a full interval
+/// (60 s and up, for the sessions operators arm this on). The case
+/// issue #433 is about -- an operator reusing one `--bug-report-dir`
+/// across restarts -- is exactly the one where the directory already
+/// holds `cap` zips at startup, so the stats bar would read
+/// `Auto-snapshot: ?/20` with 20 zips on disk, and before the field
+/// became an `Option`, the worse `Auto-snapshot: 0/20`: the same
+/// dishonest number as the `97/20` that issue reported.
 ///
 /// A listing, not a prune. Enforcing the budget is the write path's
 /// job, and pruning here would delete the previous run's snapshots
@@ -317,12 +326,20 @@ async fn wait_for_cancel(cancel: &AtomicBool) {
 /// `create_dir_all` -- leaves the field alone rather than asserting
 /// zero; `list_auto_snapshots` has already logged it, at `debug` for a
 /// missing directory and `warn` for an unreadable one.
+///
+/// Leaving it alone is not enough on its own: when this is the first
+/// listing of the session and it fails, "alone" is whatever the field
+/// started as. That is why the field is an `Option` rather than a
+/// `u64` -- a directory whose mode bits permit a write but not a
+/// `read_dir` lets every write succeed while every prune returns
+/// `None`, so a `u64` would sit at its 0 default for the whole
+/// session and render `Auto-snapshot: 0/20` over 20 real zips.
 fn seed_on_disk_count(dir: &std::path::Path, app_snapshot: &Arc<Mutex<AppSnapshot>>) {
     let Some(files) = list_auto_snapshots(dir, "when seeding the on-disk count") else {
         return;
     };
     if let Ok(mut snap) = app_snapshot.lock() {
-        snap.auto_snapshots_on_disk = files.len() as u64;
+        snap.auto_snapshots_on_disk = Some(files.len() as u64);
     }
 }
 
@@ -334,10 +351,11 @@ fn seed_on_disk_count(dir: &std::path::Path, app_snapshot: &Arc<Mutex<AppSnapsho
 /// way, but nothing was learned about the directory: a `None` leaves
 /// `auto_snapshots_on_disk` standing at whatever the last successful
 /// listing -- a previous prune, or [`seed_on_disk_count`] at startup --
-/// found, rather than overwriting a known count with a zero no listing
-/// supports. A transient `read_dir` failure (EMFILE, a permission
-/// change, the directory swapped under the process) would otherwise
-/// render `Auto-snapshot: 0/20` with 20 zips present: the same
+/// found, or at `None` if none ever has, rather than overwriting it
+/// with a zero no listing supports. A transient `read_dir` failure
+/// (EMFILE, a permission change, the directory swapped under the
+/// process) would otherwise render `Auto-snapshot: 0/20` with 20 zips
+/// present: the same
 /// dishonest number as the `97/20` of issue #433, arrived at from the
 /// other direction.
 ///
@@ -358,8 +376,10 @@ fn record_write_and_prune(app_snapshot: &Arc<Mutex<AppSnapshot>>, prune: Option<
             .saturating_add(prune.deleted as u64);
         // An absolute reading, not a delta: it is what the prune just
         // counted in the directory, so it stays right when the
-        // directory holds zips from an earlier run.
-        snap.auto_snapshots_on_disk = prune.remaining as u64;
+        // directory holds zips from an earlier run. `Some` because a
+        // prune that listed knows the answer, including when the
+        // answer is a genuine zero.
+        snap.auto_snapshots_on_disk = Some(prune.remaining as u64);
     }
 }
 
@@ -383,7 +403,9 @@ fn record_write_and_prune(app_snapshot: &Arc<Mutex<AppSnapshot>>, prune: Option<
 ///   3. Prune the directory to `state.cap` files / `state.byte_cap` bytes.
 ///   4. Bump `auto_snapshots_saved`, and -- only if the prune managed
 ///      to list the directory -- `auto_snapshots_pruned` and
-///      `auto_snapshots_on_disk` in `AppSnapshot`.
+///      `auto_snapshots_on_disk` in `AppSnapshot`. A session where no
+///      listing ever succeeds therefore leaves `auto_snapshots_on_disk`
+///      at `None`, which the stats bar renders as `?/{cap}`.
 ///
 /// On write failure: `warn!` always; push a `NotifySeverity::Warn`
 /// notification at most once per `FAILURE_NOTIFY_COOLDOWN`.
@@ -883,7 +905,7 @@ mod tests {
             let mut s = snap.lock().unwrap();
             // What an earlier successful prune (or the startup seed)
             // left behind: 20 zips really are on disk.
-            s.auto_snapshots_on_disk = 20;
+            s.auto_snapshots_on_disk = Some(20);
             s.auto_snapshots_saved = 5;
             s.auto_snapshots_pruned = 3;
         }
@@ -896,7 +918,8 @@ mod tests {
         // The prune never ran, so these two do not.
         assert_eq!(s.auto_snapshots_pruned, 3);
         assert_eq!(
-            s.auto_snapshots_on_disk, 20,
+            s.auto_snapshots_on_disk,
+            Some(20),
             "a failed listing must not render as an empty directory"
         );
     }
@@ -908,7 +931,7 @@ mod tests {
         let snap = Arc::new(Mutex::new(AppSnapshot::default()));
         {
             let mut s = snap.lock().unwrap();
-            s.auto_snapshots_on_disk = 7;
+            s.auto_snapshots_on_disk = Some(7);
             s.auto_snapshots_saved = 5;
             s.auto_snapshots_pruned = 3;
         }
@@ -926,7 +949,7 @@ mod tests {
         // Deletions accumulate across the session.
         assert_eq!(s.auto_snapshots_pruned, 5);
         // The on-disk reading does not: it is absolute.
-        assert_eq!(s.auto_snapshots_on_disk, 20);
+        assert_eq!(s.auto_snapshots_on_disk, Some(20));
     }
 
     // ── on-disk count seeded before the first tick ───
@@ -954,7 +977,11 @@ mod tests {
         seed_on_disk_count(dir, &snap);
 
         let on_disk = snap.lock().unwrap().auto_snapshots_on_disk;
-        assert_eq!(on_disk, 20, "inherited zips must be counted at startup");
+        assert_eq!(
+            on_disk,
+            Some(20),
+            "inherited zips must be counted at startup"
+        );
     }
 
     /// Only auto-snapshot zips count, and an empty directory seeds 0.
@@ -965,12 +992,12 @@ mod tests {
 
         let snap = Arc::new(Mutex::new(AppSnapshot::default()));
         seed_on_disk_count(dir, &snap);
-        assert_eq!(snap.lock().unwrap().auto_snapshots_on_disk, 0);
+        assert_eq!(snap.lock().unwrap().auto_snapshots_on_disk, Some(0));
 
         write_fake_zip(dir, "unrelated-blob.zip");
         write_fake_zip(dir, "ryll-auto-snapshot-2026-05-18T00-00-00Z-T+0.0s.zip");
         seed_on_disk_count(dir, &snap);
-        assert_eq!(snap.lock().unwrap().auto_snapshots_on_disk, 1);
+        assert_eq!(snap.lock().unwrap().auto_snapshots_on_disk, Some(1));
     }
 
     /// The loop itself seeds the count, before its first tick.
@@ -1013,7 +1040,11 @@ mod tests {
         run_auto_snapshot_loop(state).await;
 
         let on_disk = app_snapshot.lock().unwrap().auto_snapshots_on_disk;
-        assert_eq!(on_disk, 3, "the loop must seed the count before ticking");
+        assert_eq!(
+            on_disk,
+            Some(3),
+            "the loop must seed the count before ticking"
+        );
         // The seed is a listing, not a prune: the inherited zips are
         // still there.
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 3);
@@ -1027,9 +1058,66 @@ mod tests {
         let missing = tmp.path().join("no-such-directory");
 
         let snap = Arc::new(Mutex::new(AppSnapshot::default()));
-        snap.lock().unwrap().auto_snapshots_on_disk = 7;
+        snap.lock().unwrap().auto_snapshots_on_disk = Some(7);
         seed_on_disk_count(&missing, &snap);
-        assert_eq!(snap.lock().unwrap().auto_snapshots_on_disk, 7);
+        assert_eq!(snap.lock().unwrap().auto_snapshots_on_disk, Some(7));
+    }
+
+    /// A session where no listing ever succeeds reports nothing, not
+    /// zero.
+    ///
+    /// "Leaves the field alone" only helps if the field started as
+    /// something true, and on a fresh session it starts as `None`.
+    /// The reachable case is a directory that can be written but not
+    /// listed -- mode `0o300`, or an operator who dropped the read
+    /// bit mid-session -- where every write lands and every prune
+    /// returns `None`, for the whole session. Both halves are driven
+    /// here: the seed first, then a write recorded with a failed
+    /// prune, which is the sequence the loop performs.
+    #[cfg(unix)]
+    #[test]
+    fn a_session_with_no_successful_listing_reports_no_on_disk_count() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("write-only");
+        std::fs::create_dir(&dir).unwrap();
+        for i in 0..20u32 {
+            let name = format!("ryll-auto-snapshot-2026-05-18T00-00-{:02}Z-T+0.0s.zip", i);
+            write_fake_zip(&dir, &name);
+        }
+
+        // -wx------: writable and traversable but not readable, so
+        // `read_dir` fails while a `File::create` of a known name
+        // still succeeds. Root and CAP_DAC_OVERRIDE bypass this, so
+        // probe the property rather than comparing euid to 0, as
+        // `prune_to_cap_counts_an_undeletable_zip_as_on_disk` does.
+        let original = std::fs::metadata(&dir).unwrap().permissions();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o300)).unwrap();
+        if std::fs::read_dir(&dir).is_ok() {
+            std::fs::set_permissions(&dir, original).unwrap();
+            eprintln!("skipping: directory mode bits are bypassed for this user");
+            return;
+        }
+
+        let snap = Arc::new(Mutex::new(AppSnapshot::default()));
+        // The sequence the loop performs: seed once, then record each
+        // write with whatever its prune managed to learn.
+        seed_on_disk_count(&dir, &snap);
+        record_write_and_prune(&snap, prune_to_cap(&dir, 20, NO_BYTE_LIMIT));
+
+        // Restore before asserting, so a failure does not leave an
+        // unreadable directory for `TempDir::drop` to choke on.
+        std::fs::set_permissions(&dir, original).unwrap();
+
+        let s = snap.lock().unwrap();
+        // The writes are this session's own count, so they are known.
+        assert_eq!(s.auto_snapshots_saved, 1);
+        assert_eq!(
+            s.auto_snapshots_on_disk, None,
+            "20 zips are on disk and nothing has managed to count them; \
+             a 0 here is the fabricated `Auto-snapshot: 0/20`"
+        );
     }
 
     // ── retire-and-respawn helper ───────────────────────────

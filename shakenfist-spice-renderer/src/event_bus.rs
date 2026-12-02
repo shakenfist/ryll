@@ -78,7 +78,17 @@ impl EventBus {
         self.mirror.clone()
     }
 
-    /// Draw ops that landed on a surface, counted by the mirror task.
+    /// A handle on the count of draw ops that landed on a surface,
+    /// maintained by the mirror task.
+    ///
+    /// `_handle`, not a value getter, and deliberately so: [`start`]
+    /// takes `self`, so a reader that outlives the call -- the
+    /// headless stats line, a control-socket client -- has to hold
+    /// the `Arc` rather than ask the bus each time. The name says the
+    /// caller is receiving the counter itself, with the write side
+    /// that implies; every reader in the tree only `load`s it.
+    ///
+    /// [`start`]: EventBus::start
     ///
     /// This is the frames-received quantity for every mode with a
     /// bus, defined by [`crate::surface_mirror::DrawOutcome::landed_on_a_surface`]
@@ -100,7 +110,7 @@ impl EventBus {
     /// log is how much. The GUI's own count does not have that gap:
     /// it counts off an mpsc, which drops nothing. See
     /// `lagged_mirror_ends_fully_damaged`.
-    pub fn frames_drawn(&self) -> Arc<AtomicU64> {
+    pub fn frames_drawn_handle(&self) -> Arc<AtomicU64> {
         self.frames_drawn.clone()
     }
 
@@ -264,7 +274,7 @@ mod tests {
     #[tokio::test]
     async fn frames_drawn_counts_every_landed_draw() {
         let bus = EventBus::new(32);
-        let frames = bus.frames_drawn();
+        let frames = bus.frames_drawn_handle();
         let (tx, rx) = mpsc::channel(32);
         let handles = bus.start(rx, "test");
 
@@ -307,7 +317,7 @@ mod tests {
         // `Lagged` however far it had got.
         let bus = EventBus::new(1);
         let mirror = bus.mirror();
-        let frames = bus.frames_drawn();
+        let frames = bus.frames_drawn_handle();
         let (tx, rx) = mpsc::channel(16);
 
         // Start from a surface with no pending damage, created through
