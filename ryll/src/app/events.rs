@@ -5,7 +5,7 @@ use tracing::{debug, error, info, warn};
 use crate::bugreport::SurfaceInfo;
 use crate::notifications::{NotificationEntry, NotificationSource};
 use shakenfist_spice_protocol::{ChannelType, NotifySeverity, MOUSE_MODE_SERVER};
-use shakenfist_spice_renderer::channels::{DisconnectReason, PasteFailureKind};
+use shakenfist_spice_renderer::channels::{DeviceSource, DisconnectReason, PasteFailureKind};
 use shakenfist_spice_renderer::{ChannelEvent, DrawOutcome};
 
 use super::reconnect::ReconnectState;
@@ -74,7 +74,10 @@ impl RyllApp {
                     self.handle_channel_error(channel, message)
                 }
                 ChannelEvent::UsbChannelReady => self.handle_usb_channel_ready(),
-                ChannelEvent::UsbDeviceConnected(desc) => self.handle_usb_device_connected(desc),
+                ChannelEvent::UsbDeviceConnected {
+                    source,
+                    description,
+                } => self.handle_usb_device_connected(source, description),
                 ChannelEvent::UsbDeviceDisconnected => self.handle_usb_device_disconnected(),
                 ChannelEvent::UsbConnectFailed(err) => self.handle_usb_connect_failed(err),
                 ChannelEvent::WebdavChannelReady => self.handle_webdav_channel_ready(),
@@ -320,8 +323,8 @@ impl RyllApp {
     }
 
     /// A USB device was connected.
-    fn handle_usb_device_connected(&mut self, desc: String) {
-        self.usb.device_connected(desc);
+    fn handle_usb_device_connected(&mut self, source: DeviceSource, description: String) {
+        self.usb.device_connected(source, description);
     }
 
     /// A USB device was disconnected.

@@ -8,6 +8,7 @@
 // frame call sites in this directory carry per-change notes, and the
 // module-wide `#![allow(deprecated)]` the 0.34 bump needed is gone.
 
+mod channel_panel;
 mod cursor;
 mod dialogs;
 mod keys;
