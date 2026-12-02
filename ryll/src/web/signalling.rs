@@ -367,13 +367,24 @@ impl Drop for OfferInFlight<'_> {
 /// 8. Return JSON answer.
 ///
 /// Three gates run before step 1, and none of them touches anything
-/// the attached viewer is using: one offer at a time, at most one per
-/// second, and the offer has to be a session description. The third is
-/// there because step 1 retires the live viewer and step 6 is the
-/// first thing that looks at the SDP, so before it existed any request
-/// that reached this handler -- `{\"type\": \"offer\", \"sdp\":
-/// \"v=0\"}` included -- ended the attached viewer's session, and one
-/// such request per second kept it down.
+/// the attached viewer is using: one offer at a time, then the offer
+/// has to be a session description, then at most one accepted offer
+/// per second. The second is there because step 1 retires the live
+/// viewer and step 6 is the first thing that looks at the SDP, so
+/// before it existed any request that reached this handler --
+/// `{"type": "offer", "sdp": "v=0"}` included -- ended the attached
+/// viewer's session, and one such request per second kept it down.
+///
+/// The order is the point as much as the gates are. The cooldown is
+/// last because it is the only one of the three that *writes*: it
+/// stamps `last_offer_at`, and a refusal that stamped it would keep
+/// the window fresh for as long as the flood lasted and pin a
+/// legitimate browser at 429 -- trading a viewer who loses the
+/// session for a viewer who cannot get one back. So the two gates
+/// that refuse without touching anything also cost nothing. The
+/// parse is in exchange unrated: it is bounded by the page token and
+/// by axum's default 2 MB body limit, which is cheap enough for a
+/// document this handler would otherwise unmarshal anyway.
 ///
 /// It is the parse alone. An offer that parses can still be refused at
 /// step 6 for having no media section this bridge can answer, and that
@@ -394,6 +405,14 @@ pub async fn post_offer(
     // refusal here does not move the cooldown window: this request
     // has not restarted the encoder, which is what the cooldown is
     // rationing.
+    //
+    // The binding is load-bearing and must keep a name: `let _ = ` on
+    // this line would drop the guard immediately and admit every
+    // offer, which is the RAII-guard footgun and would look like a
+    // tidy-up. `_in_flight` holds it for the whole handler body, and
+    // `a_concurrent_offer_is_refused_by_the_handler_itself` drives two
+    // handler calls at once so the mistake fails a test rather than
+    // only a review.
     let _in_flight = match OfferInFlight::acquire(&state.offer_in_flight) {
         Some(guard) => guard,
         None => {
@@ -405,9 +424,46 @@ pub async fn post_offer(
         }
     };
 
-    // Rate limit: at most one accepted offer per second. Uses a
-    // std::sync::Mutex because the lock hold time is microseconds
-    // and no .await is held while locked.
+    // This request's number. The encoder restart below records it as
+    // the encoder's owner and step 7 records it against the installed
+    // bridge, so whoever later decides no viewer is attached — this
+    // request's own failure path, or the reaper — can tell whether
+    // the encoder is still the one that viewer was using. See
+    // `EncoderInfra::owner`.
+    //
+    // Allocated before the gates below so the "received" line and the
+    // refusal that follows it carry the same number and a reader can
+    // pair them. Nothing downstream cares that a refused offer burned
+    // a number: it is a u64 compared for equality, never counted.
+    let my_offer = state.offer_epoch.fetch_add(1, Ordering::SeqCst) + 1;
+
+    info!(
+        "web: /offer {} received (type={}, sdp_len={})",
+        my_offer,
+        offer.req_type,
+        offer.sdp.len()
+    );
+
+    // Is it a session description at all? Asked before the cooldown
+    // below rather than after it, because the cooldown stamps
+    // `last_offer_at` and this refusal must not: a flood of garbage
+    // that moved the window would keep a legitimate browser at 429
+    // for as long as it lasted, so the flood that used to end the
+    // session would instead stop the viewer getting one back.
+    if let Err(e) = validate_offer_sdp(&offer.sdp) {
+        debug!(
+            "web: /offer {} refused before anything was retired: {:#}",
+            my_offer, e
+        );
+        return Err((StatusCode::BAD_REQUEST, format!("offer: {e:#}")));
+    }
+
+    // Rate limit: at most one accepted offer per second. Last of the
+    // three gates because it is the only one that writes: everything
+    // above refuses without moving the window, and everything below
+    // restarts the encoder, which is what the window is rationing.
+    // Uses a std::sync::Mutex because the lock hold time is
+    // microseconds and no .await is held while locked.
     {
         let now = Instant::now();
         match state.last_offer_at.lock() {
@@ -427,32 +483,6 @@ pub async fn post_offer(
                 *inner = now;
             }
         }
-    }
-
-    // This request's number. The encoder restart below records it as
-    // the encoder's owner and step 7 records it against the installed
-    // bridge, so whoever later decides no viewer is attached — this
-    // request's own failure path, or the reaper — can tell whether
-    // the encoder is still the one that viewer was using. See
-    // `EncoderInfra::owner`.
-    let my_offer = state.offer_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-
-    info!(
-        "web: /offer {} received (type={}, sdp_len={})",
-        my_offer,
-        offer.req_type,
-        offer.sdp.len()
-    );
-
-    // Is it a session description at all? The last question that can
-    // be answered without touching the attached viewer, and so the
-    // last one asked before step 1 takes it away.
-    if let Err(e) = validate_offer_sdp(&offer.sdp) {
-        debug!(
-            "web: /offer {} refused before anything was retired: {:#}",
-            my_offer, e
-        );
-        return Err((StatusCode::BAD_REQUEST, format!("offer: {e:#}")));
     }
 
     // Step 1+2: retire any existing bridge, and everything it was
@@ -1206,26 +1236,7 @@ mod tests {
         let state = Arc::new(WebState::new());
         seed_primary_surface(&state).await;
 
-        // Offer 1's session, installed as steps 3 to 7 leave it.
-        let first = state.offer_epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        let (_frame_rx_1, enc_control_1) = state
-            .encoder
-            .lock()
-            .await
-            .restart(&state.surface_mirror, first)
-            .await
-            .expect("first restart");
-        let _opus_rx_1 = install_opus_sender(&state);
-        let (bridge_enc_tx, _bridge_enc_rx) = mpsc::channel::<EncoderControl>(4);
-        let bridge = WebrtcBridge::new(WebrtcBridgeConfig::for_tests(bridge_enc_tx))
-            .await
-            .expect("bridge");
-        {
-            let mut slot = state.bridge_slot.lock().await;
-            *slot = Some(bridge);
-            state.installed_offer.store(first, Ordering::SeqCst);
-            state.bridge_generation.fetch_add(1, Ordering::SeqCst);
-        }
+        let viewer = install_a_viewer(&state).await;
 
         // The primary surface goes away, and the browser offers again.
         state.surface_mirror.lock().await.apply_event(
@@ -1254,7 +1265,7 @@ mod tests {
             "the previous viewer's bridge should have been taken out"
         );
         assert!(
-            enc_control_1.is_closed() && state.encoder.lock().await.owner().is_none(),
+            viewer.enc_control.is_closed() && state.encoder.lock().await.owner().is_none(),
             "the previous viewer's encoder is still running, for nobody"
         );
         assert!(
@@ -1355,6 +1366,81 @@ mod tests {
             pipeline_running(&state, &viewer.enc_control).await,
             "the attached viewer's encoder or audio pump was stopped for an unusable offer"
         );
+        assert!(
+            state
+                .last_offer_at
+                .lock()
+                .expect("cooldown clock")
+                .elapsed()
+                > Duration::from_secs(1),
+            "a refusal that cost nothing consumed the cooldown window, so a flood of garbage \
+             offers now pins the browser at 429 instead of ending its session"
+        );
+    }
+
+    /// The one-at-a-time guard, exercised through `post_offer` itself
+    /// rather than by pre-acquiring the slot.
+    ///
+    /// `a_second_offer_while_one_is_in_flight_is_refused` holds the
+    /// guard directly, so it would still pass if the handler's own
+    /// `let _in_flight = ` became a bare `let _ = ` — which drops the
+    /// guard on the spot and admits every offer, the classic RAII
+    /// footgun, and reads like a tidy-up of an unused binding. This
+    /// test parks a real handler call by holding `bridge_slot`, which
+    /// is the first lock step 1 takes, and then asks a second one for
+    /// an answer.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_concurrent_offer_is_refused_by_the_handler_itself() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+
+        let state = Arc::new(WebState::new());
+        seed_primary_surface(&state).await;
+
+        // Hold step 1's lock, so the first handler call gets past all
+        // three gates and parks before it retires anything.
+        let slot_held = state.bridge_slot.lock().await;
+        let first = tokio::spawn(post_offer(
+            State(Arc::clone(&state)),
+            Json(OfferReq {
+                req_type: "offer".to_string(),
+                sdp: MEDIA_LESS_OFFER.to_string(),
+            }),
+        ));
+
+        // Wait for it to get past the guard, observed as the epoch
+        // bump just below it -- not by trying to acquire the slot
+        // ourselves, which would take it from under the handler if we
+        // got there first. Past that bump the call holds the guard
+        // until it returns, and it cannot return while we hold step
+        // 1's lock. Bounded, so a handler that never gets there fails
+        // the test rather than hanging it.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while state.offer_epoch.load(Ordering::SeqCst) == 0 {
+            assert!(
+                Instant::now() < deadline,
+                "the first offer never reached the handler body, so this test is not \
+                 exercising the in-flight guard at all"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        let res = post_offer(
+            State(Arc::clone(&state)),
+            Json(OfferReq {
+                req_type: "offer".to_string(),
+                sdp: MEDIA_LESS_OFFER.to_string(),
+            }),
+        )
+        .await;
+        match res {
+            Ok(_) => panic!("an offer arriving while one is parked mid-answer should be refused"),
+            Err((status, msg)) => assert_eq!(status, StatusCode::CONFLICT, "{}", msg),
+        }
+
+        // Let the parked call finish, then stop whatever it started.
+        drop(slot_held);
+        let _ = first.await;
+        state.encoder.lock().await.stop().await;
     }
 
     /// A second offer arriving while one is being answered is refused,
@@ -1427,9 +1513,13 @@ mod tests {
     ///
     /// We call `post_offer` directly (bypassing the axum router)
     /// to avoid building a real WebRTC offer, which would be too
-    /// slow for an in-series burst test. We rely on the rate-limit
-    /// guard returning early before any bridge construction so a
-    /// dummy SDP is fine.
+    /// slow for an in-series burst test. A session description with
+    /// no media sections stands in: it gets past the parse gate and
+    /// so stamps the window, and then fails in `accept_offer` without
+    /// gathering. An SDP that does *not* parse would be refused at the
+    /// gate above the cooldown and would leave the window untouched,
+    /// which is the whole point of that ordering — so it cannot be
+    /// used to set the window up.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn second_offer_within_cooldown_returns_429() {
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -1449,13 +1539,13 @@ mod tests {
         let token = state.token.clone();
         let router = build_router(Arc::clone(&state));
 
-        // Helper: build a minimal (deliberately malformed) offer
-        // body. The SDP fails the handler's up-front parse, but a
-        // 429 fires before even that, so the second request never
-        // looks at the SDP at all.
+        // A session description the parse gate admits and
+        // `accept_offer` then refuses, so the first request reaches
+        // the cooldown and stamps it. The second request is refused
+        // by the cooldown before it looks at the SDP at all.
         let offer_body = serde_json::json!({
             "type": "offer",
-            "sdp": "v=0\r\n",
+            "sdp": MEDIA_LESS_OFFER,
         })
         .to_string();
 

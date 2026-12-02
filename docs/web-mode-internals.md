@@ -127,7 +127,14 @@ into the binary so there is no directory to ship beside it.
   bridge exists closes that bridge before returning, because on
   webrtc-rs 0.20 dropping one detaches the driver rather than
   stopping it, and a client posting malformed SDP in a loop would
-  otherwise accumulate sockets and tasks.
+  otherwise accumulate sockets and tasks. It is the *last* of the
+  three gates below to run, because it is the only one that writes:
+  it stamps the window, and the two refusals above it must not, or a
+  flood of offers refused for free would keep the window fresh and
+  hold a legitimate browser at 429 for as long as it lasted — the
+  same flood that used to end the session would stop the viewer
+  getting one back instead. The parse is therefore unrated, bounded
+  by the token and by axum's 2 MB body limit.
 - **One offer at a time.** A second offer arriving while one is
   between retiring the previous viewer and installing its
   replacement is answered with 409, not queued. The rate limit
@@ -144,7 +151,8 @@ into the binary so there is no directory to ship beside it.
   viewer is the handler's first act and the SDP exchange is its
   sixth, so the part of accepting an offer that needs nothing but the
   text — is it a session description at all? — is hoisted ahead of
-  both and answered with 400. Without it any request that got past
+  both, and ahead of the rate limit, and answered with 400. Without
+  it any request that got past
   the token, including `{"type": "offer", "sdp": "v=0"}`, ended the
   attached viewer's session, and one such request per second kept it
   down. It is the parse alone: an offer that parses can still be
