@@ -129,20 +129,12 @@
       "sha": "b17b9d6743892e408ea679d620a51a2d8c6765ab",
       "date": "2026-11-29"
     },
-    "docs/design-decisions.md": {
-      "sha": "e1fcb2ce306811931cf7186d44c33f51be21a2be",
-      "date": "2026-11-29"
-    },
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
     },
     "docs/development.md": {
       "sha": "a2e3c920a7bb7b003794ace5e6450e5f0ad274cc",
-      "date": "2026-11-29"
-    },
-    "docs/diagnostics.md": {
-      "sha": "3080854f4c666c63f1b0bad9de8d09442c439cfa",
       "date": "2026-11-29"
     },
     "docs/features.md": {
@@ -169,10 +161,6 @@
       "sha": "518de92ccf3999ad33e5104a4a519d0d1fb24b51",
       "date": "2026-08-18"
     },
-    "docs/multi-mode-parity.md": {
-      "sha": "23ac0167d599d8d6d8a9218f3b26914d679b7b10",
-      "date": "2026-11-29"
-    },
     "docs/portability.md": {
       "sha": "dc06c44e9d9a0e7fe4888d35adb50908ab37fc7d",
       "date": "2026-10-16"
@@ -191,10 +179,6 @@
     },
     "docs/rendering-pipeline.md": {
       "sha": "3a933bcb1372a956ec7fb1be7c8bfa4fb1f6ff86",
-      "date": "2026-11-29"
-    },
-    "docs/session-lifecycle.md": {
-      "sha": "2ab301f60c4c08db3f25bdc9d1ef33528280f9e9",
       "date": "2026-11-29"
     },
     "docs/spice-protocol.md": {
@@ -241,14 +225,6 @@
       "sha": "ced7cc9876190b4f68bf44768c8270910f6ca59e",
       "date": "2026-11-27"
     },
-    "ryll/src/app/events.rs": {
-      "sha": "0540b645addfc17e703e3a6f84ec343ba3df8088",
-      "date": "2026-11-27"
-    },
-    "ryll/src/app/mod.rs": {
-      "sha": "b346d5982e607108edd224a9a93e4a0babe348ca",
-      "date": "2026-11-27"
-    },
     "ryll/src/app/notification_snapshots.rs": {
       "sha": "76c732cf34ff7fb901bd042373fd699b8bac1d1f",
       "date": "2026-10-17"
@@ -273,10 +249,6 @@
       "sha": "ed09cfccba9f2163154b4c8e58ae44bcd20b9ea4",
       "date": "2026-11-27"
     },
-    "ryll/src/app/trigger_snapshot.rs": {
-      "sha": "f218596b5eb326011d496f7cfd5332e7206239be",
-      "date": "2026-11-27"
-    },
     "ryll/src/app/ui/cursor.rs": {
       "sha": "d4c035f75ff736716422ecdd2ecd129d146eac89",
       "date": "2026-11-22"
@@ -287,10 +259,6 @@
     },
     "ryll/src/app/ui/keys.rs": {
       "sha": "883d705349a37f962f783d9120ce68c51cecdb9f",
-      "date": "2026-11-27"
-    },
-    "ryll/src/app/ui/mod.rs": {
-      "sha": "8ecff0fe71fd8b3dd5878731f6f176cb1255035c",
       "date": "2026-11-27"
     },
     "ryll/src/app/ui/notifications_panel.rs": {
@@ -308,18 +276,6 @@
     "ryll/src/app/ui/surface.rs": {
       "sha": "2d608ad604e5b08daa8c6582a63dd3753f397b25",
       "date": "2026-11-22"
-    },
-    "ryll/src/app/ui/traffic_panel.rs": {
-      "sha": "f83c02ea4d4ccf4e503586d0e6c203afb903f2ed",
-      "date": "2026-11-27"
-    },
-    "ryll/src/app/ui/usb_panel.rs": {
-      "sha": "b156e8ba022cc2beaf81e1dc3c3dfd82017cb5ce",
-      "date": "2026-11-27"
-    },
-    "ryll/src/app/ui/webdav_panel.rs": {
-      "sha": "52f54641ed3a8b0e107fdc6fc051a7b57d691b76",
-      "date": "2026-11-27"
     },
     "ryll/src/app/ui_state.rs": {
       "sha": "169d3f68cb04a342c5122753af309ba37f68e31d",
@@ -717,10 +673,6 @@
       "sha": "57850ef107d48b82b58569cc6b3256ef5501d264",
       "date": "2026-11-07"
     },
-    "shakenfist-spice-renderer/src/session.rs": {
-      "sha": "36630afdf1d69e0ef066b2172c1e975915a38cac",
-      "date": "2026-11-23"
-    },
     "shakenfist-spice-renderer/src/session_state.rs": {
       "sha": "cf5eb172a1a1a2422cfba88de023c7c3a8ebfdcc",
       "date": "2026-11-23"
@@ -732,10 +684,6 @@
     "shakenfist-spice-renderer/src/traffic.rs": {
       "sha": "ef5d6e5db8499bf3eddb2beaeb0419d18c3e522c",
       "date": "2026-07-21"
-    },
-    "shakenfist-spice-renderer/src/usb/mod.rs": {
-      "sha": "bfaf0cf51cd44937514e9a3dbfcb4ab2f4a69e19",
-      "date": "2026-07-09"
     },
     "shakenfist-spice-renderer/src/usb/real.rs": {
       "sha": "560381d9c53fa63b95c2d3cfef6ed2cce75d6012",

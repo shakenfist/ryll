@@ -36,14 +36,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/usb/mod.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/usb",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_decrypt_password.rs",
       "author": "mikal"
     },
@@ -936,10 +928,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/session.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/byte_counter.rs",
       "author": "mikal"
     },
@@ -1004,27 +992,11 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/app/ui/webdav_panel.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/mod.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/connection.rs",
       "author": "mikal"
     },
     {
       "path": "ryll/src/app/ui/stats_bar.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/ui/traffic_panel.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/trigger_snapshot.rs",
       "author": "mikal"
     },
     {
@@ -1044,27 +1016,7 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/app/ui/usb_panel.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/web/audio.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/ui/mod.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/ui",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/events.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app",
       "author": "mikal"
     },
     {
@@ -1088,23 +1040,11 @@
       "author": "mikal"
     },
     {
-      "path": "docs/session-lifecycle.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/diagnostics.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/web-frontend.md",
       "author": "mikal"
     },
     {
       "path": "docs/installation.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/multi-mode-parity.md",
       "author": "mikal"
     },
     {
@@ -1125,10 +1065,6 @@
     },
     {
       "path": "docs/development-macos.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/design-decisions.md",
       "author": "mikal"
     },
     {
