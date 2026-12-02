@@ -29,6 +29,7 @@ Related repositories:
 | What are the crates, and how do they fit together? | [`ARCHITECTURE.md`](ARCHITECTURE.md) |
 | Why is it built this way? | [`docs/design-decisions.md`](docs/design-decisions.md) |
 | How do I build, test and debug it? | [`docs/development.md`](docs/development.md) |
+| Where does a new CLI option, statistic or protocol message go? | [`docs/extending.md`](docs/extending.md) |
 | How does CI work, and what gates a PR? | [`docs/ci.md`](docs/ci.md) |
 | What does the SPICE wire protocol handling do? | [`docs/spice-protocol.md`](docs/spice-protocol.md) |
 | How are surfaces composited and audio played? | [`docs/rendering-pipeline.md`](docs/rendering-pipeline.md) |
@@ -90,64 +91,12 @@ that table is an incomplete change.
 
 ## Common tasks
 
-### Adding a new CLI option
-
-1. Add to `Args` struct in `ryll/src/config.rs`
-2. Pass through to relevant code in `ryll/src/main.rs` or to
-   `RyllApp::new` in `ryll/src/app/mod.rs`
-
-### Adding a new statistic
-
-1. Add variant to `ChannelEvent` enum in
-   `shakenfist-spice-renderer/src/channels/mod.rs`
-2. Send from relevant channel handler in
-   `shakenfist-spice-renderer/src/channels/`, via
-   `self.events.emit(...)` — never a bare `event_tx`. `EventSink`
-   couples the queue to the repaint wake-up so a new event cannot
-   forget it and leave the UI stale.
-3. Handle in `process_events()` in `ryll/src/app/events.rs`
-
-### Modifying protocol handling
-
-1. Message definitions in the
-   `shakenfist-spice-protocol/src/messages/` module, one submodule per
-   channel (`common`, `main`, `display`, `cursor`, `inputs`,
-   `playback`, `vd_agent`). A new type implements `WireType` (or
-   `ClipboardWireType` where the layout depends on negotiated
-   capabilities), with a `BoundedReader` reader and an infallible
-   writer. It ships with an `assert_round_trip` test and a test
-   decoding hand-written bytes laid out from spice.proto.
-2. Constants/enums in
-   `shakenfist-spice-protocol/src/constants.rs`
-3. Channel-specific logic in
-   `shakenfist-spice-renderer/src/channels/*.rs`
-4. Link handshake and auth in
-   `shakenfist-spice-protocol/src/link.rs` — both the client
-   role (`perform_link`, `perform_auth`, `encrypt_password`)
-   and the server/proxy role (`read_link_mess`,
-   `send_link_reply`, `read_auth_ticket`, `send_auth_result`,
-   `generate_ticket_keypair`, `decrypt_password`). The
-   kerbside SPICE proxy rewrite consumes the server role.
-5. Parsers of untrusted wire input use the `BoundedReader`
-   in `shakenfist-spice-protocol/src/reader.rs` (bounds- and
-   overflow-checked, panic-free) rather than ad-hoc slicing.
-   Channel read loops frame messages with a `ReceiveBuffer`
-   and `MAX_MESSAGE_BODY`, never by hand (STYLEGUIDE.md,
-   "Message framing").
-   Image decoders size output buffers with `limits::rgba_len`
-   (STYLEGUIDE.md, "Dimension safety"). A wire field that parsing cannot
-   refuse — any count or rate whose every bit pattern is in range —
-   is checked where it is stored into channel state, and text the
-   server chose is sanitised in its accessor (STYLEGUIDE.md,
-   "Server-chosen values" and "Server-supplied text").
-   New link/message parsers should ship with a fuzz target
-   under `shakenfist-spice-protocol/fuzz/` — see
-   shakenfist/ryll#135 (broaden coverage) and #136 (retrofit
-   existing parsers onto `BoundedReader`).
-
-Helper tooling for these tasks (`tools/pcap-inspect.py`,
-`tools/web-smoke.sh`, `examples/control-socket-demo.py`) is documented
-in [`docs/development.md`](docs/development.md).
+The recipes for adding a CLI option, adding a statistic and extending
+protocol handling are in [`docs/extending.md`](docs/extending.md):
+which crates each change touches, in what order, and the rules a new
+reader of untrusted wire input has to follow. Adding one of these
+without visiting every place that page lists leaves the feature half
+wired.
 
 ## ChannelEvent versus a trait
 
