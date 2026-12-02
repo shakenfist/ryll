@@ -57,6 +57,7 @@ use shakenfist_spice_renderer::control::server::{Server, SessionHandles, StatusP
 use shakenfist_spice_renderer::make_scancode;
 use shakenfist_spice_renderer::snapshots::{PlaybackCodec, PlaybackSessionInfo, PlaybackSnapshot};
 use shakenfist_spice_renderer::surface_mirror::SurfaceMirror;
+use shakenfist_spice_renderer::SessionStatus;
 use shakenfist_spice_renderer::{
     ClipboardBackend, DisplaySize, DisplaySnapshot, MemoryClipboard, StreamSnapshot,
 };
@@ -173,6 +174,45 @@ async fn spawn_server_with_line_limit(
     max_request_line: Option<usize>,
 ) -> (PathBuf, ServerHandle, TestInputs) {
     spawn_server_inner(status, mirror, max_request_line, true).await
+}
+
+/// As [`spawn_server`], but behind any `StatusProvider` -- so a test
+/// can use the production [`SessionStatus`] rather than the mock.
+async fn spawn_server_with_provider(
+    status: Arc<dyn StatusProvider>,
+    mirror: Arc<tokio::sync::Mutex<SurfaceMirror>>,
+) -> (PathBuf, ServerHandle) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let socket_path = dir.path().join("control.sock");
+    std::mem::forget(dir);
+
+    let (event_tx, _) = broadcast::channel::<ChannelEvent>(1024);
+    let (_agent_connected_tx, agent_connected_rx) = watch::channel(false);
+    let (input_tx, _input_rx) = mpsc::channel::<InputEvent>(256);
+    let (resize_tx, _resize_rx) = mpsc::channel::<DisplaySize>(32);
+    let shutdown = CancellationToken::new();
+
+    let server = Server::bind(socket_path.clone()).expect("bind control socket");
+    let task = tokio::spawn(server.run(
+        status,
+        event_tx,
+        agent_connected_rx,
+        SessionHandles {
+            input_tx,
+            paste_enabled: true,
+            surface_mirror: mirror,
+            clipboard: Arc::new(MemoryClipboard::new()),
+            resize_tx,
+            display_snapshot: Arc::new(std::sync::Mutex::new(DisplaySnapshot::default())),
+            playback_snapshot: Arc::new(std::sync::Mutex::new(PlaybackSnapshot::default())),
+        },
+        shutdown.clone(),
+    ));
+    // The receivers above are dropped on purpose: these tests only
+    // read surfaces, and a dropped input receiver is what `send_key`
+    // would meet in a session with no inputs channel -- which no test
+    // here exercises.
+    (socket_path, ServerHandle { shutdown, task })
 }
 
 async fn spawn_server_inner(
@@ -319,7 +359,7 @@ async fn hello_returns_protocol_version_and_supported_sets() {
     let (mut r, mut w) = connect_client(&path).await;
 
     let result = hello(&mut r, &mut w).await;
-    assert_eq!(result["protocol_version"], "1.7");
+    assert_eq!(result["protocol_version"], "1.8");
     assert_eq!(result["server_name"], "ryll");
 
     let methods: Vec<String> =
@@ -2254,4 +2294,349 @@ fn bind_replaces_a_stale_socket_and_drop_unlinks_it() {
         !path.exists(),
         "dropping a bound server must unlink its socket"
     );
+}
+
+// ── Multi-monitor surfaces (ryll#549) ────────────────────────────
+
+/// A mirror holding two monitors, built the way a session builds
+/// one: a `SurfaceCreated` per display channel, then a fill so the
+/// two monitors' pixels differ.
+///
+/// Each monitor of a multi-monitor SPICE session is its own display
+/// channel with its own surface 0, which is the shape this whole
+/// group of tests is about.
+async fn two_monitor_mirror() -> Arc<tokio::sync::Mutex<SurfaceMirror>> {
+    let mirror = Arc::new(tokio::sync::Mutex::new(SurfaceMirror::new()));
+    {
+        let mut guard = mirror.lock().await;
+        for (channel_id, width, height, colour) in [
+            (0u8, 8u32, 4u32, [10u8, 20, 30, 255]),
+            (1u8, 4u32, 2u32, [40u8, 50, 60, 255]),
+        ] {
+            guard.apply_event(&ChannelEvent::SurfaceCreated {
+                display_channel_id: channel_id,
+                surface_id: 0,
+                width,
+                height,
+            });
+            guard.apply_event(&ChannelEvent::FillRect {
+                display_channel_id: channel_id,
+                surface_id: 0,
+                rect: (0, 0, width, height),
+                colour,
+                clip: Vec::new(),
+                produced_at_secs: 0.0,
+            });
+        }
+    }
+    mirror
+}
+
+/// A headless session creates a surface for every display channel,
+/// and `status` reports each with the channel it belongs to.
+///
+/// `docs/multi-mode-parity.md` said for a long time that headless
+/// never creates surfaces. It does, and this is the end-to-end
+/// check the row's correction was left waiting on: the production
+/// `SessionStatus` provider, over a mirror driven by channel events.
+#[tokio::test]
+async fn status_lists_every_monitors_surface() {
+    let mirror = two_monitor_mirror().await;
+    let status: Arc<dyn StatusProvider> = Arc::new(SessionStatus::new(
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        watch::channel(true).1,
+        mirror.clone(),
+    ));
+    let (path, handle) = spawn_server_with_provider(status, mirror).await;
+    let (mut r, mut w) = connect_client(&path).await;
+    hello(&mut r, &mut w).await;
+
+    send_request(&mut w, 2, "status", serde_json::json!({})).await;
+    let resp = recv_line(&mut r).await;
+    assert_eq!(resp["ok"], true, "status: {:?}", resp);
+
+    let mut surfaces: Vec<(u64, u64, u64, u64)> = resp["result"]["surfaces"]
+        .as_array()
+        .expect("surfaces is an array")
+        .iter()
+        .map(|s| {
+            (
+                s["channel_id"].as_u64().expect("channel_id"),
+                s["surface_id"].as_u64().expect("surface_id"),
+                s["width"].as_u64().expect("width"),
+                s["height"].as_u64().expect("height"),
+            )
+        })
+        .collect();
+    surfaces.sort_unstable();
+    assert_eq!(
+        surfaces,
+        vec![(0, 0, 8, 4), (1, 0, 4, 2)],
+        "both monitors should be listed, each with its own channel"
+    );
+
+    handle.stop().await;
+}
+
+/// Every monitor `status` lists can be screenshotted.
+///
+/// This is the gap the end-to-end check found. Each monitor is
+/// surface 0 of its own display channel, and before v1.8 the
+/// `screenshot` verb built its key from the *primary's* channel and
+/// whatever `surface_id` was asked for -- so the second monitor,
+/// `{"channel_id": 1, "surface_id": 0}` in `status`, could not be
+/// named: `surface_id: 0` returned the primary again and `surface_id:
+/// 1` returned `no_such_surface`. `SessionStatus`'s own doc comment
+/// claimed the surface list "matches what the `screenshot` verb would
+/// observe", which is now true.
+///
+/// The two monitors are different sizes and colours so the assertions
+/// cannot pass by reading the same surface twice.
+#[tokio::test]
+async fn each_monitor_can_be_screenshotted_by_its_channel() {
+    let mirror = two_monitor_mirror().await;
+    let status: Arc<dyn StatusProvider> = Arc::new(SessionStatus::new(
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        watch::channel(true).1,
+        mirror.clone(),
+    ));
+    let (path, handle) = spawn_server_with_provider(status, mirror).await;
+    let (mut r, mut w) = connect_client(&path).await;
+    hello(&mut r, &mut w).await;
+
+    // The second monitor, named the way `status` reports it.
+    send_request(
+        &mut w,
+        2,
+        "screenshot",
+        serde_json::json!({ "channel_id": 1, "surface_id": 0, "format": "rgba" }),
+    )
+    .await;
+    let resp = recv_line(&mut r).await;
+    assert_eq!(resp["ok"], true, "second monitor screenshot: {:?}", resp);
+    assert_eq!(resp["result"]["width"], 4);
+    assert_eq!(resp["result"]["height"], 2);
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(resp["result"]["data_base64"].as_str().expect("data_base64"))
+        .expect("base64 decode");
+    assert_eq!(raw.len(), 4 * 2 * 4, "4x2 RGBA is 32 bytes");
+    assert_eq!(
+        &raw[0..4],
+        &[40, 50, 60, 255],
+        "the pixels should be the second monitor's, not the primary's"
+    );
+
+    // `channel_id` alone means that channel's surface 0, which is the
+    // only surface a monitor has.
+    send_request(
+        &mut w,
+        3,
+        "screenshot",
+        serde_json::json!({ "channel_id": 1, "format": "rgba" }),
+    )
+    .await;
+    let resp = recv_line(&mut r).await;
+    assert_eq!(resp["ok"], true, "channel_id alone: {:?}", resp);
+    assert_eq!(resp["result"]["width"], 4);
+    assert_eq!(resp["result"]["height"], 2);
+
+    handle.stop().await;
+}
+
+/// Omitting `channel_id` keeps exactly v1.7's behaviour.
+///
+/// Minor versions interoperate in both directions, so a v1.7 client
+/// that knows nothing about `channel_id` has to go on getting what it
+/// got before: no params at all is the primary surface, and
+/// `surface_id` alone resolves against the primary's channel, which is
+/// how a QXL guest's secondary surfaces are reached.
+#[tokio::test]
+async fn a_screenshot_without_a_channel_still_means_the_primary() {
+    let mirror = two_monitor_mirror().await;
+    // A secondary surface on the primary's channel, as a QXL guest
+    // makes: same channel, surface 1.
+    {
+        let mut guard = mirror.lock().await;
+        guard.apply_event(&ChannelEvent::SurfaceCreated {
+            display_channel_id: 0,
+            surface_id: 1,
+            width: 2,
+            height: 2,
+        });
+        guard.apply_event(&ChannelEvent::FillRect {
+            display_channel_id: 0,
+            surface_id: 1,
+            rect: (0, 0, 2, 2),
+            colour: [70, 80, 90, 255],
+            clip: Vec::new(),
+            produced_at_secs: 0.0,
+        });
+    }
+    let status: Arc<dyn StatusProvider> = Arc::new(SessionStatus::new(
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        watch::channel(true).1,
+        mirror.clone(),
+    ));
+    let (path, handle) = spawn_server_with_provider(status, mirror).await;
+    let (mut r, mut w) = connect_client(&path).await;
+    hello(&mut r, &mut w).await;
+
+    // No params: the primary surface, 8x4.
+    send_request(
+        &mut w,
+        2,
+        "screenshot",
+        serde_json::json!({ "format": "rgba" }),
+    )
+    .await;
+    let resp = recv_line(&mut r).await;
+    assert_eq!(resp["ok"], true, "default surface: {:?}", resp);
+    assert_eq!(resp["result"]["width"], 8);
+    assert_eq!(resp["result"]["height"], 4);
+
+    // `surface_id` alone: surface 1 of the primary's channel, 2x2 --
+    // not surface 0 of channel 1, which is 4x2.
+    send_request(
+        &mut w,
+        3,
+        "screenshot",
+        serde_json::json!({ "surface_id": 1, "format": "rgba" }),
+    )
+    .await;
+    let resp = recv_line(&mut r).await;
+    assert_eq!(resp["ok"], true, "surface_id alone: {:?}", resp);
+    assert_eq!(resp["result"]["width"], 2);
+    assert_eq!(resp["result"]["height"], 2);
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(resp["result"]["data_base64"].as_str().expect("data_base64"))
+        .expect("base64 decode");
+    assert_eq!(
+        &raw[0..4],
+        &[70, 80, 90, 255],
+        "surface_id alone should still mean the primary channel's surface"
+    );
+
+    handle.stop().await;
+}
+
+/// `surface_id` alone follows the *primary's* channel, even when that
+/// is not channel 0.
+///
+/// The test above cannot tell the two apart, because its primary
+/// surface is on channel 0 -- a mutation check caught that: replacing
+/// "the primary's channel" with a literal 0 left every assertion
+/// passing. This fixture's only display channel is 2, as a session
+/// whose first monitor is not channel 0 would have, so the literal
+/// would now return `no_such_surface`.
+///
+/// Both surfaces are on channel 2, so which one `primary_key` picks
+/// does not matter to the channel this resolves to -- only the sizes
+/// distinguish the surfaces, and `surface_id: 1` has to find the
+/// smaller one.
+#[tokio::test]
+async fn surface_id_alone_follows_the_primarys_channel() {
+    let mirror = Arc::new(tokio::sync::Mutex::new(SurfaceMirror::new()));
+    {
+        let mut guard = mirror.lock().await;
+        for (surface_id, width, height, colour) in [
+            (0u32, 8u32, 4u32, [10u8, 20, 30, 255]),
+            (1u32, 2u32, 2u32, [70u8, 80, 90, 255]),
+        ] {
+            guard.apply_event(&ChannelEvent::SurfaceCreated {
+                display_channel_id: 2,
+                surface_id,
+                width,
+                height,
+            });
+            guard.apply_event(&ChannelEvent::FillRect {
+                display_channel_id: 2,
+                surface_id,
+                rect: (0, 0, width, height),
+                colour,
+                clip: Vec::new(),
+                produced_at_secs: 0.0,
+            });
+        }
+    }
+    let status: Arc<dyn StatusProvider> = Arc::new(SessionStatus::new(
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        watch::channel(true).1,
+        mirror.clone(),
+    ));
+    let (path, handle) = spawn_server_with_provider(status, mirror).await;
+    let (mut r, mut w) = connect_client(&path).await;
+    hello(&mut r, &mut w).await;
+
+    send_request(
+        &mut w,
+        2,
+        "screenshot",
+        serde_json::json!({ "surface_id": 1, "format": "rgba" }),
+    )
+    .await;
+    let resp = recv_line(&mut r).await;
+    assert_eq!(
+        resp["ok"], true,
+        "surface 1 of the only channel should be reachable: {:?}",
+        resp
+    );
+    assert_eq!(resp["result"]["width"], 2);
+    assert_eq!(resp["result"]["height"], 2);
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(resp["result"]["data_base64"].as_str().expect("data_base64"))
+        .expect("base64 decode");
+    assert_eq!(
+        &raw[0..4],
+        &[70, 80, 90, 255],
+        "the pixels should be surface 1's"
+    );
+
+    handle.stop().await;
+}
+
+/// A pair with no surface is refused, and the error names the pair
+/// that was asked for.
+///
+/// The old message interpolated the channel it had resolved rather
+/// than the one asked for, so a caller who asked for channel 3 was
+/// told there was no surface on channel 0 -- a channel it had not
+/// mentioned and, before v1.8, could not have mentioned.
+#[tokio::test]
+async fn an_unknown_channel_is_refused_by_name() {
+    let mirror = two_monitor_mirror().await;
+    let status: Arc<dyn StatusProvider> = Arc::new(SessionStatus::new(
+        Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        watch::channel(true).1,
+        mirror.clone(),
+    ));
+    let (path, handle) = spawn_server_with_provider(status, mirror).await;
+    let (mut r, mut w) = connect_client(&path).await;
+    hello(&mut r, &mut w).await;
+
+    send_request(
+        &mut w,
+        2,
+        "screenshot",
+        serde_json::json!({ "channel_id": 3, "surface_id": 7 }),
+    )
+    .await;
+    let resp = recv_line(&mut r).await;
+    assert_eq!(resp["ok"], false);
+    assert_eq!(resp["error"]["code"], "no_such_surface");
+    let message = resp["error"]["message"]
+        .as_str()
+        .expect("an error message")
+        .to_string();
+    assert!(
+        message.contains("channel_id=3") && message.contains("surface_id=7"),
+        "the error should name the pair that was asked for: {}",
+        message
+    );
+    assert!(
+        message.contains("status"),
+        "and say where the answerable pairs are listed: {}",
+        message
+    );
+
+    handle.stop().await;
 }

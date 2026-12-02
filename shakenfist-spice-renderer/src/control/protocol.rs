@@ -1,4 +1,4 @@
-//! Wire types for the Ryll control-socket protocol (version 1.7).
+//! Wire types for the Ryll control-socket protocol (version 1.8).
 //!
 //! All types derive `serde::Serialize` / `serde::Deserialize` so they
 //! can be round-tripped through NDJSON without any manual parsing.
@@ -51,6 +51,14 @@
 //! `PLAYBACK_START` messages refused for a channel count or sample
 //! rate no output could serve; `starts` now counts only the STARTs
 //! acted on, so it can trail `stops`.
+//!
+//! v1.7 → v1.8 added `channel_id` to `screenshot`'s params.  A
+//! multi-monitor SPICE session gives each monitor its own display
+//! channel, each with its own surface 0, so before this the second
+//! monitor could not be named: `surface_id` always resolved against
+//! the primary's channel, however `status` listed the surfaces.
+//! Additive, and omitting it keeps v1.7's behaviour exactly, so a
+//! minor bump.
 
 use serde::{Deserialize, Serialize};
 use shakenfist_spice_protocol::display_server;
@@ -59,7 +67,7 @@ pub use crate::channels::RequestId;
 use crate::snapshots::{DisplaySnapshot, PlaybackCodec, PlaybackSnapshot, StreamSnapshot};
 
 /// Protocol version this server speaks.
-pub const PROTOCOL_VERSION: &str = "1.7";
+pub const PROTOCOL_VERSION: &str = "1.8";
 
 /// All v1 verb names the server recognises. Advertised in the `hello`
 /// response so clients can adapt at runtime rather than hard-coding
