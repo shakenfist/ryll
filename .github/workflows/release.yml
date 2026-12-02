@@ -85,7 +85,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
@@ -133,7 +133,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Must stay directly after checkout; see the action for why.
       - uses: ./.github/actions/cargo-cache
@@ -155,7 +155,7 @@ jobs:
         run: make deb
 
       - name: Upload .deb artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-deb-x86_64-unknown-linux-gnu
           path: target/debian/*.deb
@@ -164,7 +164,7 @@ jobs:
         run: make rpm
 
       - name: Upload .rpm artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-rpm-x86_64-unknown-linux-gnu
           path: target/generate-rpm/*.rpm
@@ -218,11 +218,11 @@ jobs:
       # the audiopus_sys source-build path keep working on macOS/Windows.
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: release-${{ matrix.target }}
 
@@ -271,7 +271,7 @@ jobs:
 
       - name: Upload .deb artifact
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-deb-${{ matrix.target }}
           path: target/debian/*.deb
@@ -286,7 +286,7 @@ jobs:
 
       - name: Upload .rpm artifact
         if: runner.os == 'Linux'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-rpm-${{ matrix.target }}
           path: target/generate-rpm/*.rpm
@@ -301,7 +301,7 @@ jobs:
 
       - name: Upload macOS tarball
         if: runner.os == 'macOS'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-macos
           path: target/release/ryll-*.tar.gz
@@ -318,7 +318,7 @@ jobs:
 
       - name: Upload Windows zip
         if: runner.os == 'Windows'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: release-windows-${{ matrix.target }}
           path: target/release/ryll-*.zip
@@ -350,7 +350,7 @@ jobs:
             # audit-ok: github-hosted-runner -- no self-hosted aarch64 Linux hardware, and the arm wheel must build natively, not under QEMU
             runs-on: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Build wheel
         run: tools/build-ryll-wheel.sh ${{ matrix.arch }}
@@ -364,7 +364,7 @@ jobs:
           path: target/wheels/
 
       - name: Upload ryll wheel artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ryll-wheel-${{ matrix.arch }}
           path: target/wheels/*.whl
@@ -378,7 +378,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Must stay directly after checkout; see the action for why. Its
       # own key prefix: `cargo publish` builds each crate to verify it,
@@ -433,24 +433,24 @@ jobs:
       # the last job left behind, but checkout cleans with
       # "git clean -ffdx", which removes a stale gitignored dist/ before
       # the wheels are downloaded into it.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
 
       - name: Download ryll wheel artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: ryll-wheel-*
           path: dist/
           merge-multiple: true
 
       - name: Generate attestations for artifacts
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: 'dist/*'
 
       - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
         with:
           skip-existing: true
 
@@ -524,7 +524,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -556,7 +556,7 @@ jobs:
 
     steps:
       - name: Download release artefacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: release-*
           path: ${{ runner.temp }}/dist/
