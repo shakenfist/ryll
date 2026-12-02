@@ -1,19 +1,24 @@
-//! Confirms webrtc-rs's H.264 RTP payloader accepts the NAL
+//! Confirms the H.264 RTP payloader ryll ships accepts the NAL
 //! output our H264Encoder produces.
 //!
-//! The encoder emits Annex-B-framed NAL units. The webrtc-rs
-//! H264Payloader expects raw NAL bodies (no start codes), so
-//! this test strips the leading 4-byte start code from each
-//! NAL before payloading.
+//! The encoder emits Annex-B-framed NAL units. The H264Payloader
+//! expects raw NAL bodies (no start codes), so this test strips the
+//! leading 4-byte start code from each NAL before payloading.
 //!
-//! We depend on the standalone `rtp` crate (re-exported by the
-//! umbrella `webrtc` crate as `webrtc::rtp`) to keep the dev-dep
-//! footprint minimal: this test is just the packetiser, not a
-//! full WebRTC stack.
+//! The payloader is `rtc::rtp::codec::h264::H264Payloader`, reached
+//! through the sans-io `rtc` core rather than the full WebRTC stack:
+//! this test is the packetiser alone. That is the same type
+//! `shakenfist-spice-webrtc`'s `bridge.rs` feeds every encoded frame
+//! through, which is the whole point of the test and was not true of
+//! it until #797. It was written against the standalone `rtp` crate,
+//! which the umbrella `webrtc` crate re-exported as `webrtc::rtp` up
+//! to 0.17 and replaced with `rtc` in 0.20 — so after that upgrade the
+//! test went on passing against a payloader nothing shipped, while
+//! claiming below to be what `--web` ships H.264 on the strength of.
 //!
 //! ## Payloader semantics worth knowing about
 //!
-//! Per RFC 6184 and the rtp crate's H264Payloader implementation:
+//! Per RFC 6184 and `rtc-rtp`'s H264Payloader implementation:
 //!
 //! * SPS (NAL type 7) and PPS (NAL type 8) NALs do NOT produce
 //!   their own RTP payloads when fed individually. The payloader
@@ -40,8 +45,10 @@
 //! the choice.
 
 use bytes::Bytes;
-use rtp::codecs::h264::{H264Payloader, FUA_NALU_TYPE, PPS_NALU_TYPE, SPS_NALU_TYPE};
-use rtp::packetizer::Payloader;
+use rtc::rtp::codec::h264::{
+    H264Payloader, FUA_NALU_TYPE, PPS_NALU_TYPE, SPS_NALU_TYPE, STAPA_NALU_TYPE,
+};
+use rtc::rtp::packetizer::Payloader;
 use shakenfist_spice_renderer::{FrameSource, H264Encoder, SyntheticFrameSource};
 
 /// MTU to hand to the payloader. 1200 is the conventional WebRTC
@@ -49,9 +56,6 @@ use shakenfist_spice_renderer::{FrameSource, H264Encoder, SyntheticFrameSource};
 /// frame); large NALs would be FU-A fragmented to fit, though for
 /// 64x64 frames every NAL is well under MTU.
 const MTU: usize = 1200;
-
-/// STAP-A aggregation packet NAL type (RFC 6184 §5.7.1).
-const STAPA_NALU_TYPE: u8 = 24;
 
 #[test]
 fn webrtc_h264_payloader_accepts_encoder_output() {
