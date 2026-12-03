@@ -337,18 +337,22 @@ apply on top of anything the guest sends.
   lets operators know the limit is being hit). The usbredir channel
   has a counter of the same name for its own frames
 - `mux_clients_dropped_backpressure` — mux clients closed because
-  their outbound request queue was full or the task writing to them had
-  gone. The client is closed rather than the data discarded, so the
-  guest sees a clean EOF and reconnects. Non-zero means a shared-folder
-  client fell far enough behind the guest to be given up on, which an
-  ordinary file transfer does not do
+  their outbound request queue was full. The client is closed rather
+  than the data discarded, so the guest sees a clean EOF and
+  reconnects. Non-zero means a shared-folder client fell far enough
+  behind the guest to be given up on, which an ordinary file transfer
+  does not do. A client whose writer task had already gone is closed
+  the same way but not counted: that is a response that closed before
+  the guest finished sending, not a client falling behind
 - `mux_frames_discarded_after_close` — mux frames dropped because they
   named a client ryll had already closed. A close and the frames the
   guest had already sent cross in flight, and those bytes are the
   middle of an HTTP request: read as a new client they would start one
   mid-stream, so the id is held closed until the guest's own disconnect
-  frame releases it. It accompanies a dropped or refused client rather
-  than standing alone
+  frame releases it or the five-second hold lapses. It usually
+  accompanies a dropped or refused client; on its own it is a guest
+  writing to a connection it has been told is closed, or a
+  spice-webdavd that restarted and reused an id still held
 
 The counters for bounded server-chosen values (`channel_lists_refused`,
 `activate_reports_clamped`, `glz_dictionary_cross_refs_abandoned`,

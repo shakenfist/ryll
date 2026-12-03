@@ -5784,6 +5784,75 @@ mod tests {
         assert_eq!(pixels, &rgba);
     }
 
+    /// A GLZ stream of `refs` cross-image references, each naming the
+    /// id one before this image's own, which an empty dictionary has
+    /// never held. Two pixels wide per reference, so the references
+    /// cover the whole image.
+    fn glz_cross_ref_stream(refs: u32) -> Vec<u8> {
+        let mut stream = Vec::new();
+        stream.extend_from_slice(b"  ZL");
+        stream.extend_from_slice(&[0, 1, 0, 1, 0x18]); // GLZ 1.1, top-down RGB32
+        for value in [refs * 2, 1, refs * 8] {
+            stream.extend_from_slice(&value.to_be_bytes());
+        }
+        stream.extend_from_slice(&1u64.to_be_bytes()); // image id
+        stream.extend_from_slice(&1u32.to_be_bytes()); // window head dist
+        for _ in 0..refs {
+            // Two pixels from image_dist 1 at no extra offset.
+            stream.extend_from_slice(&[0x40, 0x00, 0x01]);
+        }
+        stream
+    }
+
+    /// The dictionary's abandoned-reference count has to reach the
+    /// published snapshot, which is the only place a bug report can
+    /// read it: `StatsResult` has no member for it. Asserted through a
+    /// real decode rather than by setting the field, so deleting the
+    /// line that publishes it fails here.
+    #[tokio::test]
+    async fn abandoned_glz_cross_refs_reach_the_published_snapshot() {
+        let (mut channel, _peers) = test_display_channel().await;
+        let refs = 3u32;
+        let stream = glz_cross_ref_stream(refs);
+        let zlib = deflate(&stream);
+        let mut data = Vec::new();
+        data.extend_from_slice(&(stream.len() as u32).to_le_bytes());
+        data.extend_from_slice(&(zlib.len() as u32).to_le_bytes());
+        data.extend_from_slice(&zlib);
+        let image = SpiceImage {
+            descriptor: image_descriptor(9, ImageType::ZlibGlzRgb, 0, refs * 2, 1),
+            payload: ImagePayload::Other(data),
+        };
+
+        channel
+            .handle_message(
+                display_server::DRAW_COPY,
+                &draw_copy_payload((0, 0, refs * 2, 1), &[], &image),
+            )
+            .await
+            .expect("an image with unsatisfiable references is not an error");
+
+        // The first reference waits out the image's whole budget and
+        // is the one the `glz:cross_ref_timeout` warning names; every
+        // later one is abandoned without waiting, which is what this
+        // counter carries.
+        assert_eq!(
+            channel.glz_dictionary.cross_refs_abandoned(),
+            u64::from(refs) - 1,
+            "the dictionary counted the abandoned references"
+        );
+        channel.update_snapshot();
+        assert_eq!(
+            channel
+                .snapshot
+                .lock()
+                .expect("lock poisoned")
+                .glz_dictionary_cross_refs_abandoned,
+            u64::from(refs) - 1,
+            "and the snapshot publishes what the dictionary counted"
+        );
+    }
+
     #[tokio::test]
     async fn zlib_glz_image_with_a_wrong_declared_size_is_refused() {
         let (mut channel, mut peers) = test_display_channel().await;

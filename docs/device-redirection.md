@@ -482,8 +482,13 @@ the [plan that built it](https://github.com/shakenfist/ryll/blob/8634fe4e378c7b2
   and keeps writing the rest of its request into it. The id is then held
   closed for a bounded window, so the frames that were already in flight
   when the close went out are discarded instead of being read as a new
-  client starting mid-request; the guest's own disconnect frame releases
-  it again.
+  client starting mid-request. The guest's own disconnect frame releases
+  it again, and so does five seconds passing: the channel outlives the
+  guest's daemon, which numbers its connections from one each time it
+  starts, so a window that only the guest could close would discard the
+  first frame of a restarted daemon's connections for the life of the
+  channel. The window also goes when the share stops or the channel
+  closes, because then there is no client left for it to protect.
 - **The Folders panel is its own side panel** with its own state, beside
   the USB and Traffic panels rather than exclusive with them.
 - **The kerbside proxy** needed changes to pass the port and WebDAV
@@ -492,9 +497,9 @@ the [plan that built it](https://github.com/shakenfist/ryll/blob/8634fe4e378c7b2
 - **Known gaps.** `send_compressed_data` in the WebDAV channel is dead
   code and, if called, would build a payload the receiver could not read
   ([#777](https://github.com/shakenfist/ryll/issues/777)). The channel's own
-  tests now drive mux frames through to a served file and cover the
-  teardown paths; the 64 MiB decompression cap is still tested nowhere
-  ([#776](https://github.com/shakenfist/ryll/issues/776)).
+  tests now drive mux frames through to a served file, cover the teardown
+  paths and the 64 MiB decompression cap, which closed
+  [#776](https://github.com/shakenfist/ryll/issues/776).
   There is no automated test with a real guest mounting the share through
   `spice-webdavd` and `davfs2`; `make test-qemu-webdav` is for doing it by
   hand.

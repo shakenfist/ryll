@@ -852,3 +852,169 @@ after the container's own 1,200 s kill, with no test name. The read is
 now wrapped in `TEST_TIMEOUT`, which is what that constant exists for,
 and the mutant dies in seconds naming all three tests. A test asserting
 that something is sent has to fail when it is not, not hang.
+
+### Review round 2
+
+**2026-12-04 (+1100).** The reviewer raised 13 items on the second
+head: 1 `fix`, 1 `document`, 9 `consider` and 2 `none`. The `fix` and
+the `document` items are taken, four `consider` items are taken, five
+are declined, and one adjacent defect found while checking the `fix`
+is filed as shakenfist/ryll#866.
+
+| Action | N | Outcome |
+|---|---|---|
+| fix | 1 | taken, as a bound on the hold rather than on the path that sets it |
+| document | 1 | taken |
+| consider | 9 | 4 taken (items 2, 6, 7, 8), 5 declined (items 3, 4, 5, 9, 11 -- 11 taken as a rename) |
+| none | 2 | informational |
+
+**Item 1, the `fix`: the closed-id window outlived the process whose
+ids it was holding.** Round 1 added `recently_closed` to stop the tail
+of a request being read as a new client, bounded by a count of 64 ids
+and released by the guest's own disconnect frame. The reviewer is
+right that correctness then rested on the guest never reusing an id,
+and that nothing cleared the window on teardown. Both halves are real:
+`spice-webdavd` numbers its connections from a per-process counter, and
+the SPICE channel is to the server rather than to the daemon, so it
+survives a daemon restart -- which then asks for the low ids ryll is
+still holding.
+
+The review's second suggestion, scoping `note_closed` to the paths
+where ryll gave up, was **not** taken: the normal-completion path needs
+the hold just as much, because dav-server answering and closing while
+the guest is still streaming a body is how a rejected PUT ends, and the
+rest of that body is exactly what must not start a new client. Fixing
+the reported instance that way would have reopened the bug round 1
+closed.
+
+Taken instead by bounding the hold in *time* as well as in count
+(`CLOSED_ID_HOLD`, five seconds) and clearing it in
+`shutdown_all_clients`. Nothing in the mux protocol distinguishes the
+tail of a dead daemon's request from the first frame of a new daemon's
+connection, so the two are told apart by age: the tail arrives within
+one channel buffer's worth of reads, a restart takes orders of
+magnitude longer. The hold is a field rather than a constant read
+directly, so `a_reused_client_id_is_served_once_the_hold_has_lapsed`
+asserts that the hold lapses without measuring the machine it runs on
+-- the failure mode this phase has already been bitten by once.
+
+**The port channel's `EVENT` would be the exact signal, and is
+deliberately not used.** The guest opening and closing the virtio port
+is what distinguishes a dead daemon from a slow one. Phase 2's
+inventory recorded `port_server::INIT | EVENT` as an arm that is empty
+by design, with no value parsed and therefore nothing to validate, and
+parsing a server-controlled byte to drive client teardown is a new
+untrusted input and a new lever for a hostile server. Reversing that
+decision inside a review round, for a case the age bound already
+recovers from, is not the trade to make here. shakenfist/ryll#866
+carries the choice to phase 4.
+
+**Found while checking item 1, and filed as shakenfist/ryll#866.** The
+same class has a second instance that the age bound does not reach: a
+client whose request was only partly sent when the daemon died stays in
+`clients` for the life of the channel, because nothing times out an
+idle client and hyper has no read timeout, and it keeps one of the 64
+concurrent-client slots. Sixty-four such deaths and the share stops
+working altogether. Pre-existing -- step 3e changed which tasks a
+client owns, not when one is removed -- and it needs one of the two
+mechanisms above, so it is filed rather than fixed.
+
+**Item 2 is taken: `TrySendError::Closed` is no longer counted as
+backpressure.** The reviewer's reading of the code is right, and the
+claim that made it a defect rather than a nicety is this phase's own
+decision 10: a counter must not say something that did not happen.
+`Closed` means the writer task has already exited, which it does when
+hyper drops the read end of the duplex -- the response closed before
+the guest finished sending. The client is still closed, because the
+bytes still cannot be delivered, but `mux_clients_dropped_backpressure`
+now counts only a full queue, and the snapshot doc,
+`troubleshooting.md` and `channel-diagnostics-audit.md` all say which
+of the two the counter carries. No new counter: the drop logs, and a
+response that closed early is an ordinary end to a request rather than
+something an operator has to diagnose.
+
+**Items 6, 7 and 8 are taken as the test each asks for.** The display
+channel's publish of `glz_dictionary_cross_refs_abandoned` is now
+driven by a real GLZ image with three references to an id the
+dictionary never held, so deleting the publish line fails
+(`abandoned_glz_cross_refs_reach_the_published_snapshot`); the phase's
+standard is that every counter is pinned by a test that asserts the
+count. The webdav 64 MiB decompression cap now has the mirror of
+usbredir's test -- item 7 called it out as tracked by #776, which was
+closed as completed on 2026-12-03, so the tracker the deferral rested
+on had gone, and `docs/device-redirection.md` no longer points at a
+closed issue for a gap that is now covered. And
+`ryll_log_targets_are_the_workspace_crates` now derives its expected
+set from the root manifest's `members` at test time rather than from a
+second hand-written list, which closes the case the hand-written copy
+could not see: a crate added to the workspace and not to
+`RYLL_LOG_TARGETS` silently stays at `RUST_LOG_BASE_LEVEL` under
+`--verbose`. Item 11's rename came with it
+(`rust_log_unset_uses_the_verbose_directive`).
+
+**Items 4 and 10 are both the documentation over-promising, and are
+fixed there.** The reviewer is right that an image with exactly one
+unsatisfied cross-reference leaves `glz_dictionary_cross_refs_abandoned`
+at zero, and that the troubleshooting section's "the log carries the
+first occurrence only, at `warn`" is false for the GLZ path. Not taken
+as a counter change: the distinction the counter draws is deliberate
+and test-pinned -- `cross_ref_to_evicted_id_does_not_wait` and
+`a_tombstoned_reference_does_not_spend_the_image_wait_budget` both
+assert that a miss which never paid for a wait is *not* an
+abandonment -- so counting every unsatisfied reference would rewrite a
+decision and three tests to make a bullet true. The bullet now says
+what the counter counts: zero means "no image named more than one id
+the dictionary did not hold", the reference that spent the budget is
+reported by the timeout warning instead, and the abandonments
+themselves log at `debug`.
+
+**Items 3, 5 and 9 are declined, each for a reason in the code.**
+
+* **Item 3** (bound the per-client queue in bytes rather than chunks)
+  is the sizing trade step 3e made knowingly, and the reviewer says so.
+  Changing it is a redesign of the fix this round is still verifying,
+  and the figure is in the constant's doc comment for whoever revisits
+  it.
+* **Item 5** (increment the response counters before `send_mux_frame`
+  and drop the extra publish) would have the snapshot claim bytes that
+  a failed send never delivered. `send_mux_frame` returns `Result` and
+  its error ends the channel, so the cheaper shape is cheaper by
+  publishing a figure that can be wrong -- the same principle as item
+  2, in the other direction. The extra publish is one lock per 64 KiB
+  chunk and buys a counter that is true.
+* **Item 9** (surface a refused `CHANNELS_LIST` as something other
+  than a connection timeout) is an API change to how the main channel
+  reports an outcome to the session, which the plan deferred with
+  written reasoning and which belongs in its own commit with its own
+  test.
+
+#### Round 2's mutation check
+
+Ten mutants, run as rounds 1 and 3h were (`~/bin/mutation-check`, one
+at a time, against `cargo test --frozen --no-fail-fast -p
+shakenfist-spice-renderer -p ryll --lib --bins` in the devcontainer
+under `timeout --signal=KILL 1200`). That brings the phase to 46.
+
+**All ten killed, each by a test written for it.**
+
+| # | Mutant | Outcome | Killed by |
+|---|--------|---------|-----------|
+| 37 | the closed-id hold never lapses (`Duration::MAX`) | killed | `channels::webdav::tests::a_closed_id_is_held_for_the_hold_and_no_longer`, `a_reused_client_id_is_served_once_the_hold_has_lapsed` |
+| 38 | the closed-id hold holds nothing | killed | the two above plus `an_in_flight_frame_does_not_resurrect_a_closed_client` |
+| 39 | a share teardown leaves the closed ids held | killed | `channels::webdav::tests::stopping_the_share_frees_every_closed_id` |
+| 40 | `CLOSED_ID_HOLD` raised to 600 s | killed | `channels::webdav::tests::the_closed_id_hold_outlasts_a_request_tail_but_not_an_operator` |
+| 41 | `CLOSED_ID_HOLD` lowered to 100 ms | killed | as above |
+| 42 | a writer that has gone is counted as backpressure again | killed | `channels::webdav::tests::a_client_whose_writer_has_gone_is_dropped_without_counting_backpressure` |
+| 43 | the display channel publishes no abandoned-reference count | killed | `channels::display::tests::abandoned_glz_cross_refs_reach_the_published_snapshot` |
+| 44 | a workspace crate missing from `RYLL_LOG_TARGETS` | killed | `tests::ryll_log_targets_are_the_workspace_crates` |
+| 45 | the manifest parse reads the separators, not the members | killed | as above |
+| 46 | the webdav decompression cap admits any declared size | killed | `channels::webdav::tests::an_oversized_declared_decompression_is_counted_in_the_snapshot` |
+
+Mutants 40 and 41 are the pair that matters for a constant whose value
+is the fix: the hold is asserted as a range with a reason at each end
+-- below a second it could lapse while a request's tail is still
+arriving, above thirty it is a share that stays broken after a daemon
+restart -- rather than pinned to five, so the test kills a value that
+breaks the property without forbidding a later tuning inside it.
+Mutant 45 is what makes 44 non-vacuous: it shows the derived list is
+parsed from the manifest rather than happening to match.

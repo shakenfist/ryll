@@ -1320,7 +1320,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rust_log_unset_keeps_verbose_all_or_nothing() {
+    fn rust_log_unset_uses_the_verbose_directive() {
         let quiet = log_directive(false, None);
         assert_eq!(quiet.directive, "info");
         assert!(quiet.rejected.is_none());
@@ -1462,27 +1462,59 @@ mod tests {
         );
     }
 
-    /// The crates `--verbose` is expected to turn up, written out here
-    /// on purpose. The test below iterates the constant, so it cannot
-    /// notice a *removal* -- dropping an entry drops its assertion with
-    /// it -- and the check has to compare against a list that lives in
-    /// the test, where deleting an entry from the constant leaves this
-    /// copy behind to fail.
+    /// The `members` of the root workspace manifest, as log targets:
+    /// package names with their hyphens turned into the underscores a
+    /// module path carries.
+    ///
+    /// Read at test time rather than written out a second time, so the
+    /// list cannot drift in either direction. The other test iterates
+    /// the constant, which cannot notice an entry *removed* -- dropping
+    /// an entry drops its assertion with it -- and a hand-written copy
+    /// here could not notice a crate *added* to the workspace and not
+    /// to the constant, which is the case that matters: a new crate
+    /// absent from `RYLL_LOG_TARGETS` silently stays at
+    /// `RUST_LOG_BASE_LEVEL` under `--verbose`, and nothing else would
+    /// say so.
+    ///
+    /// Parsed by hand: the manifest's `members` is a list of plain
+    /// strings, and a TOML dependency for one assertion is not worth
+    /// the supply-chain surface.
+    fn workspace_log_targets() -> Vec<String> {
+        let manifest =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml"))
+                .expect("the workspace manifest is beside the ryll crate");
+        let members = manifest
+            .split_once("members = [")
+            .expect("[workspace] declares members")
+            .1
+            .split_once(']')
+            .expect("the members list is closed")
+            .0;
+        let targets: Vec<String> = members
+            .split('"')
+            // The quoted entries are the odd-indexed pieces: the even
+            // ones are the commas and whitespace between them.
+            .skip(1)
+            .step_by(2)
+            .map(|member| member.replace('-', "_"))
+            .collect();
+        assert!(
+            !targets.is_empty(),
+            "the manifest's members parsed to nothing: {members}"
+        );
+        targets
+    }
+
+    /// `--verbose` turns up exactly the workspace's own crates: no
+    /// fewer, which would leave one of ryll's crates quiet, and no
+    /// more, which would admit a dependency's unsanitised text into
+    /// ryll's log at debug. See [`RYLL_LOG_TARGETS`].
     #[test]
     fn ryll_log_targets_are_the_workspace_crates() {
         // Sorted, so the order of neither list is load-bearing.
-        let mut want = [
-            "ryll",
-            "shakenfist_spice_compression",
-            "shakenfist_spice_protocol",
-            "shakenfist_spice_rdp",
-            "shakenfist_spice_renderer",
-            "shakenfist_spice_usbredir",
-            "shakenfist_spice_webrtc",
-        ]
-        .to_vec();
+        let mut want = workspace_log_targets();
         want.sort_unstable();
-        let mut got = RYLL_LOG_TARGETS.to_vec();
+        let mut got: Vec<String> = RYLL_LOG_TARGETS.iter().map(|t| (*t).to_owned()).collect();
         got.sort_unstable();
         assert_eq!(got, want);
     }

@@ -1052,23 +1052,32 @@ pub struct WebdavSnapshot {
     pub decompressed_size_limit_exceeded_count: u64,
     /// Cumulative count of mux clients dropped because the channel
     /// could not hand their request data on: the client's outbound
-    /// queue was full, or the task that owns the write half of its
-    /// stream had already gone. The client is closed rather than the
-    /// data discarded, because a hole in the middle of an HTTP
-    /// request corrupts that request where an EOF ends it cleanly and
-    /// the guest reconnects. Non-zero means a shared-folder client
-    /// fell far enough behind the guest to be given up on, which an
+    /// queue was full. The client is closed rather than the data
+    /// discarded, because a hole in the middle of an HTTP request
+    /// corrupts that request where an EOF ends it cleanly and the
+    /// guest reconnects. Non-zero means a shared-folder client fell
+    /// far enough behind the guest to be given up on, which an
     /// ordinary file transfer does not do.
+    ///
+    /// A client whose writer task has already exited is closed the
+    /// same way but is not counted here: that is the response that
+    /// closed before the guest finished sending its request, which is
+    /// how a rejected PUT ends and not a client falling behind.
     pub mux_clients_dropped_backpressure: u64,
     /// Cumulative count of mux frames discarded because they named a
     /// client ryll had already closed. The guest keeps sending for a
     /// few frames after a close ryll sent, and those bytes are the
     /// middle of an HTTP request: taken for a new client they would
     /// start one mid-stream, so they are dropped until the guest's own
-    /// disconnect frame releases the id. Non-zero accompanies
-    /// `mux_clients_dropped_backpressure` or a refused client, and on
-    /// its own means a guest that keeps writing to a connection ryll
-    /// closed.
+    /// disconnect frame releases the id or the hold on it lapses.
+    ///
+    /// Non-zero usually accompanies a client ryll dropped or refused,
+    /// where the close and the rest of the request crossed in flight.
+    /// It can also stand alone, for a guest that keeps writing to a
+    /// connection it has been told is closed, or for a spice-webdavd
+    /// that restarted and asked for an id ryll was still holding --
+    /// there the first frames of one connection are lost and the
+    /// share recovers by itself when the hold lapses.
     pub mux_frames_discarded_after_close: u64,
 }
 
