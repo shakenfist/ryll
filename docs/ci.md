@@ -639,6 +639,37 @@ lanes, it carries a fork guard: the runners hold
 this lane uses it to create a Shaken Fist instance, so it does
 not run against a pull request from a fork.
 
+It is also the one ryll lane whose runner is **bound**, and for
+the same reason it carries the fork guard: it creates a Shaken
+Fist instance. That instance is admitted against the capacity
+claim on the runner's own namespace, and the runner itself
+already occupies that claim, so the claim has to cover the
+runner *plus* the node. An unbound runner's claim is sized for
+whichever jobs the conductor saw pending in its `(image, size)`
+pool, and GitHub will then hand that runner any job whose labels
+the runner's cover -- which is how this lane once landed on a
+runner claimed for jobs that create nothing and had its node
+refused with a non-transient 403 (`shakenfist/private-ci#337`).
+Binding gives the lane a pool of one:
+
+```yaml
+runs-on:
+  - self-hosted
+  - bound-debian-13-docker
+  - bound-l
+  - "bind-${{ github.run_id }}-${{ github.run_attempt }}-proxmox-functional"
+```
+
+A bound runner advertises nothing beyond its `bound-` labels and
+its token, so the usual `vm` label is absent: the conductor
+refuses a binding that carries any other label, because a runner
+advertising `vm` could be taken by any unbound job asking for a
+subset of its labels. The conductor still starts a virtual
+machine. Any future ryll lane that creates a Shaken Fist
+instance wants the same treatment; the claim machinery and the
+roster of who binds live in
+[`shakenfist/private-ci`](https://github.com/shakenfist/private-ci/blob/main/docs/capacity-claims.md).
+
 ## The RDP smoke lane
 
 `rdp-smoke.yml` proves that `ryll --rdp` serves a real RDP client

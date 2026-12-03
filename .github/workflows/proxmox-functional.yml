@@ -35,11 +35,28 @@ permissions:
 jobs:
   proxmox-functional:
     name: Proxmox functional
+    # Bound, because this lane creates a Shaken Fist instance inside its
+    # runner's own namespace and that instance is admitted against the
+    # namespace's capacity claim, which the runner itself already fills.
+    # An unbound runner's claim is sized for whichever jobs the conductor
+    # saw pending in its (image, size) pool, and GitHub then hands the
+    # runner any job those labels fit -- so the Proxmox node's create was
+    # refused with a non-transient 403 when this lane landed on a runner
+    # claimed for jobs that create nothing (private-ci#337). Binding
+    # gives the lane a pool of one, so its claim is sized from its own
+    # recorded footprint: the runner plus the node.
+    #
     # debian-13-docker because make release builds inside the devcontainer
     # (docs/ci.md, "Build network isolation"); l because that build is
-    # l-sized, same as build-linux in ci.yml, and the nested Proxmox node
-    # this lane also books needs a runner able to hold an l slot.
-    runs-on: [self-hosted, vm, debian-13-docker, l]
+    # l-sized, same as build-linux in ci.yml. A bound runner advertises
+    # nothing beyond its bound- labels and its token, so there is no vm
+    # label here: the conductor rejects a binding carrying any other
+    # label, and it starts a virtual machine for this form regardless.
+    runs-on:
+      - self-hosted
+      - bound-debian-13-docker
+      - bound-l
+      - "bind-${{ github.run_id }}-${{ github.run_attempt }}-proxmox-functional"
     timeout-minutes: 120
     # These runners hold /srv/github/id_ci, the key to every node in the CI
     # mesh, and this lane creates a Shaken Fist instance with it. Ryll's
