@@ -21,6 +21,24 @@ repos:
     hooks:
       - id: gitleaks
 
+  # The workflow files themselves. Their failure mode is silence: a bad
+  # `needs:` entry, a runner label the fleet does not have or an
+  # expression that cannot evaluate does not fail a run, it skips the
+  # job -- and a skipped job satisfies the gates' jq, which treats a
+  # skipped dependency as success. .github/actionlint.yaml has carried
+  # the fleet's runner labels and the shellcheck exemptions for the
+  # `run:` blocks since before anything ran actionlint, so the
+  # configuration this lints with is the one already maintained here.
+  #
+  # The `actionlint` hook, not `actionlint-docker`: it builds the
+  # pinned release from source in pre-commit's own environment, so the
+  # version comes from the rev below rather than from a mutable image
+  # tag, and Renovate's pre-commit manager keeps it current.
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+
   # Lints the agent context (AGENTS.md and anything else an agent is
   # given) for malformed structure, smuggled instructions and the like.
   # Renovate's pre-commit manager keeps the rev current.

@@ -455,6 +455,36 @@ jobs:
       - name: Run shellcheck
         run: ./tools/run-shellcheck.sh
 
+      # The workflow files, which tools/run-shellcheck.sh does not
+      # reach: it globs scripts/ and tools/. A bad `needs:` entry, a
+      # runner label the fleet does not have or an expression that
+      # cannot evaluate skips a job rather than failing it, and `Can
+      # enqueue`'s jq counts a skipped dependency as success, so the
+      # gate goes green having run less than it reports.
+      #
+      # Through the pre-commit hook, not the binary, for the reason the
+      # skillsaw job below gives: .pre-commit-config.yaml's rev is then
+      # the only place the version is written down, and Renovate's
+      # pre-commit manager keeps it current. pre-commit builds the Go
+      # toolchain and the pinned release into its own environment, so
+      # this job installs neither.
+      #
+      # It runs after the shellcheck install deliberately. actionlint
+      # shells out to shellcheck for the shell in every `run:` block
+      # and silently skips that rule when shellcheck is not on PATH --
+      # which is what happens on a developer's machine, where the
+      # pre-commit hook lints the YAML and not the shell inside it.
+      # Here both run. .github/actionlint.yaml lists the exemptions.
+      - name: Install pre-commit
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/venv-actionlint"
+          "${RUNNER_TEMP}/venv-actionlint/bin/pip" install --quiet \
+              --disable-pip-version-check pre-commit
+          echo "${RUNNER_TEMP}/venv-actionlint/bin" >> "${GITHUB_PATH}"
+
+      - name: Lint the workflow files
+        run: pre-commit run actionlint --all-files
+
       # The audit range is the one part of the audit scripts whose
       # failure mode is silence, so its guards are pinned by a scratch-
       # repo smoke test. Pure git plumbing, about a second, no Docker.

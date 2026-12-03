@@ -39,7 +39,7 @@ enqueue` status check:
 | `cargo audit` | self-hosted `s` | RustSec advisory check with the `cargo audit` CLI: fails on a vulnerability, prints unmaintained and unsound warnings without failing. It does not use `rustsec/audit-check`, whose check-run update fails intermittently ([rustsec/audit-check#56](https://github.com/rustsec/audit-check/issues/56)) |
 | `cargo deny` | self-hosted `s` | Licence, ban, and advisory policy (`deny.toml`) |
 | `gitleaks` | self-hosted `s` | Secret scanning over full history |
-| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh` and `tools/test-fuzz-targets.sh` |
+| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh` and `pre-commit run actionlint`, then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh` and `tools/test-fuzz-targets.sh` |
 | `bidi and zero-width` | self-hosted `s` | `tools/check-bidi.sh` |
 | `source size ratchet` | self-hosted `s` | `tools/source-size-ratchet.py`, which fails when a source file over 1,500 lines grows past its entry in `tools/source-size-baseline`, or when a new file crosses that line with no entry |
 | `skillsaw` | self-hosted `s` | `pre-commit run skillsaw` over the agent context, then `tools/test-wave0-scan.sh` |
@@ -119,6 +119,43 @@ capture it, so check it directly; this should print
 gh api repos/shakenfist/ryll/actions/permissions/fork-pr-contributor-approval \
   --jq .approval_policy
 ```
+
+### Linting the workflow files
+
+`actionlint` lints `.github/workflows/*.yml` from the
+`actionlint` pre-commit hook, and `ci.yml`'s `shellcheck` job runs
+that hook over the whole tree. It is there because a workflow's
+mistakes are quiet ones: a `needs:` entry naming a job that does
+not exist, a runner label the fleet does not have, or an
+expression that cannot evaluate, each skip a job rather than
+failing it, and `Can enqueue`'s jq counts a skipped dependency as
+success. The gate then goes green having run less than its table
+says.
+
+`.github/actionlint.yaml` carries the configuration, and did so
+for some time before anything ran it: the fleet's runner labels,
+and the four shellcheck rules exempted inside `run:` blocks. Add
+a new label there when a job starts using one, or actionlint
+fails on it.
+
+The hook is `actionlint`, not `actionlint-docker`, so the version
+comes from `.pre-commit-config.yaml`'s `rev` rather than a
+mutable image tag, and Renovate's pre-commit manager moves it.
+pre-commit builds a Go toolchain and that release into the hook's
+own environment, so neither the runner nor a developer's machine
+installs anything.
+
+One asymmetry is deliberate. actionlint shells out to
+`shellcheck` for the shell inside each `run:` block and skips
+that rule in silence when `shellcheck` is not on `PATH`, which is
+the usual case on a developer's machine. The CI step therefore
+runs after the job installs `shellcheck`, so the shell in a
+`run:` block is linted there even when the hook alone did not
+lint it locally. Nothing *executes* a `run:` block, which is why
+anything in one whose failure mode is silence belongs in a
+`tools/` script with a test instead, which is why the nightly
+fuzz lane's reporting lives in `tools/` rather than in
+`fuzz.yml`.
 
 The trade-off is that a fork pull request is otherwise untested by CI,
 and `Can enqueue`'s jq treats a skipped dependency as success, so the
@@ -221,10 +258,9 @@ The extraction lives in `tools/fuzz-targets.sh` rather than
 inline in the workflow. It decides which targets get fuzzed at
 all, which makes its failure mode silence — a target it drops is
 never built, never fails, and so is never reported — and nothing
-in this repository lints or tests a workflow `run:` block, since
-`tools/run-shellcheck.sh` globs `scripts/` and `tools/` and no
-job invokes `actionlint`. As a script it gets both, the second
-through `tools/test-fuzz-targets.sh`.
+in this repository *tests* a workflow `run:` block: `actionlint`
+lints the shell in one, but no lane executes it. As a script it
+gets both, the second through `tools/test-fuzz-targets.sh`.
 
 The extraction is an `awk` pattern, not a TOML parser, so it can
 be shown valid TOML it does not understand — `name="x"` without
