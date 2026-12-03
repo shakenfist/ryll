@@ -723,3 +723,58 @@ should:
 - [ ] Ready to push. (As a master plan's closing phase:
       every finding fixed, or declined in writing in the
       master plan.)
+
+## Merges with no audit record
+
+A merge that was never audited and a merge whose audit was
+never written down look the same from the outside, so the
+second is recorded here rather than left to be
+rediscovered.
+
+Four merges that landed ryll's half of andris's video and
+audio work carry no record of a push audit, in their pull
+request bodies or in any commit message under the merge:
+
+| Merge | PR | Date | What |
+|---|---|---|---|
+| `a157ced` | #552 | 2026-10-16 | Ryll's half of andris's video streams |
+| `601b9dc` | #554 | 2026-10-16 | Address the ryll#552 review |
+| `49072fc` | #557 | 2026-10-16 | Let the H.264 encoder be tuned for video |
+| `38c51ef` | #578 | 2026-10-17 | Playback wire types and a stats playback section |
+
+They were not audited, and that is the record. Nothing is
+known to be wrong with the code: the three neighbouring
+merges for the same programme of work each do record one
+(#477, #487 and #534, with their declined items named), and
+the four above were reviewed and merged in the ordinary
+way. What is missing is the audit, not a finding.
+
+How the gap happened is worth more than the list. That work
+was driven by a plan in another repository —
+shakenfist/andris's `PLAN-x11-desktop.md`, whose phases 2,
+3, 7, 8 and 9 each landed code in both repositories. Its
+push-audit phase cites the audit run in ryll's pull request
+instead of re-auditing ryll's code under andris's runbook,
+which is what the shared convention asks for. That citation
+is only as good as the record it points at, and for phases
+8 and 9 there was nothing to point at. Andris's plan says
+so plainly rather than implying coverage, and tracks this as
+ryll's to resolve.
+
+So the convention, for the next programme that spans two
+repositories: the repository whose runbook is cited is the
+one that has to produce a record, and the citing plan should
+name the merge and the record, not the pull request alone.
+
+Auditing the four retrospectively was considered and not
+done. The code is two months old and has been through
+several releases and a good deal of later work, so an audit
+of those diffs now would report against a tree that no
+longer looks like the one that merged, which is a different
+and weaker exercise than the gate this runbook describes.
+If a reason to audit them appears, the patches are
+recoverable the usual way — `git diff <merge>^1 <merge>` for
+each of the four — and this section is the place to record
+the result.
+
+Recorded 2026-12-03, closing shakenfist/ryll#738.
