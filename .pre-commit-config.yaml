@@ -123,6 +123,36 @@ repos:
         pass_filenames: false
         files: ^tools/(test-)?rdp-smoke
 
+      # The fork guards on the self-hosted jobs, whose failure mode is
+      # silence: a new self-hosted job added without one, or one copy
+      # dropped in a merge resolution, turns nothing red -- it simply
+      # runs a fork's code on a runner holding the CI mesh key. A
+      # skipped job even satisfies the gates, whose jq counts a skipped
+      # dependency as success. Reads .github/workflows/ with PyYAML;
+      # no network, no gh.
+      #
+      # -I (isolated mode) keeps tools/ off sys.path, as the source
+      # size ratchet does below, so a module a pull request plants
+      # beside the script cannot shadow the standard library or PyYAML
+      # from inside the check.
+      - id: check-fork-guards
+        name: fork guards on self-hosted jobs
+        entry: python3 -I tools/check-fork-guards.py
+        language: system
+        pass_filenames: false
+        files: ^(\.github/workflows/|tools/check-fork-guards\.py$)
+
+      # And the checker itself, whose failure mode is the same silence
+      # one step further out: a checker that resolves no runs-on, reads
+      # no workflow or allowlists everything passes exactly as a clean
+      # tree does. Workflow fixtures in scratch trees; python3 only.
+      - id: check-fork-guards-test
+        name: fork guard checker smoke test
+        entry: ./tools/test-check-fork-guards.sh
+        language: script
+        pass_filenames: false
+        files: ^tools/(test-)?check-fork-guards
+
       # And MERGE-TEMPLATE.md's Wave 0 scanner, whose failure mode is a
       # scan that reads nothing, or reads the contributor's configuration,
       # and passes. It runs the real gitleaks and skillsaw through

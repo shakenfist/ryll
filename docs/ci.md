@@ -39,7 +39,7 @@ enqueue` status check:
 | `cargo audit` | self-hosted `s` | RustSec advisory check with the `cargo audit` CLI: fails on a vulnerability, prints unmaintained and unsound warnings without failing. It does not use `rustsec/audit-check`, whose check-run update fails intermittently ([rustsec/audit-check#56](https://github.com/rustsec/audit-check/issues/56)) |
 | `cargo deny` | self-hosted `s` | Licence, ban, and advisory policy (`deny.toml`) |
 | `gitleaks` | self-hosted `s` | Secret scanning over full history |
-| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh` and `pre-commit run actionlint`, then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh` and `tools/test-fuzz-targets.sh` |
+| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, `pre-commit run actionlint` and `tools/check-fork-guards.py`, then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh`, `tools/test-fuzz-targets.sh` and `tools/test-check-fork-guards.sh` |
 | `bidi and zero-width` | self-hosted `s` | `tools/check-bidi.sh` |
 | `source size ratchet` | self-hosted `s` | `tools/source-size-ratchet.py`, which fails when a source file over 1,500 lines grows past its entry in `tools/source-size-baseline`, or when a new file crosses that line with no entry |
 | `skillsaw` | self-hosted `s` | `pre-commit run skillsaw` over the agent context, then `tools/test-wave0-scan.sh` |
@@ -103,6 +103,32 @@ merge-attributed fingerprint gitleaks printed to `develop`'s
 `Check paths` and the three gates are unguarded too, because they run
 nothing from the tree: `Check paths` checks out only on `merge_group`,
 and reads a pull request's changed files from the API.
+
+`tools/check-fork-guards.py` is what keeps that list honest. It walks
+`.github/workflows/*.yml` and fails if any job that a pull request can
+start on a `self-hosted` runner does not carry the guard, unless the
+job is in the script's `ALLOWED` table — which holds exactly the five
+jobs named above, each with the reason it needs none. It also refuses
+a `pull_request_target` trigger outright, because the guard's own
+`github.event_name != 'pull_request'` arm is true for that event and
+would permit it, and it fails on a `runs-on` it cannot resolve rather
+than assuming such a job is GitHub-hosted. Adding a job to `ALLOWED`
+is a security decision and reads like one in a diff.
+
+Without it the guard's failure mode is silence: a new self-hosted job
+added without one, or one copy dropped in a merge resolution, runs a
+fork's code on a runner holding `/srv/github/id_ci` and turns nothing
+red. The check reports how many guarded jobs it verified, and fails
+when that count is zero, because every guard removed at once would
+otherwise read exactly like a clean tree.
+
+It runs in pre-commit, in the `shellcheck` job, and — because that job
+is itself fork-guarded, so it does not run on the pull requests this
+matters most for — in `tools/wave0-scan.sh`, from the base branch's
+copy of the script and its allowlist. `tools/test-check-fork-guards.sh`
+tests the checker itself, for the same reason the fuzz reporting has a
+test: a checker that resolves no `runs-on` or reads no workflow passes
+exactly as a clean tree does.
 
 The guard is defence in depth, not the boundary. A pull request's
 workflows run from the pull request's own copy of `ci.yml`, so a fork

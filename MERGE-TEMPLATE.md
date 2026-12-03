@@ -179,6 +179,7 @@ bash <(git show origin/develop:tools/wave0-scan.sh) pr<NN>-review
 | Prompt-injection shapes | `grep` over the same history | "ignore previous instructions", "you are now", "new instructions:" |
 | Credential leaks | `gitleaks git` over `develop..<branch>`, merges diffed against their first parent, inline `gitleaks:allow` ignored, at the rev and with the `.gitleaksignore` `develop` pins | API keys, tokens, private keys |
 | Smuggled agent instructions | `skillsaw lint --no-custom-rules`, at the rev and with the configuration `develop` pins | malformed agent context, instructions aimed at an agent reading the repo |
+| Fork guards | `develop`'s `tools/check-fork-guards.py` over the branch's `.github/workflows/` | a self-hosted job the branch added, or whose guard it dropped, that would run the fork's code on a runner holding the CI mesh key |
 
 The script prints the two by-eye lists before running
 anything, because they are the precondition for everything
@@ -194,8 +195,11 @@ not the documentation.
 
 Each scanner was chosen, and is invoked, so that the
 contributor cannot pick what runs or what passes. The
-contributor's `tools/check-bidi.sh` and
-`.pre-commit-config.yaml` are never used. `gitleaks` scans
+contributor's `tools/check-bidi.sh`,
+`.pre-commit-config.yaml` and `tools/check-fork-guards.py`
+are never used — the last of those matters because its
+allowlist of jobs that need no guard is part of the script,
+so a branch cannot allowlist the job it just added. `gitleaks` scans
 the commit range rather than the index (the upstream
 pre-commit hook scans only staged changes, so on a review
 checkout it passes having read nothing), and runs from a

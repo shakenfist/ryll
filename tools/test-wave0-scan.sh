@@ -37,11 +37,27 @@ export GIT_CONFIG_GLOBAL=/dev/null
 # BASE, plus some agent context for skillsaw to lint.
 REPO="$WORK/repo"
 git init --quiet -b develop "$REPO"
-mkdir -p "$REPO/tools"
-cp "$REPO_ROOT/tools/check-bidi.sh" "$REPO/tools/"
+mkdir -p "$REPO/tools" "$REPO/.github/workflows"
+cp "$REPO_ROOT/tools/check-bidi.sh" "$REPO_ROOT/tools/check-fork-guards.py" "$REPO/tools/"
 cp "$REPO_ROOT/.pre-commit-config.yaml" "$REPO_ROOT/.gitleaksignore" "$REPO/"
 cp "$REPO_ROOT/AGENTS.md" "$REPO/"
 echo 'fn main() {}' > "$REPO/main.rs"
+# One guarded self-hosted job, so the fork-guard check has something to
+# verify. Without it the checker reports that it verified nothing, which
+# is a finding in its own right -- see tools/test-check-fork-guards.sh.
+cat > "$REPO/.github/workflows/ci.yml" <<'WORKFLOW'
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    if: >-
+      github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository
+    steps:
+      - run: make lint
+WORKFLOW
 git -C "$REPO" add -A
 git -C "$REPO" commit --quiet -m 'base'
 
@@ -273,7 +289,60 @@ git -C "$REPO" merge --quiet --no-ff --no-commit side
 commit 'Merge branch side'
 scan evil-merge
 expect "a merge-only credential is found" 1 "Credentials (gitleaks): FINDINGS"
+
 expect "a merge-only prompt-injection shape is found" 1 "Prompt-injection shapes: FINDINGS"
+
+# --- A branch that drops a fork guard is a finding. CI's own copy of
+# this check lives in a fork-guarded job, so on a fork pull request it
+# does not run; this scan is where that case is caught.
+new_branch drop-guard
+cat > "$REPO/.github/workflows/ci.yml" <<'WORKFLOW'
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    steps:
+      - run: make lint
+WORKFLOW
+commit
+scan drop-guard
+expect "a dropped fork guard is found" 1 "Fork guards on self-hosted jobs: FINDINGS"
+
+# --- And a branch that adds a new self-hosted job without one.
+new_branch add-unguarded-job
+cat >> "$REPO/.github/workflows/ci.yml" <<'WORKFLOW'
+  smoke:
+    runs-on: [self-hosted, vm, debian-13, s]
+    steps:
+      - run: make smoke
+WORKFLOW
+commit
+scan add-unguarded-job
+expect "a new unguarded self-hosted job is found" 1 "job smoke"
+
+# --- The contributor's own copy of the checker is not the one that
+# runs: a branch that allowlists its unguarded job is still a finding.
+new_branch allowlist-itself
+cat >> "$REPO/.github/workflows/ci.yml" <<'WORKFLOW'
+  smoke:
+    runs-on: [self-hosted, vm, debian-13, s]
+    steps:
+      - run: make smoke
+WORKFLOW
+python3 - "$REPO/tools/check-fork-guards.py" <<'PATCH'
+import sys
+path = sys.argv[1]
+text = open(path).read()
+marker = 'ALLOWED = {'
+assert marker in text
+open(path, 'w').write(
+    text.replace(marker, marker + "\n    ('ci.yml', 'smoke'): 'trust me',", 1))
+PATCH
+commit
+scan allowlist-itself
+expect "the contributor's allowlist edit does not apply" 1 "job smoke"
 
 # --- Control files are listed for the by-eye review.
 new_branch control

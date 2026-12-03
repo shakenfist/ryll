@@ -239,11 +239,29 @@ skillsaw_tree() {
     (cd "$WORK/pr" && run_hook skillsaw)
 }
 
+fork_guards() {
+    # The pull request's workflows, read by the base branch's checker
+    # and its allowlist. CI's own copy of this check is in a job that is
+    # itself fork-guarded, so on a fork pull request -- the one case
+    # where a missing guard matters most, and the reading this script
+    # exists for -- it does not run. Here it does.
+    #
+    # The checker walks up from its own path to find .github/workflows,
+    # so the base branch's copy goes into the pull request's worktree
+    # rather than being run from the base one. A fork that adds an
+    # unguarded job cannot allowlist it by editing the script: that copy
+    # is overwritten here.
+    cp "$WORK/base/tools/check-fork-guards.py" "$WORK/pr/tools/check-fork-guards.py" \
+        || return 1
+    (cd "$WORK/pr" && python3 -I tools/check-fork-guards.py)
+}
+
 check "Unicode controls in changed files (check-bidi.sh)" bidi_files
 check "Unicode controls in messages and patches" no_match "$BIDI_PATTERN"
 check "Prompt-injection shapes" no_match "$INJECTION"
 check "Credentials (gitleaks)" gitleaks_range
 check "Agent context (skillsaw)" skillsaw_tree
+check "Fork guards on self-hosted jobs" fork_guards
 
 echo
 if [ ${#FAILED[@]} -gt 0 ]; then

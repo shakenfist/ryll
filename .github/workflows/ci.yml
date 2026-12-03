@@ -449,8 +449,8 @@ jobs:
       # that the `debian-13` image carries it -- and this job already
       # demonstrates that the image is not assumed to carry tooling.
       # Installing it costs nothing if it is already there.
-      - name: Install shellcheck and jq
-        run: sudo apt-get update && sudo apt-get install -y shellcheck jq
+      - name: Install shellcheck, jq and PyYAML
+        run: sudo apt-get update && sudo apt-get install -y shellcheck jq python3-yaml
 
       - name: Run shellcheck
         run: ./tools/run-shellcheck.sh
@@ -484,6 +484,26 @@ jobs:
 
       - name: Lint the workflow files
         run: pre-commit run actionlint --all-files
+
+      # The fork guards themselves, which actionlint knows nothing
+      # about. A new self-hosted job without one, or one copy dropped
+      # in a merge resolution, runs a fork's code on a runner holding
+      # /srv/github/id_ci and ~/.shakenfist, and nothing goes red --
+      # the guard's whole failure mode is silence. The allowlist of
+      # jobs that need none is in the script, with a reason each.
+      #
+      # This job is itself fork-guarded, so on a fork pull request this
+      # step does not run. tools/wave0-scan.sh runs the same check from
+      # the base branch's copy, which is the reading that gates
+      # approving a fork's CI at all.
+      - name: Check the fork guards
+        run: python3 -I tools/check-fork-guards.py
+
+      # And the checker, whose own failure mode is the same silence:
+      # one that resolves no runs-on or reads no workflow passes like a
+      # clean tree.
+      - name: Test the fork guard checker
+        run: ./tools/test-check-fork-guards.sh
 
       # The audit range is the one part of the audit scripts whose
       # failure mode is silence, so its guards are pinned by a scratch-
