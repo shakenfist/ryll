@@ -1217,11 +1217,41 @@ compiles. To contain that, the Makefile splits the build in two:
   is the only build step allowed network access.
 - the targets that compile the workspace — `build`,
   `build-tokio-console`, `release`, `release-rdp`, `check-windows`,
-  `test`, `lint`, `lint-fix` and `package-check` — then run in the devcontainer with
-  `--network none` and the cargo cache mounted read-only. A malicious build
-  script cannot reach a C2 or exfiltrate secrets (its download call
-  fails and the build aborts loudly), and it cannot poison the
-  cache for the rest of the job.
+  `test`, `test-crates`, `lint` and `package-check` — then run in
+  the devcontainer with `--network none`, the cargo cache mounted
+  read-only, and the checkout mounted read-only with only `target/`
+  writable. A malicious build script cannot reach a C2 or exfiltrate
+  secrets (its download call fails and the build aborts loudly), and
+  it cannot poison the cache or rewrite the tree for the rest of the
+  job.
+
+The read-only checkout is not redundant with the read-only cache.
+`CARGO_CACHE` defaults to `.cargo-cache` *inside* the checkout, so
+with a writable `/workspace` a build script could rewrite
+`/workspace/.cargo-cache/registry/src` — which cargo trusts once a
+source is marked `.cargo-ok`, and which CI's cargo-cache action then
+saves and carries forward through its prefix `restore-keys` — or
+plant `core.fsmonitor` or `core.hooksPath` in `/workspace/.git/config`
+and have it run on the host, with network, at the next `git` command
+there: pre-commit's own `git diff`, or a developer's `git status`.
+Measured on this tree: under the old mount a container could write
+`.git/config`, `.cargo-cache/` and `ryll/src/main.rs`; under the new
+one all three are refused and `target/` still is not.
+
+What a build script can still write is `target/`, so treat `target/`
+as being exactly as trustworthy as the code compiled into it.
+
+The `target-dir` prerequisite creates `target/` on the host first,
+because docker cannot create a mountpoint inside a read-only mount,
+and refuses to proceed if `target` is a symlink: it is gitignored
+only as a directory, so a branch could commit a `target` symlink and
+mounting that writable would hand a build script whatever it points
+at.
+
+`lint-fix` is the one exception. `cargo fmt` and `clippy --fix`
+rewrite sources, and clippy compiles the dependency tree to do it, so
+its build scripts run with the whole checkout writable. It is
+documented as trusted-code-only and CI never runs it.
 
 This is the same reason docs.rs builds every crate offline, and is
 what would have turned the 2026-08-20 `arrayref` / `proc-macro1`

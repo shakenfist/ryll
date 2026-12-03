@@ -80,15 +80,28 @@ RYLL_GIT_SHA := $(if $(RYLL_GIT_SHA),$(RYLL_GIT_SHA),unknown)
 # environment, so parallelism can be bounded on small machines
 # (docker omits the variable entirely when it is unset on the
 # host). Targets append extra -e flags and the image name; a later
-# -w flag overrides the default working directory. The cache mounts
-# are split out because the offline compile takes them read-only.
+# -w flag overrides the default working directory. The workspace and
+# cache mounts are split out because the offline compile takes them
+# read-only; see the security model below.
 DOCKER_BASE_ARGS := \
-	-v "$(CURDIR)":/workspace \
 	-w /workspace \
 	-u $(UID):$(GID) \
 	-e HOME=/build \
 	-e CARGO_BUILD_JOBS \
 	-e RYLL_GATHERING_SOAK
+
+# The checkout, writable in full: for the targets that compile nothing,
+# for the three that compile with the network up anyway (see DOCKER_RUN),
+# and for `lint-fix`, which has to write sources.
+WORKSPACE_MOUNT_RW := -v "$(CURDIR)":/workspace
+# The checkout read-only, with only target/ writable on top of it. The
+# target/ bind mount needs its host directory to exist first -- docker
+# cannot create a mountpoint inside a read-only mount -- which is what
+# the target-dir prerequisite is for.
+WORKSPACE_MOUNT_RO := \
+	-v "$(CURDIR)":/workspace:ro \
+	-v "$(CURDIR)/target":/workspace/target
+
 CACHE_MOUNTS := \
 	-v "$(CARGO_CACHE_DIR)/registry":/build/.cargo/registry \
 	-v "$(CARGO_CACHE_DIR)/git":/build/.cargo/git
@@ -107,21 +120,48 @@ CACHE_MOUNTS_RO := \
 # `fuzz-smoke-%` and `publish-crates` -- see docs/ci.md for why those
 # cannot be isolated. `ensure-cache`'s permission fix is not one of
 # these: it needs a root container, so it writes its own docker run.
-DOCKER_RUN := docker run --rm $(DOCKER_BASE_ARGS) $(CACHE_MOUNTS)
+DOCKER_RUN := docker run --rm $(DOCKER_BASE_ARGS) $(WORKSPACE_MOUNT_RW) $(CACHE_MOUNTS)
 
 # Offline invocation for every target that compiles crates. A build
 # script (build.rs) runs arbitrary code at compile time for each
-# dependency in the tree -- the supply-chain attack surface. Two
-# defences: --network none severs the network namespace, so a
-# compromised dependency cannot reach a C2 or exfiltrate secrets (its
-# download call fails and the build aborts loudly); and the cache is
-# mounted read-only, so a build script cannot poison it for later
-# runs. Crates must be pre-populated by `make fetch`, the one target
-# allowed network, which every offline target below depends on.
-DOCKER_RUN_OFFLINE := docker run --rm --network none $(DOCKER_BASE_ARGS) $(CACHE_MOUNTS_RO)
+# dependency in the tree -- the supply-chain attack surface. Three
+# defences:
+#
+# - --network none severs the network namespace, so a compromised
+#   dependency cannot reach a C2 or exfiltrate secrets (its download
+#   call fails and the build aborts loudly).
+# - The cargo cache is mounted read-only, so a build script cannot
+#   poison it for later runs.
+# - The checkout is mounted read-only with only target/ writable. The
+#   cache mount alone is not enough: the default cache, .cargo-cache,
+#   lives inside the checkout, so a writable /workspace would let a
+#   build script rewrite /workspace/.cargo-cache -- which cargo trusts
+#   once a source is marked .cargo-ok, and which CI's cargo-cache
+#   action then saves and carries forward through its prefix
+#   restore-keys -- or plant core.fsmonitor or core.hooksPath in
+#   /workspace/.git/config, which runs on the host, with network, the
+#   next time anything there runs git: pre-commit's own `git diff`, or
+#   a developer's `git status`.
+#
+# Crates must be pre-populated by `make fetch`, the one target allowed
+# network, which every offline target below depends on. What a build
+# script can still write is target/, so treat target/ as being exactly
+# as trustworthy as the code that was compiled into it.
+DOCKER_RUN_OFFLINE := docker run --rm --network none \
+	$(DOCKER_BASE_ARGS) $(WORKSPACE_MOUNT_RO) $(CACHE_MOUNTS_RO)
+
+# Offline, read-only cache, but a WRITABLE checkout: for `lint-fix`
+# only, because rustfmt and `clippy --fix` rewrite sources in place,
+# and clippy compiles the dependency tree to do it. Its build scripts
+# therefore run with the whole checkout writable -- including .git and
+# an in-checkout .cargo-cache -- so the protection above does not
+# apply. Run `make lint-fix` only on code you trust; CI never runs it.
+DOCKER_RUN_OFFLINE_RW := docker run --rm --network none \
+	$(DOCKER_BASE_ARGS) $(WORKSPACE_MOUNT_RW) $(CACHE_MOUNTS_RO)
 
 .PHONY: all build release propose-release tag-release clean clean-testdata \
-	devcontainer fuzz-devcontainer ensure-cache fetch lock lint lint-fix test help \
+	devcontainer fuzz-devcontainer ensure-cache fetch lock target-dir \
+	lint lint-fix test help \
 	test-crates \
 	deb rpm kasm-image web-smoke web-smoke-tls fuzz-fmt-check fuzz-fmt package-check publish-crates \
 	test-qemu test-qemu-usb test-qemu-desktop test-qemu-stop test-k1-idle \
@@ -207,8 +247,20 @@ fetch: ensure-cache
 lock: ensure-cache
 	$(DOCKER_RUN) $(RYLL_IMAGE) cargo fetch
 
+# Create target/ on the host so the offline targets can mount it
+# writable over their read-only checkout. Refuse a symlink: target/ is
+# gitignored only as a directory, so a branch can commit a `target`
+# symlink, and mounting that writable would hand a build script
+# whatever it points at -- .git, say -- and undo the read-only mount.
+target-dir:
+	@if [ -L target ]; then \
+		echo "target is a symlink; refusing to mount it writable" >&2; \
+		exit 1; \
+	fi
+	mkdir -p target
+
 # Build debug version
-build: fetch
+build: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		-e RYLL_GIT_SHA="$(RYLL_GIT_SHA)" \
 		$(RYLL_IMAGE) \
@@ -221,7 +273,7 @@ build: fetch
 # 127.0.0.1:6669 that the `tokio-console` TUI viewer connects
 # to. Used during the K1 hang investigation; will go away when
 # the feature is removed.
-build-tokio-console: fetch
+build-tokio-console: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		-e RYLL_GIT_SHA="$(RYLL_GIT_SHA)" \
 		-e RUSTFLAGS="--cfg tokio_unstable" \
@@ -230,7 +282,7 @@ build-tokio-console: fetch
 
 # Build release version. Without ryll's default-off `rdp` feature:
 # the --rdp mode is not in release builds yet.
-release: fetch
+release: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		-e RYLL_GIT_SHA="$(RYLL_GIT_SHA)" \
 		$(RYLL_IMAGE) \
@@ -241,7 +293,7 @@ release: fetch
 # copied out of target/release, which this build shares with `release`
 # so the dependencies compile once, so that a later `make release`
 # (which leaves `rdp` off) cannot swap it under the lane.
-release-rdp: fetch
+release-rdp: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		-e RYLL_GIT_SHA="$(RYLL_GIT_SHA)" \
 		$(RYLL_IMAGE) \
@@ -257,7 +309,7 @@ release-rdp: fetch
 # so it catches the common case cheaply. The feature set matches the
 # Windows matrix legs: the default features but `capture`, and not
 # the default-off `rdp`. See docs/ci.md.
-check-windows: fetch
+check-windows: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		$(RYLL_IMAGE) \
 		cargo check --frozen --target x86_64-pc-windows-gnu --no-default-features \
@@ -303,7 +355,7 @@ endif
 # Run tests. ryll's default-off `rdp` feature is turned on so the
 # --rdp mode is compiled and its tests run; release builds leave it
 # off.
-test: fetch
+test: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		$(RYLL_IMAGE) \
 		cargo test --frozen --workspace --features shakenfist-spice-compression/encode,ryll/rdp
@@ -321,7 +373,7 @@ test: fetch
 # time, and keeping it its own target (and its own CI step) means a
 # failure here names the resolution rather than looking like a flaky
 # workspace test.
-test-crates: fetch
+test-crates: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		$(RYLL_IMAGE) \
 		tools/test-crates-standalone.sh
@@ -365,14 +417,16 @@ test-crates: fetch
 # (tools/check-slim-renderer.sh) builds shakenfist-spice-renderer
 # with no default features, feature by feature, and fails if a gated
 # dependency (codecs, usb, webdav, audio output) leaks into that build.
-lint: fetch
+lint: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		$(RYLL_IMAGE) \
 		sh -c "cargo fmt --all --check && cargo clippy --frozen --workspace --all-targets --features shakenfist-spice-compression/encode,ryll/rdp -- -D warnings && cargo clippy --frozen -p ryll --features gui,digest-decode -- -D warnings && cargo clippy --frozen -p ryll --no-default-features --all-targets -- -D warnings && RUSTDOCFLAGS=\"-D rustdoc::broken_intra_doc_links\" cargo doc --frozen --no-deps --document-private-items -p ryll && cargo clippy --frozen -p shakenfist-spice-compression --no-default-features --features encode -- -D warnings && tools/check-slim-renderer.sh"
 
-# Run linting with auto-fix
+# Run linting with auto-fix. The one offline target with a writable
+# checkout, because rustfmt and `clippy --fix` rewrite sources; see
+# DOCKER_RUN_OFFLINE_RW. Trusted code only.
 lint-fix: fetch
-	$(DOCKER_RUN_OFFLINE) \
+	$(DOCKER_RUN_OFFLINE_RW) \
 		$(RYLL_IMAGE) \
 		sh -c "cargo fmt --all && cargo clippy --fix --frozen --allow-dirty --workspace --all-targets --features shakenfist-spice-compression/encode -- -D warnings"
 
@@ -488,7 +542,7 @@ fuzz-smoke-%: ensure-cache fuzz-devcontainer
 # crates.io holds. Offline and read-only like every other compile; see
 # tools/package-check-verify.sh for the one writable directory it
 # needs.
-package-check: fetch
+package-check: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) $(RYLL_IMAGE) tools/package-check-verify.sh
 
 # Publish all workspace crates to crates.io in dependency order.

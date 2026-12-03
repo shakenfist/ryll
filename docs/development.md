@@ -45,10 +45,17 @@ make test-qemu-stop
 
 `make build`, `make release` and `make test` first run `make fetch`
 to populate the cargo cache over the network, then compile inside
-the devcontainer with networking disabled and the cache mounted
-read-only, so a dependency's `build.rs` cannot phone home at compile
-time (see [build network isolation](ci.md#build-network-isolation)).
-Run `make fetch` on its own to pre-download without building. After
+the devcontainer with networking disabled, the cache mounted
+read-only, and the checkout mounted read-only with only `target/`
+writable — so a dependency's `build.rs` cannot phone home at compile
+time, poison the cache, or write to the tree it is building (see
+[build network isolation](ci.md#build-network-isolation)). The one
+consequence for everyday work: a compile cannot write anywhere but
+`target/`, so a target that needs to write elsewhere in the checkout
+belongs on the networked `DOCKER_RUN`, as `make lock` is, with a
+comment saying why. `make lint-fix` is the documented exception, and
+is for trusted code only. Run `make fetch` on its own to pre-download
+without building. After
 adding or bumping a dependency in a `Cargo.toml`, run `make lock`
 first: `fetch` is `--locked` and every compile is `--frozen`, so
 `make lock` is the only target that will write `Cargo.lock`, and
