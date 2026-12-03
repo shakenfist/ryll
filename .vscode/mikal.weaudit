@@ -580,10 +580,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/channels/webdav.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/pointer.rs",
       "author": "mikal"
     },
@@ -601,10 +597,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/playback_sink.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/encoder/task.rs",
       "author": "mikal"
     },
     {
@@ -637,10 +629,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/encoder/h264.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/encoder",
       "author": "mikal"
     },
     {
@@ -860,10 +848,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/control/server.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/display/surface.rs",
       "author": "mikal"
     },
@@ -956,14 +940,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/web/inputs.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/notifications.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/ui/keys.rs",
       "author": "mikal"
     },
@@ -1005,10 +981,6 @@
     },
     {
       "path": "docs/development-macos.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/control-socket-protocol.md",
       "author": "mikal"
     },
     {

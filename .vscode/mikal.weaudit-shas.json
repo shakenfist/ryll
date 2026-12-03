@@ -81,10 +81,6 @@
       "sha": "4e00e47e5e71a2eebe9cd31e289a30714ad4c8dc",
       "date": "2026-11-29"
     },
-    "docs/control-socket-protocol.md": {
-      "sha": "b17b9d6743892e408ea679d620a51a2d8c6765ab",
-      "date": "2026-11-29"
-    },
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
@@ -253,10 +249,6 @@
       "sha": "44b5e6e108ab73c57fadd40d5e279be56694ff12",
       "date": "2026-11-03"
     },
-    "ryll/src/notifications.rs": {
-      "sha": "302cf90f903ec9d0a686165de153ed7a188be59c",
-      "date": "2026-11-27"
-    },
     "ryll/src/rdp.rs": {
       "sha": "81e0ca0cc6a37d6df2e647c0133fe63ac229182c",
       "date": "2026-11-23"
@@ -300,10 +292,6 @@
     "ryll/src/web/cursor.rs": {
       "sha": "d90e2349477fd7aabd3e8f299acb6b09821fb867",
       "date": "2026-08-18"
-    },
-    "ryll/src/web/inputs.rs": {
-      "sha": "d982c7ff954f699d6c52badbc7b2d394ef224943",
-      "date": "2026-11-27"
     },
     "scripts/check-rust.sh": {
       "sha": "6b134226743b654c751c04352cc9072f20476bb9",
@@ -529,10 +517,6 @@
       "sha": "f5a71924c175312fc6ee96cd5e23f99703596048",
       "date": "2026-09-19"
     },
-    "shakenfist-spice-renderer/src/channels/webdav.rs": {
-      "sha": "5b15a2c03adfbfd784a203458e683b45f71f527b",
-      "date": "2026-11-07"
-    },
     "shakenfist-spice-renderer/src/clipboard.rs": {
       "sha": "9347d5d5e9b90231aede2adaabb55521e86bef32",
       "date": "2026-11-07"
@@ -540,10 +524,6 @@
     "shakenfist-spice-renderer/src/control/mod.rs": {
       "sha": "b807d6af9a8855f39a31d2e25e0f89e17c11f84e",
       "date": "2026-11-07"
-    },
-    "shakenfist-spice-renderer/src/control/server.rs": {
-      "sha": "397a365f38051ba51e6a90335d3500d4695e48ed",
-      "date": "2026-11-23"
     },
     "shakenfist-spice-renderer/src/device_config.rs": {
       "sha": "908c55fe61f547a541546bf450d3835820e76370",
@@ -579,10 +559,6 @@
     },
     "shakenfist-spice-renderer/src/encoder/mod.rs": {
       "sha": "3ce7395dd32e5fc95869a05a5bfb40a37fbaaee3",
-      "date": "2026-11-07"
-    },
-    "shakenfist-spice-renderer/src/encoder/task.rs": {
-      "sha": "35091b821452a2c46ed6b230147d3fc435d9c21e",
       "date": "2026-11-07"
     },
     "shakenfist-spice-renderer/src/encoder/types.rs": {
