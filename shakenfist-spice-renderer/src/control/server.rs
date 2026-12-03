@@ -1459,11 +1459,22 @@ fn handle_paste(
 
 // ── Screenshot verb ──────────────────────────────────────────────
 
-/// Params for the `screenshot` verb.  Both fields are optional and
-/// fall back to documented defaults (`surface_id` → primary surface,
-/// `format` → `"png"`).
+/// Params for the `screenshot` verb.  Every field is optional and
+/// falls back to a documented default (`channel_id` → the primary
+/// surface's display channel, `surface_id` → surface 0 of that
+/// channel, `format` → `"png"`).
 #[derive(Debug, Deserialize)]
 struct ScreenshotParams {
+    /// Which display channel's surface to capture.
+    ///
+    /// Added in v1.8. A multi-monitor SPICE session gives each
+    /// monitor its own display channel, each with its own surface 0,
+    /// so without this the second monitor cannot be named at all:
+    /// `status` lists it as `{"channel_id": 1, "surface_id": 0}` and
+    /// every `surface_id` asked for here resolved against the
+    /// primary's channel.
+    #[serde(default)]
+    channel_id: Option<u8>,
     #[serde(default)]
     surface_id: Option<u32>,
     #[serde(default)]
@@ -1483,11 +1494,19 @@ const SCREENSHOT_FORMAT_RGBA: &str = "rgba";
 /// so the per-client task is not stalled and the tokio runtime is not
 /// blocked while the `image` crate compresses several megabytes.
 ///
-/// Primary-surface selection uses [`SurfaceMirror::primary_key`] when
-/// the caller omits `surface_id` — the same convention `--web` mode
-/// already uses to pick a "default" surface.  When `surface_id` is
-/// supplied, the primary's `channel_id` is used as the channel; if
-/// that combination is not present, returns `no_such_surface`.
+/// Surface selection, in the four cases:
+///
+/// - Neither `channel_id` nor `surface_id`: the primary surface, via
+///   [`SurfaceMirror::primary_key`] — the same convention `--web`
+///   mode uses to pick a "default" surface.
+/// - `surface_id` alone: that surface of the primary's channel, which
+///   is how a QXL guest's secondary surfaces are reached.
+/// - `channel_id` alone: surface 0 of that channel, which is the
+///   surface a monitor of a multi-monitor session has.
+/// - Both: exactly that pair, as `status` reports them.
+///
+/// A pair with no surface returns `no_such_surface` naming the pair
+/// that was asked for.
 ///
 /// Pixel-order note: the renderer's `DisplaySurface` stores pixels in
 /// RGBA order (see the `// RGBA format` comment in
@@ -1535,8 +1554,8 @@ async fn handle_screenshot(
     // by memcpy speed.
     let (pixels, width, height) = {
         let mirror = surface_mirror.lock().await;
-        let key = match p.surface_id {
-            None => match mirror.primary_key() {
+        let key = match (p.channel_id, p.surface_id) {
+            (None, None) => match mirror.primary_key() {
                 Some(k) => k,
                 None => {
                     return Response::err(
@@ -1546,13 +1565,17 @@ async fn handle_screenshot(
                     );
                 }
             },
-            Some(sid) => {
-                // Use the primary surface's channel_id as the channel
-                // for an explicit surface_id request.  Falls back to
-                // (0, sid) when no primary exists yet.
+            // A surface of the primary's channel, which is where a
+            // QXL guest's secondary surfaces live.  Falls back to
+            // channel 0 when no primary exists yet.
+            (None, Some(sid)) => {
                 let channel_id = mirror.primary_key().map(|(c, _)| c).unwrap_or(0);
                 (channel_id, sid)
             }
+            // Surface 0 is the one a monitor of a multi-monitor
+            // session has: each monitor is its own display channel.
+            (Some(cid), None) => (cid, 0),
+            (Some(cid), Some(sid)) => (cid, sid),
         };
         match mirror.surfaces.get(&key) {
             Some(surf) => {
@@ -1560,10 +1583,18 @@ async fn handle_screenshot(
                 (surf.pixels().to_vec(), w, h)
             }
             None => {
+                // Name the pair that was asked for, and say where the
+                // answerable pairs are listed: before v1.8 this said
+                // `channel_id=0` to a caller who had asked for
+                // channel 1 and could not say so.
                 return Response::err(
                     id,
                     ErrorCode::NoSuchSurface,
-                    format!("no surface with channel_id={}, surface_id={}", key.0, key.1),
+                    format!(
+                        "no surface with channel_id={}, surface_id={}; `status` lists the \
+                         surfaces this session has",
+                        key.0, key.1
+                    ),
                 );
             }
         }

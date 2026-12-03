@@ -214,6 +214,8 @@ fn run<S: FrameSource>(
 mod tests {
     use super::*;
     use crate::encoder::{FrameRef, FrameSource, H264Encoder};
+    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::Arc;
 
     /// A FrameSource that yields N pre-built RGBA frames then None
     /// forever. Each frame has timestamp_us = i * 33_333.
@@ -257,6 +259,210 @@ mod tests {
                 timestamp_us,
             })
         }
+    }
+
+    /// A FrameSource that hands out frames the encoder accepts or
+    /// rejects, to a script, and counts how many it was asked for.
+    ///
+    /// A rejected frame claims dimensions its buffer does not match,
+    /// which is what `H264Encoder::encode_cropped` refuses up front —
+    /// a deterministic encode failure that needs no broken codec.
+    /// The last entry of the script repeats once it runs out, so a
+    /// short script can mean "and then this, forever".
+    struct ScriptedFrameSource {
+        script: Vec<bool>,
+        calls: Arc<AtomicU32>,
+        good: Vec<u8>,
+        bad: Vec<u8>,
+        width: u32,
+        height: u32,
+    }
+
+    impl ScriptedFrameSource {
+        fn new(width: u32, height: u32, script: Vec<bool>) -> (Self, Arc<AtomicU32>) {
+            let pixels = (width as usize) * (height as usize);
+            let mut good = vec![0u8; pixels * 4];
+            for i in 0..pixels {
+                good[i * 4 + 3] = 255;
+            }
+            // One byte short of what `width * height * 4` demands.
+            let bad = vec![0u8; pixels * 4 - 1];
+            let calls = Arc::new(AtomicU32::new(0));
+            (
+                Self {
+                    script,
+                    calls: calls.clone(),
+                    good,
+                    bad,
+                    width,
+                    height,
+                },
+                calls,
+            )
+        }
+    }
+
+    impl FrameSource for ScriptedFrameSource {
+        fn next_frame(&mut self) -> Option<FrameRef<'_>> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) as usize;
+            let accepted = *self
+                .script
+                .get(n)
+                .unwrap_or_else(|| self.script.last().expect("the script is not empty"));
+            Some(FrameRef {
+                width: self.width,
+                height: self.height,
+                rgba: if accepted { &self.good } else { &self.bad },
+                timestamp_us: (n as u64) * 1_000,
+            })
+        }
+    }
+
+    /// A FrameSource whose frames are a size no encoder can be built
+    /// for, which is what drives the rebuild-failure branch.
+    ///
+    /// 1x1 rounds down to 0x0, and `H264Encoder::new` refuses that.
+    struct UnbuildableFrameSource {
+        rgba: Vec<u8>,
+        calls: Arc<AtomicU32>,
+    }
+
+    impl UnbuildableFrameSource {
+        fn new() -> (Self, Arc<AtomicU32>) {
+            let calls = Arc::new(AtomicU32::new(0));
+            (
+                Self {
+                    rgba: vec![0, 0, 0, 255],
+                    calls: calls.clone(),
+                },
+                calls,
+            )
+        }
+    }
+
+    impl FrameSource for UnbuildableFrameSource {
+        fn next_frame(&mut self) -> Option<FrameRef<'_>> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst);
+            Some(FrameRef {
+                width: 1,
+                height: 1,
+                rgba: &self.rgba,
+                timestamp_us: (n as u64) * 1_000,
+            })
+        }
+    }
+
+    /// The task gives up on the `MAX_CONSECUTIVE_ERRORS`th failed
+    /// encode, and returns the encoder's error.
+    ///
+    /// The budget's whole purpose is to sit between two bad
+    /// behaviours: returning on the first failure freezes the
+    /// viewer's video over one transient, because nothing restarts
+    /// this task, and never returning hides a genuinely broken
+    /// encoder behind a still picture. Neither end was tested, so
+    /// this pins the exact count: the frame the task gave up on is
+    /// the 30th it asked for, not the 1st and not the 31st.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn task_gives_up_on_the_last_frame_of_the_error_budget() {
+        let encoder = H264Encoder::new(64, 64, 30).expect("init");
+        // Every frame is rejected.
+        let (source, calls) = ScriptedFrameSource::new(64, 64, vec![false]);
+        let (tx, _rx) = mpsc::channel(16);
+        // Held open: a dropped control sender stops the task with
+        // Ok(()) at the next tick, which would hide the failure.
+        let (_ctl_tx, ctl_rx) = mpsc::channel(4);
+
+        // 1000 fps keeps the tick at 1ms, so the whole budget is
+        // about 30ms of wall clock.
+        let handle = EncoderTask::spawn(encoder, source, tx, ctl_rx, 1000);
+
+        let result = tokio::time::timeout(Duration::from_secs(10), handle)
+            .await
+            .expect("the task should give up well inside the timeout")
+            .expect("join");
+
+        let err = result.expect_err("a permanently failing encoder must surface as an error");
+        assert!(
+            err.to_string().contains("encode_cropped"),
+            "the error should be the encoder's own, got: {}",
+            err
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            MAX_CONSECUTIVE_ERRORS,
+            "the task should give up on frame {} and ask for no more",
+            MAX_CONSECUTIVE_ERRORS
+        );
+    }
+
+    /// One good frame resets the budget, which is what makes the
+    /// errors *consecutive*.
+    ///
+    /// Without the reset the counter is a lifetime total, and a
+    /// session that hits one bad frame every few minutes eventually
+    /// dies of them. The script fails 29 times -- one short of the
+    /// budget -- succeeds once, and then fails forever, so the task
+    /// must survive past frame 30 and give up on frame 59.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_good_frame_resets_the_error_budget() {
+        let encoder = H264Encoder::new(64, 64, 30).expect("init");
+        let mut script = vec![false; (MAX_CONSECUTIVE_ERRORS - 1) as usize];
+        script.push(true);
+        script.push(false);
+        let (source, calls) = ScriptedFrameSource::new(64, 64, script);
+        let (tx, _rx) = mpsc::channel(16);
+        let (_ctl_tx, ctl_rx) = mpsc::channel(4);
+
+        let handle = EncoderTask::spawn(encoder, source, tx, ctl_rx, 1000);
+
+        let result = tokio::time::timeout(Duration::from_secs(10), handle)
+            .await
+            .expect("the task should give up well inside the timeout")
+            .expect("join");
+
+        result.expect_err("the second run of failures must still end the task");
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            MAX_CONSECUTIVE_ERRORS * 2,
+            "29 failures, a success, then a full budget of failures is {} frames",
+            MAX_CONSECUTIVE_ERRORS * 2
+        );
+    }
+
+    /// The same budget covers an encoder that cannot be rebuilt.
+    ///
+    /// A resize is the one thing that rebuilds the encoder
+    /// mid-session, and a rebuild that fails keeps the old encoder
+    /// and skips the frame. That branch has its own copy of the
+    /// budget check, so it gets its own test: a source stuck at a
+    /// size no encoder can be built for must end the task, not spin
+    /// forever.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn task_gives_up_when_the_encoder_cannot_be_rebuilt() {
+        let encoder = H264Encoder::new(64, 64, 30).expect("init");
+        let (source, calls) = UnbuildableFrameSource::new();
+        let (tx, _rx) = mpsc::channel(16);
+        let (_ctl_tx, ctl_rx) = mpsc::channel(4);
+
+        let handle = EncoderTask::spawn(encoder, source, tx, ctl_rx, 1000);
+
+        let result = tokio::time::timeout(Duration::from_secs(10), handle)
+            .await
+            .expect("the task should give up well inside the timeout")
+            .expect("join");
+
+        let err = result.expect_err("a rebuild that never succeeds must surface as an error");
+        assert!(
+            err.to_string().contains("dimensions too small"),
+            "the error should be the one `H264Encoder::new` refused with, got: {}",
+            err
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            MAX_CONSECUTIVE_ERRORS,
+            "the rebuild path should share the {}-frame budget",
+            MAX_CONSECUTIVE_ERRORS
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

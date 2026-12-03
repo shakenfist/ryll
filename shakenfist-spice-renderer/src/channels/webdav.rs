@@ -182,33 +182,26 @@ impl WebdavChannel {
         info!("webdav: channel started");
         self.events.emit(ChannelEvent::WebdavChannelReady).await;
 
-        // If a shared directory was configured via CLI, create the server
-        if let Some(ref dir) = self.shared_dir {
-            let path_str = dir.path.display().to_string();
-            match WebdavServer::new(dir.path.clone(), dir.read_only) {
-                Ok(server) => {
-                    info!(
-                        "webdav: auto-sharing directory: {} (read_only={})",
-                        path_str, dir.read_only,
-                    );
-                    self.server = Some(server);
-                    self.events
-                        .emit(ChannelEvent::WebdavSharingStarted {
-                            path: path_str,
-                            read_only: dir.read_only,
-                        })
-                        .await;
-                }
-                Err(e) => {
-                    error!("webdav: failed to create server for {}: {}", path_str, e);
-                    self.events
-                        .emit(ChannelEvent::WebdavError(format!(
-                            "Failed to share {}: {}",
-                            path_str, e
-                        )))
-                        .await;
-                }
-            }
+        // A directory given on the command line is shared through the
+        // same command the GUI sends, rather than through a second
+        // copy of the same twenty lines: `--share-dir-read-only` and
+        // the GUI's "share this folder" cannot then drift apart, and
+        // one set of tests covers both. `handle_command` re-sets
+        // `shared_dir` to what it already holds, and reports a server
+        // it cannot build as a `WebdavError` event rather than an
+        // error, which is what this block did too.
+        if let Some(dir) = self.shared_dir.clone() {
+            // Logged here rather than left to `handle_command`,
+            // which cannot tell the two provenances apart: a session
+            // log or a bug report has to show whether a share came
+            // from `--share-dir` or from the operator choosing a
+            // folder in the GUI.
+            info!("webdav: sharing the --share-dir directory on startup");
+            self.handle_command(WebdavCommand::ShareDirectory {
+                path: dir.path,
+                read_only: dir.read_only,
+            })
+            .await?;
         }
 
         loop {
@@ -771,5 +764,756 @@ impl WebdavChannel {
             snap.decompressed_size_limit_exceeded_count =
                 self.decompressed_size_limit_exceeded_count;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::io::AsyncReadExt;
+
+    use super::*;
+    use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
+    use crate::snapshots::WebdavSnapshot;
+    use crate::webdav::mux::encode_mux_frame;
+    use crate::ShareDirConfig;
+    use shakenfist_spice_protocol::messages::MessageHeader;
+
+    /// How long a test waits for the hyper task to answer. Generous
+    /// because CI is slow, not because anything here is slow: the
+    /// whole exchange is in-process over a `DuplexStream`.
+    const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// A channel sharing `dir`, with the peer end of its socket and
+    /// the command sender the GUI would hold.
+    ///
+    /// A convenience over `channel_with_share`, which establishes the
+    /// share and documents which production path it takes.
+    async fn channel_sharing(
+        dir: &std::path::Path,
+        read_only: bool,
+    ) -> (WebdavChannel, TestChannelPeers, mpsc::Sender<WebdavCommand>) {
+        channel_with_share(Some(ShareDirConfig {
+            path: dir.to_path_buf(),
+            read_only,
+        }))
+        .await
+    }
+
+    /// A channel with `share` as its `--share-dir` configuration, if
+    /// any, already serving.
+    ///
+    /// The share is established through the production
+    /// `ShareDirectory` command -- the same one `run_loop` issues for
+    /// `--share-dir` on startup, and the one the GUI sends when the
+    /// operator shares a folder -- so both provenances are covered by
+    /// every test that shares a directory here. Setting
+    /// `channel.server` directly instead would be a copy of the code
+    /// under test; see the comment on the call below.
+    async fn channel_with_share(
+        share: Option<ShareDirConfig>,
+    ) -> (WebdavChannel, TestChannelPeers, mpsc::Sender<WebdavCommand>) {
+        let (stream, events, peers) = loopback().await;
+        let (cmd_tx, cmd_rx) = mpsc::channel(4);
+        let mut channel = WebdavChannel::new(
+            stream,
+            events,
+            cmd_rx,
+            share.clone(),
+            None,
+            Arc::new(ByteCounter::new()),
+            Arc::new(NullTraffic::new()),
+            Arc::new(Mutex::new(WebdavSnapshot::default())),
+            LogConfig::default(),
+        );
+        // Share through the production command, which is what
+        // `run_loop` does with `auto_share_dir` on startup. Setting
+        // `channel.server` here instead would be a copy of the code
+        // under test: a mutation check caught exactly that, by
+        // breaking the `read_only` argument on the real path while
+        // every test went on passing.
+        if let Some(cfg) = share {
+            channel
+                .handle_command(WebdavCommand::ShareDirectory {
+                    path: cfg.path,
+                    read_only: cfg.read_only,
+                })
+                .await
+                .expect("sharing a readable directory is not an error");
+            assert!(
+                channel.server.is_some(),
+                "the share should have produced a server"
+            );
+        }
+        (channel, peers, cmd_tx)
+    }
+
+    /// Hand the channel one mux frame, the way the server delivers
+    /// one: a `SPICEVMC_DATA` message whose body is the frame.
+    async fn feed_mux_frame(channel: &mut WebdavChannel, client_id: i64, data: &[u8]) {
+        let frame = encode_mux_frame(client_id, data);
+        channel
+            .handle_message(spicevmc_server::DATA, &frame)
+            .await
+            .expect("a mux frame is not an error");
+    }
+
+    /// Run the channel's response pump until the client's connection
+    /// finishes, as `run_loop`'s `select!` arm would.
+    ///
+    /// Returns once the reader task has reported EOF, which is the
+    /// point at which the channel has sent the close frame.
+    async fn pump_until_client_finishes(channel: &mut WebdavChannel, client_id: i64) {
+        pump_until_clients_finish(channel, &[client_id]).await;
+    }
+
+    /// The same, for several clients at once.
+    ///
+    /// Taking the whole set matters: the clients finish in whatever
+    /// order their tasks are scheduled, so pumping for one and then
+    /// the other would consume the second's end-of-connection marker
+    /// inside the first call and then wait forever for it in the
+    /// second.
+    async fn pump_until_clients_finish(channel: &mut WebdavChannel, client_ids: &[i64]) {
+        let mut waiting: Vec<i64> = client_ids.to_vec();
+        let pump = async {
+            while !waiting.is_empty() {
+                let resp = channel
+                    .response_rx
+                    .recv()
+                    .await
+                    .expect("the channel holds a response sender, so this cannot close");
+                if resp.data.is_empty() {
+                    waiting.retain(|id| *id != resp.client_id);
+                }
+                channel
+                    .handle_response(resp)
+                    .await
+                    .expect("writing a response to the socket");
+            }
+        };
+        tokio::time::timeout(RESPONSE_TIMEOUT, pump)
+            .await
+            .unwrap_or_else(|_| {
+                panic!("clients {:?} did not finish inside the timeout", client_ids)
+            });
+    }
+
+    /// Handle exactly one non-empty response, for a client the test
+    /// does not expect to close.
+    async fn pump_one_response(channel: &mut WebdavChannel) {
+        let pump = async {
+            let resp = channel
+                .response_rx
+                .recv()
+                .await
+                .expect("the channel holds a response sender, so this cannot close");
+            assert!(
+                !resp.data.is_empty(),
+                "expected response data, got the end-of-connection marker"
+            );
+            channel
+                .handle_response(resp)
+                .await
+                .expect("writing a response to the socket");
+        };
+        tokio::time::timeout(RESPONSE_TIMEOUT, pump)
+            .await
+            .expect("a response should arrive inside the timeout");
+    }
+
+    /// Every mux frame the channel wrote to its socket, up to and
+    /// including the close frame of each of `closes` clients.
+    ///
+    /// The close frame rather than a frame count, because the count
+    /// is not ours to predict: hyper decides how many writes a
+    /// response takes, so headers and body may reach the socket as
+    /// one frame or as several. Callers have already run
+    /// `pump_until_clients_finish`, so every close frame is on the
+    /// wire before the first read here. Use `mux_frames_sent` for a
+    /// client that stays open and so sends none.
+    async fn mux_frames_until_close(peers: &mut TestChannelPeers, closes: usize) -> Vec<MuxFrame> {
+        read_mux_frames(peers, |frames| {
+            frames.iter().filter(|f| f.data.is_empty()).count() >= closes
+        })
+        .await
+    }
+
+    /// The first `expected` mux frames, for a keep-alive client that
+    /// sends no close frame to stop at.
+    async fn mux_frames_sent(peers: &mut TestChannelPeers, expected: usize) -> Vec<MuxFrame> {
+        read_mux_frames(peers, |frames| frames.len() >= expected).await
+    }
+
+    /// Read SPICE messages off the peer socket until `done` is
+    /// satisfied, returning the mux frames they carried.
+    ///
+    /// Reads whole SPICE messages, asserts each is a
+    /// `SPICEVMC_DATA`, and demuxes their bodies -- so the framing
+    /// the guest has to parse is what the assertions see, rather than
+    /// the channel's internal calls.
+    async fn read_mux_frames(
+        peers: &mut TestChannelPeers,
+        done: impl Fn(&[MuxFrame]) -> bool,
+    ) -> Vec<MuxFrame> {
+        let read = async {
+            let mut demuxer = MuxDemuxer::new();
+            let mut frames: Vec<MuxFrame> = Vec::new();
+            while !done(&frames) {
+                let mut header = [0u8; MessageHeader::SIZE];
+                peers
+                    .peer
+                    .read_exact(&mut header)
+                    .await
+                    .expect("the channel sent a message header");
+                let header = MessageHeader::read(&header).expect("a well-formed header");
+                assert_eq!(
+                    header.message_type,
+                    spicevmc_client::DATA,
+                    "the channel should only ever send mux data here"
+                );
+                let mut body = vec![0u8; header.message_size as usize];
+                peers
+                    .peer
+                    .read_exact(&mut body)
+                    .await
+                    .expect("the channel sent the body it declared");
+                demuxer.feed(&body);
+                while let Some(frame) = demuxer.next_frame() {
+                    frames.push(frame);
+                }
+            }
+            assert_eq!(
+                demuxer.buffered(),
+                0,
+                "the channel left a partial mux frame on the wire"
+            );
+            frames
+        };
+        tokio::time::timeout(RESPONSE_TIMEOUT, read)
+            .await
+            .expect("the channel should have sent its frames inside the timeout")
+    }
+
+    /// The bytes of every non-empty frame, concatenated: one HTTP
+    /// response as the guest would reassemble it.
+    fn http_response(frames: &[MuxFrame], client_id: i64) -> String {
+        let mut out = Vec::new();
+        for frame in frames {
+            assert_eq!(
+                frame.client_id, client_id,
+                "a frame came back for the wrong client"
+            );
+            out.extend_from_slice(&frame.data);
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// A GET for a shared file comes back through the mux, followed
+    /// by a close frame.
+    ///
+    /// This is the end-to-end path the plan promised and never got: a
+    /// `SPICEVMC_DATA` message in, the file's bytes out in mux
+    /// frames, and the empty frame that tells the guest the
+    /// connection is done. `webdav/server.rs` already tested the
+    /// dav-server half over a bare `DuplexStream`; what was untested
+    /// is everything this channel does around it -- the demuxer, the
+    /// per-client duplex and tasks, the response route back, and the
+    /// framing on the way out.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_get_through_the_mux_serves_the_shared_file() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("hello.txt"), b"world").expect("write the fixture");
+
+        let (mut channel, mut peers, _cmd_tx) = channel_sharing(dir.path(), false).await;
+
+        feed_mux_frame(
+            &mut channel,
+            7,
+            b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert_eq!(
+            channel.clients.len(),
+            1,
+            "the first frame for a client should create it"
+        );
+        assert_eq!(
+            channel.http_requests_received, 1,
+            "a new client counts as a request received"
+        );
+
+        pump_until_client_finishes(&mut channel, 7).await;
+
+        // The response, in however many frames hyper wrote it, and
+        // then the close frame.
+        let frames = mux_frames_until_close(&mut peers, 1).await;
+        let close = frames.last().expect("there is at least one frame");
+        assert!(
+            close.data.is_empty(),
+            "the last frame should be the close frame, got {} bytes",
+            close.data.len()
+        );
+        assert_eq!(close.client_id, 7, "the close frame named another client");
+
+        let body = http_response(&frames, 7);
+        assert!(
+            body.starts_with("HTTP/1.1 200"),
+            "expected a 200 for a shared file, got: {}",
+            body.lines().next().unwrap_or("")
+        );
+        assert!(
+            body.ends_with("world"),
+            "the file's contents should be the response body: {:?}",
+            body
+        );
+        assert!(
+            !channel.clients.contains_key(&7),
+            "a finished client should be forgotten"
+        );
+    }
+
+    /// A PROPFIND lists the shared directory.
+    ///
+    /// PROPFIND is the request a mounted share actually makes first,
+    /// and the one whose `Depth` handling distinguishes a working
+    /// share from an empty one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_propfind_lists_the_shared_directory() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("listed.txt"), b"contents").expect("write the fixture");
+
+        let (mut channel, mut peers, _cmd_tx) = channel_sharing(dir.path(), false).await;
+
+        feed_mux_frame(
+            &mut channel,
+            1,
+            b"PROPFIND / HTTP/1.1\r\nHost: localhost\r\nDepth: 1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        )
+        .await;
+        pump_until_client_finishes(&mut channel, 1).await;
+
+        let frames = mux_frames_until_close(&mut peers, 1).await;
+        let body = http_response(&frames, 1);
+        assert!(
+            body.starts_with("HTTP/1.1 207"),
+            "PROPFIND should answer 207 Multi-Status, got: {}",
+            body.lines().next().unwrap_or("")
+        );
+        assert!(
+            body.contains("listed.txt"),
+            "the listing should name the file in the share: {:?}",
+            body
+        );
+    }
+
+    /// A PUT into a read-only share is refused, and writes nothing.
+    ///
+    /// `--share-dir-read-only` is a promise about the host's files,
+    /// so it is worth pinning through the channel and not only
+    /// against the handler: the flag reaches `WebdavServer::new`
+    /// through two layers, and a share created with the wrong
+    /// argument would still serve GETs perfectly.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_put_into_a_read_only_share_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let blocked = dir.path().join("blocked.txt");
+
+        let (mut channel, mut peers, _cmd_tx) = channel_sharing(dir.path(), true).await;
+
+        feed_mux_frame(
+            &mut channel,
+            2,
+            b"PUT /blocked.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Length: 4\r\n\r\ndata",
+        )
+        .await;
+        pump_until_client_finishes(&mut channel, 2).await;
+
+        let frames = mux_frames_until_close(&mut peers, 1).await;
+        let body = http_response(&frames, 2);
+        let status = body.lines().next().unwrap_or("").to_string();
+        assert!(
+            status.starts_with("HTTP/1.1 403") || status.starts_with("HTTP/1.1 405"),
+            "a read-only share should refuse a PUT, got: {}",
+            status
+        );
+        assert!(
+            !blocked.exists(),
+            "a refused PUT must not leave a file behind"
+        );
+    }
+
+    /// Stopping the share tears down the client that was mid-request.
+    ///
+    /// The GUI's "stop sharing" has to end connections as well as
+    /// stop answering new ones, or the guest keeps a mount pointing
+    /// at a directory the operator has just withdrawn.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn stop_sharing_tears_down_a_live_client() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("hello.txt"), b"world").expect("write the fixture");
+
+        let (mut channel, _peers, _cmd_tx) = channel_sharing(dir.path(), false).await;
+
+        // A request that is deliberately incomplete: no blank line,
+        // so hyper is still waiting for the rest of the headers and
+        // the client stays open.
+        feed_mux_frame(&mut channel, 3, b"GET /hello.txt HTTP/1.1\r\n").await;
+        assert_eq!(channel.clients.len(), 1, "the client should be open");
+
+        channel
+            .handle_command(WebdavCommand::StopSharing)
+            .await
+            .expect("stopping a share is not an error");
+
+        assert!(
+            channel.clients.is_empty(),
+            "stopping the share should drop every client"
+        );
+        assert!(
+            channel.server.is_none(),
+            "stopping the share should drop the server"
+        );
+        assert!(
+            channel.shared_dir.is_none(),
+            "stopping the share should forget the directory"
+        );
+
+        // And a request arriving afterwards is answered by nothing
+        // rather than by a server that is no longer shared.
+        feed_mux_frame(
+            &mut channel,
+            4,
+            b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await;
+        assert!(
+            channel.clients.is_empty(),
+            "no client should be created once the share has stopped"
+        );
+    }
+
+    /// Data before anything is shared creates no client.
+    ///
+    /// The guest's daemon connects when it likes, which can be before
+    /// the operator has picked a directory. The frame is dropped with
+    /// a warning; what matters is that it does not build a client
+    /// with no server behind it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn data_before_a_directory_is_shared_creates_no_client() {
+        let (mut channel, _peers, _cmd_tx) = channel_with_share(None).await;
+
+        feed_mux_frame(
+            &mut channel,
+            5,
+            b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await;
+
+        assert!(
+            channel.clients.is_empty(),
+            "a frame with nothing shared should create no client"
+        );
+        assert_eq!(
+            channel.http_requests_received, 0,
+            "a dropped frame is not a request served"
+        );
+    }
+
+    /// The guest's own close frame drops the client.
+    ///
+    /// A zero-length frame is how the guest says a connection has
+    /// gone. The channel has to forget it, or the next client reusing
+    /// that id writes into a dead duplex.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_close_frame_from_the_guest_drops_the_client() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("hello.txt"), b"world").expect("write the fixture");
+
+        let (mut channel, _peers, _cmd_tx) = channel_sharing(dir.path(), false).await;
+
+        feed_mux_frame(&mut channel, 6, b"GET /hello.txt HTTP/1.1\r\n").await;
+        assert_eq!(channel.clients.len(), 1, "the client should be open");
+
+        feed_mux_frame(&mut channel, 6, b"").await;
+        assert!(
+            channel.clients.is_empty(),
+            "an empty frame should close the client"
+        );
+
+        // A close for a client that was never opened is ignored
+        // rather than an error -- a stale close can arrive after
+        // either side has already torn the client down.
+        feed_mux_frame(&mut channel, 99, b"").await;
+        assert!(channel.clients.is_empty());
+    }
+
+    /// A request split across two mux frames is reassembled.
+    ///
+    /// The demuxer has its own tests for frame boundaries, but
+    /// nothing checked that a request arriving in pieces reaches the
+    /// server as one: the second frame takes the
+    /// existing-client branch, which writes into the duplex rather
+    /// than creating anything.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_request_split_across_frames_is_served_as_one() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("split.txt"), b"halves").expect("write the fixture");
+
+        let (mut channel, mut peers, _cmd_tx) = channel_sharing(dir.path(), false).await;
+
+        feed_mux_frame(&mut channel, 8, b"GET /split.txt HTTP/1.1\r\n").await;
+        feed_mux_frame(
+            &mut channel,
+            8,
+            b"Host: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert_eq!(
+            channel.clients.len(),
+            1,
+            "the second frame should go to the same client, not a new one"
+        );
+        assert_eq!(
+            channel.http_requests_received, 1,
+            "two frames of one request are one request"
+        );
+
+        pump_until_client_finishes(&mut channel, 8).await;
+
+        let frames = mux_frames_until_close(&mut peers, 1).await;
+        let body = http_response(&frames, 8);
+        assert!(
+            body.starts_with("HTTP/1.1 200") && body.ends_with("halves"),
+            "the reassembled request should be served: {:?}",
+            body
+        );
+    }
+
+    /// Two mux frames packed into one `SPICEVMC_DATA` message both
+    /// arrive, at the clients they name.
+    ///
+    /// The mux exists to carry more than one connection, and the
+    /// server is free to pack several frames into one message. Until
+    /// now nothing drove two clients through this channel at all.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn two_clients_in_one_message_are_both_served() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("a.txt"), b"alpha").expect("write a");
+        std::fs::write(dir.path().join("b.txt"), b"bravo").expect("write b");
+
+        let (mut channel, mut peers, _cmd_tx) = channel_sharing(dir.path(), false).await;
+
+        let mut packed = encode_mux_frame(
+            10,
+            b"GET /a.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        packed.extend_from_slice(&encode_mux_frame(
+            11,
+            b"GET /b.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        ));
+        channel
+            .handle_message(spicevmc_server::DATA, &packed)
+            .await
+            .expect("two frames in one message is not an error");
+
+        assert_eq!(
+            channel.clients.len(),
+            2,
+            "both frames should have created a client"
+        );
+        assert_eq!(channel.http_requests_received, 2);
+
+        pump_until_clients_finish(&mut channel, &[10, 11]).await;
+
+        // One close frame per client, so both responses are complete
+        // by the time the second arrives.
+        let frames = mux_frames_until_close(&mut peers, 2).await;
+        let mut alpha = Vec::new();
+        let mut bravo = Vec::new();
+        for frame in &frames {
+            match frame.client_id {
+                10 => alpha.extend_from_slice(&frame.data),
+                11 => bravo.extend_from_slice(&frame.data),
+                other => panic!("a frame came back for client {}", other),
+            }
+        }
+        let alpha = String::from_utf8_lossy(&alpha);
+        let bravo = String::from_utf8_lossy(&bravo);
+        assert!(
+            alpha.ends_with("alpha"),
+            "client 10 should have been served a.txt: {:?}",
+            alpha
+        );
+        assert!(
+            bravo.ends_with("bravo"),
+            "client 11 should have been served b.txt: {:?}",
+            bravo
+        );
+    }
+    /// A keep-alive client stays open after its response.
+    ///
+    /// This is what a mounted share actually does: one connection,
+    /// many requests. The channel must answer and leave the client in
+    /// place -- tearing it down after the first response would make
+    /// every subsequent request open a new connection, and treating
+    /// the absence of an EOF as a stall would wedge the channel.
+    ///
+    /// It is also the behaviour that makes `Connection: close`
+    /// necessary in the tests above, so it is pinned rather than left
+    /// as a remark in a helper's comment.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_keep_alive_client_stays_open_after_its_response() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("hello.txt"), b"world").expect("write the fixture");
+
+        let (mut channel, mut peers, _cmd_tx) = channel_sharing(dir.path(), false).await;
+
+        // No `Connection: close`, so hyper holds the connection open.
+        feed_mux_frame(
+            &mut channel,
+            12,
+            b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\n\r\n",
+        )
+        .await;
+        pump_one_response(&mut channel).await;
+
+        let frames = mux_frames_sent(&mut peers, 1).await;
+        let body = http_response(&frames, 12);
+        assert!(
+            body.starts_with("HTTP/1.1 200"),
+            "the request should still be answered: {:?}",
+            body
+        );
+        assert!(
+            frames.iter().all(|f| !f.data.is_empty()),
+            "a keep-alive client should not have been sent a close frame"
+        );
+        assert!(
+            channel.clients.contains_key(&12),
+            "a keep-alive client should still be open for its next request"
+        );
+    }
+    /// A compressed mux frame reaches the server, and an oversized
+    /// one is refused and counted.
+    ///
+    /// The channel accepts `SPICEVMC_COMPRESSED_DATA` from the guest
+    /// and caps what it will decompress at 64 MiB, which is the only
+    /// thing standing between a hostile declared size and an
+    /// allocation of that size. Nothing exercised either half: not
+    /// the LZ4 path a real guest's daemon uses, and not the cap.
+    ///
+    /// The frame is compressed with plain `lz4_flex::compress`,
+    /// because that is what `handle_vmc_compressed_data` decompresses
+    /// -- `decompress(&payload[5..], size)` wants the bare block,
+    /// with the uncompressed size carried in the header rather than
+    /// in front of the block. #777 is about the send side writing
+    /// that length twice.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_compressed_frame_is_served_and_an_oversized_one_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("zipped.txt"), b"squeezed").expect("write the fixture");
+
+        let (mut channel, mut peers, _cmd_tx) = channel_sharing(dir.path(), false).await;
+
+        // An oversized declaration first, so the test also pins that
+        // a refusal leaves the channel able to serve what follows.
+        let mut oversized = vec![1u8];
+        oversized.extend_from_slice(&(64 * 1024 * 1024u32 + 1).to_le_bytes());
+        oversized.extend_from_slice(&lz4_flex::compress(b"ignored"));
+        channel
+            .handle_message(spicevmc_server::COMPRESSED_DATA, &oversized)
+            .await
+            .expect("an oversized frame is dropped, not an error");
+        assert_eq!(
+            channel.decompressed_size_limit_exceeded_count, 1,
+            "the refusal should be counted for the bug report"
+        );
+        assert!(
+            channel.clients.is_empty(),
+            "nothing should have been decompressed, so no client"
+        );
+
+        let frame = encode_mux_frame(
+            13,
+            b"GET /zipped.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        );
+        let mut compressed = vec![1u8];
+        compressed.extend_from_slice(&(frame.len() as u32).to_le_bytes());
+        compressed.extend_from_slice(&lz4_flex::compress(&frame));
+        channel
+            .handle_message(spicevmc_server::COMPRESSED_DATA, &compressed)
+            .await
+            .expect("a compressed frame is not an error");
+        assert_eq!(
+            channel.clients.len(),
+            1,
+            "the decompressed frame should have created a client"
+        );
+
+        pump_until_client_finishes(&mut channel, 13).await;
+        let frames = mux_frames_until_close(&mut peers, 1).await;
+        let body = http_response(&frames, 13);
+        assert!(
+            body.starts_with("HTTP/1.1 200") && body.ends_with("squeezed"),
+            "a compressed request should be served like any other: {:?}",
+            body
+        );
+    }
+
+    /// The GUI's "share this directory" command starts serving it.
+    ///
+    /// `ShareDirectory` is the path every interactive share takes,
+    /// and the tests above issue it on a channel that already holds
+    /// a `--share-dir` configuration. Here it arrives on a channel
+    /// that was sharing nothing, which is what the GUI does, and the
+    /// command's own effects are pinned individually: a server
+    /// appears, the directory is remembered, the GUI is told, and a
+    /// request that would have been dropped a moment earlier is now
+    /// served.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn the_share_directory_command_starts_serving() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("shared.txt"), b"later").expect("write the fixture");
+
+        let (mut channel, mut peers, _cmd_tx) = channel_with_share(None).await;
+
+        channel
+            .handle_command(WebdavCommand::ShareDirectory {
+                path: dir.path().to_path_buf(),
+                read_only: false,
+            })
+            .await
+            .expect("sharing a readable directory is not an error");
+
+        assert!(channel.server.is_some(), "the server should now exist");
+        let shared = channel
+            .shared_dir
+            .as_ref()
+            .expect("the directory should be remembered");
+        assert_eq!(shared.path, dir.path());
+        assert!(!shared.read_only);
+
+        match peers.events.try_recv() {
+            Ok(ChannelEvent::WebdavSharingStarted { path, read_only }) => {
+                assert_eq!(path, dir.path().display().to_string());
+                assert!(!read_only);
+            }
+            other => panic!("expected WebdavSharingStarted, got {:?}", other),
+        }
+
+        feed_mux_frame(
+            &mut channel,
+            14,
+            b"GET /shared.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        pump_until_client_finishes(&mut channel, 14).await;
+        let frames = mux_frames_until_close(&mut peers, 1).await;
+        assert!(
+            http_response(&frames, 14).ends_with("later"),
+            "the newly shared directory should serve its files"
+        );
     }
 }

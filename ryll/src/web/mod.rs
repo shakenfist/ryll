@@ -13,6 +13,10 @@ pub(crate) mod cursor;
 pub(crate) mod inputs;
 pub(crate) mod lifecycle;
 pub(crate) mod notifications;
+/// Cross-checks `app.js`'s scancode table against the renderer's.
+/// Tests only -- see the module's own documentation.
+#[cfg(test)]
+mod scancode_parity;
 pub(crate) mod server;
 pub(crate) mod signalling;
 

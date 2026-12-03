@@ -51,8 +51,10 @@ webrtc = "0.21.0"
 # was about. Replaces the standalone `rtp` crate, an abandoned line
 # ending at 0.17.2: RTP moved to `rtc-rtp`, reached as `rtc::rtp`.
 # Tracks `webrtc`'s floor, including the 0.20.4 datachannel fix
-# described above.
-rtc = "0.21.0"
+# described above. Declared in the workspace because
+# `shakenfist-spice-renderer`'s H.264 smoke test has to payload
+# against this same version; bump it there, in the root manifest.
+rtc.workspace = true
 
 # `webrtc::peer_connection::PeerConnectionEventHandler` is declared with
 # `#[async_trait::async_trait]`, and `webrtc` does not re-export the
