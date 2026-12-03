@@ -100,7 +100,17 @@ impl DisplaySurface {
         }
     }
 
-    /// Blit pixel data onto the surface at the given position
+    /// Blit pixel data onto the surface at the given position.
+    ///
+    /// `pixels` is tightly packed to `width`: row `y` starts at
+    /// `y * width * 4` and there is no padding between rows. The
+    /// source stride is derived from `width`, never passed, so a
+    /// caller that narrows `width` must repack or crop the buffer to
+    /// match; narrowing `width` while keeping a wider buffer's rows
+    /// shears the image by the difference on every row. Rows and
+    /// columns past the surface are clipped, and a buffer shorter
+    /// than `width * height * 4` leaves the remaining rows unwritten
+    /// rather than panicking.
     pub fn blit(&mut self, left: u32, top: u32, width: u32, height: u32, pixels: &[u8]) {
         // The origin comes from the server's draw. Off the surface there
         // is nothing to copy, and left * 4 past dst_stride would
@@ -326,6 +336,8 @@ impl DisplaySurface {
     /// pixel whose RGB equals the lower 24 bits of `chroma_rgba`.
     /// The alpha byte of `chroma_rgba` is ignored (we compare R/G/B
     /// only, matching pixman_utils.c:827-829).
+    ///
+    /// `pixels` is tightly packed to `width`, as in [`Self::blit`].
     pub fn blit_chroma(
         &mut self,
         left: u32,
@@ -390,6 +402,8 @@ impl DisplaySurface {
     /// (left, top) via source-over alpha blending with a constant
     /// `alpha` multiplier (0-255). Per-pixel source alpha multiplies
     /// through: effective_a = src_a * alpha / 255, rounded.
+    ///
+    /// `pixels` is tightly packed to `width`, as in [`Self::blit`].
     pub fn blit_alpha(
         &mut self,
         left: u32,

@@ -6,11 +6,70 @@ use shakenfist_spice_protocol::NotifySeverity;
 use crate::app::reconnect::ReconnectState;
 use crate::app::trigger_snapshot::REGION_SELECT_PENDING;
 use crate::app::RyllApp;
-use crate::bugreport::BugReportType;
+use crate::bugreport::{AppSnapshot, BugReportType};
 use crate::input_egui::HostShortcut;
 use crate::notifications::{self as notifications, NotificationSource};
 use crate::reconnect_policy::MAX_RECONNECT_ATTEMPTS;
 use crate::streaming_state::{self, StreamingState};
+
+/// The stats-bar auto-snapshot line and its hover text: zips on disk
+/// over the retention cap, with this session's write and prune counts
+/// behind the pointer.
+///
+/// The two numbers in the label have to be the same quantity, because
+/// the `/` reads as a ratio. `auto_snapshots_saved` is a monotonic
+/// lifetime counter and `--auto-snapshot-cap` is an on-disk retention
+/// cap, so rendering one over the other gave a numerator any session
+/// outliving `cap * interval` exceeded: an operator reported `97/20`
+/// and reasonably read it as pruning having failed, when the directory
+/// held exactly 20 files. `auto_snapshots_on_disk` is what the last
+/// listing of the directory counted, which is the quantity the cap
+/// bounds.
+///
+/// A `None` numerator renders as `?`, not as 0. The field is only
+/// written by a listing that succeeded -- the startup seed or a
+/// prune -- so `None` means no listing has ever managed to read the
+/// directory. A directory whose mode bits allow a write but not a
+/// `read_dir` stays in that state for the whole session: writes keep
+/// landing, every prune returns `None`, and `0/20` over 20 real zips
+/// would be the same fabricated number as the `97/20` this line was
+/// changed to stop showing, arrived at from the third direction. The
+/// `warn` from the failed listing is where the operator finds out
+/// why.
+///
+/// Takes the whole [`AppSnapshot`] rather than the numbers, so the
+/// choice of *which* field reaches the numerator -- the thing that
+/// regressed -- is made here where a test can see it, instead of at
+/// the call site in `draw_stats_bar`, which no test can reach because
+/// nothing in the tree constructs a `RyllApp`.
+fn auto_snapshot_label(snap: &AppSnapshot, cap: usize) -> (String, String) {
+    // "listing", not "prune": between session start and the first
+    // successful write+prune the number comes from the startup seed,
+    // so naming the prune would name an event that has not happened
+    // for the first full interval -- a small instance of the same
+    // mismatch this line exists to fix.
+    let on_disk = match snap.auto_snapshots_on_disk {
+        Some(n) => n.to_string(),
+        None => "?".to_string(),
+    };
+    (
+        format!("Auto-snapshot: {}/{}", on_disk, cap),
+        match snap.auto_snapshots_on_disk {
+            Some(n) => format!(
+                "{} zips on disk as of the last directory listing, \
+                 which the cap bounds. {} written and {} pruned this \
+                 session.",
+                n, snap.auto_snapshots_saved, snap.auto_snapshots_pruned
+            ),
+            None => format!(
+                "No listing of the output directory has succeeded yet, \
+                 so the number of zips on disk is unknown -- see the \
+                 log for why. {} written and {} pruned this session.",
+                snap.auto_snapshots_saved, snap.auto_snapshots_pruned
+            ),
+        },
+    )
+}
 
 impl RyllApp {
     pub(in crate::app) fn draw_stats_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -148,16 +207,21 @@ impl RyllApp {
         // active (hiding the line avoids visual noise in normal
         // sessions).
         if let Some(_interval_secs) = self.auto_snapshot_interval {
-            let (saved, _pruned) = self
-                .app_snapshot
-                .lock()
-                .map(|s| (s.auto_snapshots_saved, s.auto_snapshots_pruned))
-                .unwrap_or((0, 0));
+            // `into_inner` rather than a zeroed fallback: a poisoned
+            // mutex means some other thread panicked, not that the
+            // directory is empty, and `Auto-snapshot: 0/20` is exactly
+            // the dishonest number this line was changed to stop
+            // showing. The data behind a poisoned lock is still the
+            // last value written to it.
+            let (label, hover) = {
+                let snap = self
+                    .app_snapshot
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                auto_snapshot_label(&snap, self.auto_snapshot_cap)
+            };
             ui.separator();
-            ui.label(format!(
-                "Auto-snapshot: {}/{}",
-                saved, self.auto_snapshot_cap
-            ));
+            ui.label(label).on_hover_text(hover);
         }
 
         if let ReconnectState::Pending { attempt, .. } = &self.reconnect_state {
@@ -368,6 +432,13 @@ impl RyllApp {
             if ui.checkbox(&mut webdav_open, "Folders").changed() {
                 self.webdav.set_open(webdav_open);
             }
+            // The protocol-gap window used to be reached from a
+            // `Gaps: N` status-bar button, which the notifications
+            // work replaced with the bell. The bell shows gap
+            // notifications as they arrive; this window shows the
+            // sorted table of distinct `warn_once` keys for the
+            // session, which nothing else surfaces.
+            ui.checkbox(&mut self.gaps_popup_open, "Protocol gaps");
             // Disabled during region selection, as
             // their F8 and F12 shortcuts are.
             let menu_enabled = !self.region_select_active;
@@ -411,5 +482,101 @@ impl RyllApp {
                 }
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{auto_snapshot_label, AppSnapshot};
+
+    fn snapshot(saved: u64, pruned: u64, on_disk: Option<u64>) -> AppSnapshot {
+        AppSnapshot {
+            auto_snapshots_saved: saved,
+            auto_snapshots_pruned: pruned,
+            auto_snapshots_on_disk: on_disk,
+            ..AppSnapshot::default()
+        }
+    }
+
+    /// The numerator is the zips on disk, so it is bounded by the cap
+    /// it is rendered over.
+    ///
+    /// The reported case, verbatim: `saved: 96, pruned: 76` with 20
+    /// files on disk, which the old `{saved}/{cap}` rendered as
+    /// `96/20`. Passing all three counters in is what makes this a
+    /// test of the field selection rather than of `format!` -- a
+    /// helper that reached for `auto_snapshots_saved` again would
+    /// render `96/20` and fail here. See issue #433.
+    #[test]
+    fn label_shows_zips_on_disk_against_the_cap() {
+        let (label, _) = auto_snapshot_label(&snapshot(96, 76, Some(20)), 20);
+        assert_eq!(label, "Auto-snapshot: 20/20");
+
+        // Mid-session, below the cap: still the on-disk count, and
+        // still not the lifetime saves.
+        let (label, _) = auto_snapshot_label(&snapshot(41, 38, Some(3)), 20);
+        assert_eq!(label, "Auto-snapshot: 3/20");
+
+        // A directory a listing found empty renders as a real zero.
+        let (label, _) = auto_snapshot_label(&snapshot(0, 0, Some(0)), 20);
+        assert_eq!(label, "Auto-snapshot: 0/20");
+    }
+
+    /// An unmeasured directory renders `?`, never 0.
+    ///
+    /// The third route to a fabricated `0/{cap}`, after the lifetime
+    /// numerator of issue #433 and the overwrite a failed prune used
+    /// to perform: a session whose *every* listing failed, which is
+    /// what a directory with the write bit but not the read bit
+    /// produces. `saved: 96` is passed deliberately -- the writes
+    /// succeeded, so the session has plenty of numbers to reach for,
+    /// and the only honest answer to "how many are on disk" is still
+    /// that nobody knows.
+    #[test]
+    fn label_shows_a_question_mark_when_no_listing_has_succeeded() {
+        let (label, hover) = auto_snapshot_label(&snapshot(96, 0, None), 20);
+        assert_eq!(label, "Auto-snapshot: ?/20");
+        // The numerator specifically, since the cap in the denominator
+        // legitimately contains a 0.
+        assert!(
+            !label.contains(": 0/"),
+            "a 0 numerator is the bug: {}",
+            label
+        );
+        // The hover says why, and still carries the session counters.
+        assert!(hover.contains("No listing"), "{}", hover);
+        assert!(hover.contains("96 written"), "{}", hover);
+    }
+
+    /// The hover text carries the session counters the label dropped,
+    /// so the lifetime numbers are still reachable -- they were the
+    /// label's numerator before issue #433, and an operator who was
+    /// reading them there should not lose them.
+    #[test]
+    fn hover_text_keeps_the_session_counters() {
+        let (_, hover) = auto_snapshot_label(&snapshot(96, 76, Some(20)), 20);
+        assert!(hover.contains("20 zips on disk"), "{}", hover);
+        assert!(hover.contains("96 written"), "{}", hover);
+        assert!(hover.contains("76 pruned"), "{}", hover);
+    }
+
+    /// The hover names a listing, not a prune.
+    ///
+    /// For the first full interval the number comes from the startup
+    /// seed, so "as of the last prune" named an event that had not
+    /// happened. "Listing" covers the seed and the prune both.
+    #[test]
+    fn hover_text_attributes_the_number_to_a_listing() {
+        let (_, hover) = auto_snapshot_label(&snapshot(0, 0, Some(20)), 20);
+        assert!(
+            hover.contains("as of the last directory listing"),
+            "{}",
+            hover
+        );
+        assert!(
+            !hover.contains("prune."),
+            "the number can come from the startup seed: {}",
+            hover
+        );
     }
 }

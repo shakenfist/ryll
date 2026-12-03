@@ -80,6 +80,52 @@ pub enum DrawOutcome {
     UnknownSurface { key: (u8, u32) },
 }
 
+impl DrawOutcome {
+    /// Whether this outcome was a draw op that landed on a surface.
+    ///
+    /// The single definition of the quantity every mode reports as
+    /// frames received. `Drawn` is a draw op that landed on an
+    /// existing surface and `AutoCreated` is one that landed on a
+    /// surface it brought into being; everything else either is not a
+    /// draw (`NotDisplay`, `Created`, `Destroyed`) or did not land
+    /// (`Refused`, `UnknownSurface`).
+    ///
+    /// "Landed", not "changed pixels", and the difference is real: a
+    /// draw whose rect clips away entirely still lands, because
+    /// [`DisplaySurface::blit`] returns early for an origin off the
+    /// surface and `DisplaySurface::fill_rect` returns early when
+    /// clipping leaves nothing, while `apply_event` has already found
+    /// the surface and reports `Drawn`. Counting the landing rather
+    /// than the pixels is what keeps the number identical across
+    /// modes, which is the point; it is only the name that must not
+    /// promise more.
+    ///
+    /// It exists because the GUI and the non-GUI modes counted
+    /// different things under one name: the GUI counted every landed
+    /// draw op, while the headless drain counted `ImageReady` events
+    /// off the bus whether or not they landed, so a FillRect-heavy
+    /// workload such as a boot console reported far fewer frames
+    /// headless than in the GUI. See issue #479.
+    ///
+    /// Written as an exhaustive `match` rather than a `matches!`
+    /// deliberately: a `DrawOutcome` variant added later fails to
+    /// compile until someone classifies it here, instead of silently
+    /// defaulting to uncounted. This predicate is the only
+    /// cross-mode definition of the quantity, so a variant quietly
+    /// falling out of it is exactly the divergence issue #479 was.
+    #[must_use]
+    pub fn landed_on_a_surface(&self) -> bool {
+        match self {
+            DrawOutcome::Drawn { .. } | DrawOutcome::AutoCreated { .. } => true,
+            DrawOutcome::NotDisplay
+            | DrawOutcome::Created { .. }
+            | DrawOutcome::Destroyed { .. }
+            | DrawOutcome::Refused { .. }
+            | DrawOutcome::UnknownSurface { .. } => false,
+        }
+    }
+}
+
 /// Live pixel store rebuilt from a stream of [`ChannelEvent`]s.
 ///
 /// Keyed by `(display_channel_id, surface_id)`. By SPICE
@@ -1237,5 +1283,47 @@ mod tests {
         let kept = &m.surfaces[&(0, 0)];
         assert_eq!(kept.pixels(), &[255u8; 16][..], "pixels kept");
         assert_eq!(kept.damage().rects(), &[DamageRect::new(0, 0, 2, 2)]);
+    }
+
+    /// Documents the classification variant by variant, for the one
+    /// definition of "this draw landed" that every mode counts. See
+    /// issue #479.
+    ///
+    /// It is the predicate's exhaustive `match`, not these two
+    /// arrays, that forces a `DrawOutcome` variant added later to be
+    /// classified: a new variant fails to compile there, whereas
+    /// nothing here would mention it. So read this as the readable
+    /// record of the decision, with the compiler holding the
+    /// guarantee.
+    #[test]
+    fn landed_on_a_surface_is_exactly_the_landed_draws() {
+        let key = (0u8, 0u32);
+        for outcome in [
+            DrawOutcome::Drawn { key },
+            DrawOutcome::AutoCreated {
+                key,
+                width: 4,
+                height: 4,
+            },
+        ] {
+            assert!(outcome.landed_on_a_surface(), "{:?} landed", outcome);
+        }
+
+        for outcome in [
+            DrawOutcome::NotDisplay,
+            // A create makes a surface but paints nothing into it;
+            // counting it would count the surface twice when the
+            // first draw lands.
+            DrawOutcome::Created {
+                key,
+                width: 4,
+                height: 4,
+            },
+            DrawOutcome::Destroyed { key },
+            DrawOutcome::Refused { key },
+            DrawOutcome::UnknownSurface { key },
+        ] {
+            assert!(!outcome.landed_on_a_surface(), "{:?} did not land", outcome);
+        }
     }
 }

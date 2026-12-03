@@ -868,12 +868,31 @@ pub struct AppSnapshot {
     pub display_mark_lag_recent_min_us: u32,
     pub display_mark_lag_recent_max_us: u32,
     pub display_mark_lag_recent_mean_us: u32,
-    /// Auto-snapshot counters. Both are 0 when
-    /// `--auto-snapshot-interval` is not set. The stats panel renders
-    /// `"Auto-snapshot: {saved}/{cap}"` when the mode is active; the
-    /// line is hidden when mode is disabled.
+    /// Auto-snapshot counters. The two lifetime counters are 0 and
+    /// the on-disk reading is `None` when `--auto-snapshot-interval`
+    /// is not set.
+    ///
+    /// `auto_snapshots_saved` and `auto_snapshots_pruned` are
+    /// monotonic lifetime counters for this session's writes and
+    /// deletions, so a 0 in either is a true zero: nothing has been
+    /// written, nothing has been deleted.
+    ///
+    /// `auto_snapshots_on_disk` is not a counter: it is the number of
+    /// zips the last *listing* of the directory found, so it is
+    /// bounded by `--auto-snapshot-cap` and includes any zip left by
+    /// an earlier run against the same directory. It is `Option`
+    /// for the same reason [`AppSnapshot::audio_volume_percent`] is:
+    /// a measurement nobody has taken must not read as a measurement
+    /// that came back zero. `None` means no listing has ever
+    /// succeeded -- the mode is off, or every listing so far failed
+    /// (an unreadable directory, EMFILE) -- and serialises as null.
+    /// The stats panel renders `"Auto-snapshot: {on_disk}/{cap}"`
+    /// when the mode is active, with `?` for the numerator while the
+    /// reading is `None`; the line is hidden when the mode is
+    /// disabled.
     pub auto_snapshots_saved: u64,
     pub auto_snapshots_pruned: u64,
+    pub auto_snapshots_on_disk: Option<u64>,
     /// ryll's own output volume (0–100) from the status-bar
     /// slider. Applied on top of whatever the guest sends, so a
     /// silent-audio report needs it to rule ryll itself out.
@@ -920,6 +939,7 @@ impl Default for AppSnapshot {
             display_mark_lag_recent_mean_us: 0,
             auto_snapshots_saved: 0,
             auto_snapshots_pruned: 0,
+            auto_snapshots_on_disk: None,
             audio_volume_percent: None,
             audio_muted: None,
             keyboard: None,
@@ -2496,6 +2516,13 @@ mod tests {
             display_mark_lag_recent_min_us: 80,
             display_mark_lag_recent_max_us: 12000,
             display_mark_lag_recent_mean_us: 1100,
+            // Auto-snapshot bookkeeping. The reported case of issue
+            // #433 verbatim: 96 written, 76 pruned, 20 on disk. The
+            // report is where an operator cross-checks the stats-bar
+            // line, so all three have to reach the JSON.
+            auto_snapshots_saved: 96,
+            auto_snapshots_pruned: 76,
+            auto_snapshots_on_disk: Some(20),
             audio_volume_percent: Some(35),
             audio_muted: Some(true),
             ..Default::default()
@@ -2518,9 +2545,24 @@ mod tests {
         assert!(json.contains("\"display_mark_lag_recent_min_us\": 80"));
         assert!(json.contains("\"display_mark_lag_recent_max_us\": 12000"));
         assert!(json.contains("\"display_mark_lag_recent_mean_us\": 1100"));
+        // Auto-snapshot bookkeeping, all three fields.
+        assert!(json.contains("\"auto_snapshots_saved\": 96"));
+        assert!(json.contains("\"auto_snapshots_pruned\": 76"));
+        assert!(json.contains("\"auto_snapshots_on_disk\": 20"));
         // ryll-side volume and mute.
         assert!(json.contains("\"audio_volume_percent\": 35"));
         assert!(json.contains("\"audio_muted\": true"));
+
+        // An on-disk count no listing has established serialises as
+        // null, never as 0: a reader of the report cannot otherwise
+        // tell "the directory is empty" from "nothing could read the
+        // directory". Same reading as the volume below, and the same
+        // reason the stats bar renders `?/{cap}` for it.
+        let unmeasured = serde_json::to_value(AppSnapshot::default()).unwrap();
+        assert!(unmeasured["auto_snapshots_on_disk"].is_null());
+        // The two lifetime counters are genuine zeros, not absences.
+        assert_eq!(unmeasured["auto_snapshots_saved"], 0);
+        assert_eq!(unmeasured["auto_snapshots_pruned"], 0);
 
         // Unrecorded volume serialises as null, never as zero.
         let empty = serde_json::to_value(AppSnapshot::default()).unwrap();

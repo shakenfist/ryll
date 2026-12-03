@@ -210,7 +210,14 @@ pub fn log_unknown_once(channel: &'static str, msg_type: u16, payload: &[u8]) {
 }
 
 /// Number of distinct keys that have fired so far this session.
-/// Used by the status-bar gap counter.
+///
+/// A library accessor with no in-tree caller. The `Gaps: N`
+/// status-bar counter was its only consumer and was retired with the
+/// gap notifications (issue #706); ryll's remaining gap surfaces read
+/// [`warn_once_keys`], since they list the keys rather than count
+/// them. Kept because this crate is published and removing a `pub` fn
+/// is a breaking change, not because something here needs it -- so do
+/// not go looking for the caller.
 pub fn warn_once_count() -> usize {
     registry().lock().expect("registry lock poisoned").len()
 }
