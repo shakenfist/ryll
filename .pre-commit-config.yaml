@@ -117,6 +117,20 @@ repos:
         pass_filenames: false
         files: ^(tools/(test-)?wave0-scan\.sh|tools/check-bidi\.sh|\.pre-commit-config\.yaml)$
 
+      # The bound-runner label contract. A runs-on that carries a
+      # `bind-` token beside a pool label (`vm`, an image, a size) is
+      # refused by the conductor, so the job queues with no runner for a
+      # day instead of failing -- the breakage is silent, and nothing
+      # else in the tree reports it. CI runs this as a job too.
+      - id: runner-labels
+        name: bound-runner label contract
+        entry: python3 -I tools/check-runner-labels.py
+        language: system
+        # It reads every workflow, not the ones in the commit: the
+        # contract is a property of the set.
+        pass_filenames: false
+        files: ^(\.github/workflows/.*\.ya?ml|tools/(test-)?check-runner-labels\.py)$
+
       # The feature parity matrix: one cell per mode in every row, and a
       # verdict the page defines at the start of every cell.
       - id: parity-matrix

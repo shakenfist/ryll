@@ -541,6 +541,40 @@ jobs:
       - name: Check source files against the baseline
         run: python3 -I tools/source-size-ratchet.py
 
+  # Enforces the bound-runner label contract: a runs-on carrying a
+  # `bind-` token carries only `self-hosted` and `bound-*` beside it.
+  # Breaking that contract is silent -- the conductor refuses the
+  # binding, no runner appears, and the job queues for a day rather than
+  # going red -- so this lint is the only thing that reports it. Same
+  # argument as the ratchet above for why it is a job and not only a
+  # hook. See "The Proxmox lane" in docs/ci.md.
+  runner-labels:
+    name: runner label contract
+    runs-on: [self-hosted, vm, debian-13, s]
+    timeout-minutes: 15
+    # Fork-guarded for the same reason as the checks above: it runs a
+    # script from the checkout, which a fork can edit.
+    if: >-
+      github.event_name != 'merge_group'
+      && (github.event_name != 'pull_request'
+          || github.event.pull_request.head.repo.full_name == github.repository)
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-runner-labels
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # -I for the same reason as the ratchet: tools/ stays off
+      # sys.path, so a module planted beside the script cannot shadow
+      # the standard library inside the check.
+      - name: Check the bound-runner label contract
+        run: python3 -I tools/check-runner-labels.py
+
+      # The guard's own failure mode is a parser that reads nothing and
+      # so passes everything, which is what these tests pin.
+      - name: Test the label checker
+        run: python3 -I tools/test-check-runner-labels.py
+
   # Lints the agent context (AGENTS.md and anything else an agent is
   # handed), by running the pre-commit hook rather than by invoking
   # skillsaw directly. Two reasons.

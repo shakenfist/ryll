@@ -42,6 +42,7 @@ enqueue` status check:
 | `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh` and `tools/test-fuzz-targets.sh` |
 | `bidi and zero-width` | self-hosted `s` | `tools/check-bidi.sh` |
 | `source size ratchet` | self-hosted `s` | `tools/source-size-ratchet.py`, which fails when a source file over 1,500 lines grows past its entry in `tools/source-size-baseline`, or when a new file crosses that line with no entry |
+| `runner label contract` | self-hosted `s` | `tools/check-runner-labels.py`, which fails when a `runs-on` carrying a `bind-` token carries anything but `self-hosted` and `bound-*` labels, or when a `bound-*` label appears with no token (see ["The Proxmox lane"](#the-proxmox-lane)), then `tools/test-check-runner-labels.py` |
 | `skillsaw` | self-hosted `s` | `pre-commit run skillsaw` over the agent context, then `tools/test-wave0-scan.sh` |
 
 Every job in that table except `gitleaks` is fork-guarded: a pull
@@ -57,7 +58,8 @@ every fresh runner.
 Each of those jobs runs something a fork can edit — the Makefile and
 dependencies' `build.rs` for the three build lanes, `tools/*.sh` for
 `shellcheck` and `bidi and zero-width`, `tools/source-size-ratchet.py`
-for `source size ratchet`, `.pre-commit-config.yaml` and
+for `source size ratchet`, `tools/check-runner-labels.py` for `runner
+label contract`, `.pre-commit-config.yaml` and
 `.skillsaw.yaml` (whose `custom-rules` skillsaw imports as Python) for
 `skillsaw`, and `.cargo/config.toml`, whose `[alias]` and `[build]`
 keys cargo honours, for `cargo audit` and `cargo deny`. `gitleaks` is
@@ -673,20 +675,39 @@ cloud-init as every other runner, which is why dropping `vm`
 costs this lane nothing and why the fork guard above is
 unchanged.
 
+That label set is a contract, and breaking it is silent: the
+conductor refuses a binding carrying anything else, so a future
+edit "restoring" `vm` or `l` beside the bind token produces a job
+that queues with no runner rather than a job that fails. Since
+every other lane in the repository does carry those labels, that
+is an easy edit to wave through — so it is checked rather than
+left to the comment above.
+`tools/check-runner-labels.py` reads every `runs-on` in
+`.github/workflows/` and fails when a list carrying a `bind-`
+token carries anything but `self-hosted` and `bound-*` labels, or
+when a `bound-*` label appears with no token to claim it. It runs
+as a pre-commit hook and as the `runner label contract` job in
+`ci.yml`, and `tools/test-check-runner-labels.py` covers the
+`runs-on` shapes it has to parse — including the case of parsing
+nothing at all, which would otherwise pass every rule.
+
 Binding trades the 403 for a dependency on the conductor, and
 the shape of that failure is worth knowing because it is quieter
 than the one it replaces. A bound job whose runner never appears
-does not go red: it sits queued, because `timeout-minutes`
-bounds execution once a runner picks the job up and not the wait
-beforehand, so the check stays pending for about a day and is
-then cancelled. Read a **Proxmox functional** check that sits
-pending with no runner as a binding that was never satisfied
-rather than as a GitHub outage, and look in that order: that the
-run's `bind-` token appears as a registered runner label on the
-repository, then the conductor's claim log. A run cut short by
-`cancel-in-progress` is cheaper than it looks, on the other
-hand — its runner is surplus for a token no job will ever claim,
-and is reaped like any other idle runner.
+does not go red promptly: it sits queued, because
+`timeout-minutes` bounds execution once a runner picks the job
+up and not the wait beforehand, so the check stays pending for
+about a day before GitHub's own job-queue limit ends it. Do not
+plan around *how* it ends — see ["The 24-hour queue
+limit"](#the-24-hour-queue-limit) — because the useful signal
+arrives long before that: read a **Proxmox functional** check
+that sits pending with no runner as a binding that was never
+satisfied rather than as a GitHub outage, and look in that
+order: that the run's `bind-` token appears as a registered
+runner label on the repository, then the conductor's claim log.
+A run cut short by `cancel-in-progress` is cheaper than it looks,
+on the other hand — its runner is surplus for a token no job will
+ever claim, and is reaped like any other idle runner.
 
 Any future ryll lane that creates a Shaken Fist instance wants
 the same treatment. The claim machinery, the label contract and
@@ -1160,10 +1181,12 @@ members of a group as well as running ones. Night N would be
 cancelled by night N+1; the report job skips `cancelled`; and
 the lane goes silent every night the pool stays starved — in
 precisely the condition it was written for. Left to queue, night
-N is failed by GitHub after 24 hours and correctly files
-`--no-artifact`. The only cancellation left is a dispatch
-superseding a nightly, which is the one the report job is right
-to ignore.
+N is ended by GitHub's job-queue limit after 24 hours instead,
+which is at worst no worse: see ["The 24-hour queue
+limit"](#the-24-hour-queue-limit) for why that lane's
+`--no-artifact` filing cannot be relied on either. The only
+cancellation left is a dispatch superseding a nightly, which is
+the one the report job is right to ignore.
 
 `rdp-smoke.yml` has the same problem with a third event: it also
 runs on `pull_request`, where the general rule wants superseded runs
@@ -1182,6 +1205,45 @@ pending run per concurrency group whatever it says, so a new run on
 starved `l` pool collapse into one, and a dispatch replaces a queued
 nightly (or a nightly a queued dispatch). On other refs, dispatches
 no longer cancel each other's running jobs.
+
+### The 24-hour queue limit
+
+A job no runner picks up does not queue forever: GitHub ends it
+after about 24 hours. Two lanes here care what that ending looks
+like — the nightly fuzz lane, whose report job skips a
+`cancelled` result, and [the Proxmox lane](#the-proxmox-lane),
+whose binding can go unsatisfied — so it is worth saying plainly
+that **GitHub's own documentation gives both answers, and this
+repository has never observed which one arrives.**
+
+The usage-limits page for self-hosted runners puts it as a
+cancellation: "A job can be in the queue for 24 hours before it
+is automatically cancelled", and that page's preamble says the
+expected behaviour at any limit is a cancellation. The
+self-hosted runners reference page puts the same bound as a
+failure: "If the job remains queued for more than 24 hours, the
+job will fail". The distinction is not pedantry — a `failure`
+reaches a `needs:`-gated reporting job that skips `cancelled`,
+and a `cancellation` does not.
+
+So do not write a lane that depends on the difference, and do
+not read either sentence as settled. Concretely:
+
+- The fuzz lane's `cancel-in-progress` expression is still the
+  right choice, because being cancelled by the *next nightly* is
+  strictly worse than reaching the queue limit — it happens
+  within a day instead of after one, every night the pool stays
+  starved. But its `--no-artifact` filing on a starved night is
+  contingent on the limit arriving as `failure`, not guaranteed;
+  that is tracked as
+  [#867](https://github.com/shakenfist/ryll/issues/867).
+- The Proxmox lane's triage guidance deliberately keys off the
+  *pending* check with no runner, which is visible for the whole
+  24 hours and means the same thing either way.
+
+Settling it needs an observation, not another reading of the
+docs: register a job against a token no runner advertises, leave
+it, and record the `conclusion` it ends with.
 
 ## Build network isolation
 
