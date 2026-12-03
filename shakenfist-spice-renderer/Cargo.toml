@@ -173,17 +173,19 @@ tokio = { version = "1", features = ["test-util"] }
 # `rtc` is the sans-io core `webrtc` is built on, and
 # `rtc::rtp::codec::h264::H264Payloader` is the payloader
 # `shakenfist-spice-webrtc`'s bridge feeds every encoded frame
-# through. The version matches the one that crate declares, because
-# testing a payloader the shipping path does not use is what made this
-# test worthless before (#797): it was on the standalone `rtp` crate,
-# which `webrtc` re-exported as `webrtc::rtp` up to 0.17 and dropped in
-# 0.20, so the test went on exercising a dead upstream line while the
-# bridge moved to `rtc`.
+# through. Testing a payloader the shipping path does not use is what
+# made this test worthless before (#797): it was on the standalone
+# `rtp` crate, which `webrtc` re-exported as `webrtc::rtp` up to 0.17
+# and dropped in 0.20, so the test went on exercising a dead upstream
+# line while the bridge moved to `rtc`. Taking the version from the
+# workspace rather than repeating it here is what keeps this the same
+# payloader the bridge uses: there is one floor to bump, not two that
+# have to be remembered together.
 #
 # A dev-dependency, so no consumer of this crate builds it, and it adds
 # an edge rather than a crate: `shakenfist-spice-webrtc` already pulls
 # the same version.
-rtc = "0.21.0"
+rtc.workspace = true
 
 # Both drive the H.264 encoder, so they only build with `encoder`.
 # The other integration tests are discovered as usual.

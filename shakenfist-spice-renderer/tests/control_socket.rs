@@ -2336,9 +2336,13 @@ async fn two_monitor_mirror() -> Arc<tokio::sync::Mutex<SurfaceMirror>> {
 /// and `status` reports each with the channel it belongs to.
 ///
 /// `docs/multi-mode-parity.md` said for a long time that headless
-/// never creates surfaces. It does, and this is the end-to-end
-/// check the row's correction was left waiting on: the production
-/// `SessionStatus` provider, over a mirror driven by channel events.
+/// never creates surfaces. It does, and this checks the half of
+/// that row the control socket owns: the production `SessionStatus`
+/// provider, over a mirror driven by channel events. The mirror is
+/// synthesised here, so the other half -- that `--monitors N`
+/// reaches a real session and the guest answers with a channel per
+/// monitor -- still wants a multi-monitor guest and stays on
+/// ryll#549.
 #[tokio::test]
 async fn status_lists_every_monitors_surface() {
     let mirror = two_monitor_mirror().await;
@@ -2380,7 +2384,7 @@ async fn status_lists_every_monitors_surface() {
 
 /// Every monitor `status` lists can be screenshotted.
 ///
-/// This is the gap the end-to-end check found. Each monitor is
+/// This is the gap the check above found. Each monitor is
 /// surface 0 of its own display channel, and before v1.8 the
 /// `screenshot` verb built its key from the *primary's* channel and
 /// whatever `surface_id` was asked for -- so the second monitor,

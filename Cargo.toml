@@ -10,6 +10,18 @@ members = [
     "shakenfist-spice-webrtc",
 ]
 
+# Declared once for the workspace because two crates must agree on
+# it, and nothing else would notice if they stopped. `rtc` is the
+# sans-io core `webrtc` is built on; `shakenfist-spice-webrtc` uses
+# its H.264 payloader on every encoded frame, and
+# `shakenfist-spice-renderer`'s smoke test feeds that same payloader
+# the encoder's NAL output. A floor bumped in one manifest and not
+# the other would put the test back on a payloader version the
+# bridge no longer uses, which is exactly what made it worthless
+# before (#797).
+[workspace.dependencies]
+rtc = "0.21.0"
+
 [workspace.lints.clippy]
 unwrap_used = "warn"
 too_many_lines = "warn"

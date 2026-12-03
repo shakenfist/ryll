@@ -191,6 +191,12 @@ impl WebdavChannel {
         // it cannot build as a `WebdavError` event rather than an
         // error, which is what this block did too.
         if let Some(dir) = self.shared_dir.clone() {
+            // Logged here rather than left to `handle_command`,
+            // which cannot tell the two provenances apart: a session
+            // log or a bug report has to show whether a share came
+            // from `--share-dir` or from the operator choosing a
+            // folder in the GUI.
+            info!("webdav: sharing the --share-dir directory on startup");
             self.handle_command(WebdavCommand::ShareDirectory {
                 path: dir.path,
                 read_only: dir.read_only,
@@ -782,23 +788,29 @@ mod tests {
     /// A channel sharing `dir`, with the peer end of its socket and
     /// the command sender the GUI would hold.
     ///
-    /// Sharing goes through `auto_share_dir`, the path `--share-dir`
-    /// takes, rather than through a `ShareDirectory` command, because
-    /// `run_loop` is what acts on that field and these tests drive
-    /// the handlers directly. `stop_sharing_tears_down_a_live_client`
-    /// covers the command path.
+    /// A convenience over `channel_with_share`, which establishes the
+    /// share and documents which production path it takes.
     async fn channel_sharing(
         dir: &std::path::Path,
         read_only: bool,
     ) -> (WebdavChannel, TestChannelPeers, mpsc::Sender<WebdavCommand>) {
-        let (channel, peers, tx) = channel_with_share(Some(ShareDirConfig {
+        channel_with_share(Some(ShareDirConfig {
             path: dir.to_path_buf(),
             read_only,
         }))
-        .await;
-        (channel, peers, tx)
+        .await
     }
 
+    /// A channel with `share` as its `--share-dir` configuration, if
+    /// any, already serving.
+    ///
+    /// The share is established through the production
+    /// `ShareDirectory` command -- the same one `run_loop` issues for
+    /// `--share-dir` on startup, and the one the GUI sends when the
+    /// operator shares a folder -- so both provenances are covered by
+    /// every test that shares a directory here. Setting
+    /// `channel.server` directly instead would be a copy of the code
+    /// under test; see the comment on the call below.
     async fn channel_with_share(
         share: Option<ShareDirConfig>,
     ) -> (WebdavChannel, TestChannelPeers, mpsc::Sender<WebdavCommand>) {
@@ -911,17 +923,44 @@ mod tests {
             .expect("a response should arrive inside the timeout");
     }
 
-    /// Every mux frame the channel wrote to its socket, in order.
+    /// Every mux frame the channel wrote to its socket, up to and
+    /// including the close frame of each of `closes` clients.
+    ///
+    /// The close frame rather than a frame count, because the count
+    /// is not ours to predict: hyper decides how many writes a
+    /// response takes, so headers and body may reach the socket as
+    /// one frame or as several. Callers have already run
+    /// `pump_until_clients_finish`, so every close frame is on the
+    /// wire before the first read here. Use `mux_frames_sent` for a
+    /// client that stays open and so sends none.
+    async fn mux_frames_until_close(peers: &mut TestChannelPeers, closes: usize) -> Vec<MuxFrame> {
+        read_mux_frames(peers, |frames| {
+            frames.iter().filter(|f| f.data.is_empty()).count() >= closes
+        })
+        .await
+    }
+
+    /// The first `expected` mux frames, for a keep-alive client that
+    /// sends no close frame to stop at.
+    async fn mux_frames_sent(peers: &mut TestChannelPeers, expected: usize) -> Vec<MuxFrame> {
+        read_mux_frames(peers, |frames| frames.len() >= expected).await
+    }
+
+    /// Read SPICE messages off the peer socket until `done` is
+    /// satisfied, returning the mux frames they carried.
     ///
     /// Reads whole SPICE messages, asserts each is a
     /// `SPICEVMC_DATA`, and demuxes their bodies -- so the framing
     /// the guest has to parse is what the assertions see, rather than
     /// the channel's internal calls.
-    async fn mux_frames_sent(peers: &mut TestChannelPeers, expected: usize) -> Vec<MuxFrame> {
+    async fn read_mux_frames(
+        peers: &mut TestChannelPeers,
+        done: impl Fn(&[MuxFrame]) -> bool,
+    ) -> Vec<MuxFrame> {
         let read = async {
             let mut demuxer = MuxDemuxer::new();
-            let mut frames = Vec::new();
-            while frames.len() < expected {
+            let mut frames: Vec<MuxFrame> = Vec::new();
+            while !done(&frames) {
                 let mut header = [0u8; MessageHeader::SIZE];
                 peers
                     .peer
@@ -1007,10 +1046,9 @@ mod tests {
 
         pump_until_client_finishes(&mut channel, 7).await;
 
-        // At least the response and the close frame. The response may
-        // arrive in more than one read, so ask for two and take what
-        // the demuxer gives.
-        let frames = mux_frames_sent(&mut peers, 2).await;
+        // The response, in however many frames hyper wrote it, and
+        // then the close frame.
+        let frames = mux_frames_until_close(&mut peers, 1).await;
         let close = frames.last().expect("there is at least one frame");
         assert!(
             close.data.is_empty(),
@@ -1056,7 +1094,7 @@ mod tests {
         .await;
         pump_until_client_finishes(&mut channel, 1).await;
 
-        let frames = mux_frames_sent(&mut peers, 2).await;
+        let frames = mux_frames_until_close(&mut peers, 1).await;
         let body = http_response(&frames, 1);
         assert!(
             body.starts_with("HTTP/1.1 207"),
@@ -1092,7 +1130,7 @@ mod tests {
         .await;
         pump_until_client_finishes(&mut channel, 2).await;
 
-        let frames = mux_frames_sent(&mut peers, 2).await;
+        let frames = mux_frames_until_close(&mut peers, 1).await;
         let body = http_response(&frames, 2);
         let status = body.lines().next().unwrap_or("").to_string();
         assert!(
@@ -1244,7 +1282,7 @@ mod tests {
 
         pump_until_client_finishes(&mut channel, 8).await;
 
-        let frames = mux_frames_sent(&mut peers, 2).await;
+        let frames = mux_frames_until_close(&mut peers, 1).await;
         let body = http_response(&frames, 8);
         assert!(
             body.starts_with("HTTP/1.1 200") && body.ends_with("halves"),
@@ -1289,8 +1327,9 @@ mod tests {
 
         pump_until_clients_finish(&mut channel, &[10, 11]).await;
 
-        // Four frames at least: a response and a close for each.
-        let frames = mux_frames_sent(&mut peers, 4).await;
+        // One close frame per client, so both responses are complete
+        // by the time the second arrives.
+        let frames = mux_frames_until_close(&mut peers, 2).await;
         let mut alpha = Vec::new();
         let mut bravo = Vec::new();
         for frame in &frames {
@@ -1414,7 +1453,7 @@ mod tests {
         );
 
         pump_until_client_finishes(&mut channel, 13).await;
-        let frames = mux_frames_sent(&mut peers, 2).await;
+        let frames = mux_frames_until_close(&mut peers, 1).await;
         let body = http_response(&frames, 13);
         assert!(
             body.starts_with("HTTP/1.1 200") && body.ends_with("squeezed"),
@@ -1426,10 +1465,13 @@ mod tests {
     /// The GUI's "share this directory" command starts serving it.
     ///
     /// `ShareDirectory` is the path every interactive share takes,
-    /// and the tests above use the `--share-dir` field instead, so
-    /// the command's own effect is pinned here: a server appears, the
-    /// directory is remembered, the GUI is told, and a request that
-    /// would have been dropped a moment earlier is now served.
+    /// and the tests above issue it on a channel that already holds
+    /// a `--share-dir` configuration. Here it arrives on a channel
+    /// that was sharing nothing, which is what the GUI does, and the
+    /// command's own effects are pinned individually: a server
+    /// appears, the directory is remembered, the GUI is told, and a
+    /// request that would have been dropped a moment earlier is now
+    /// served.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn the_share_directory_command_starts_serving() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1468,7 +1510,7 @@ mod tests {
         )
         .await;
         pump_until_client_finishes(&mut channel, 14).await;
-        let frames = mux_frames_sent(&mut peers, 2).await;
+        let frames = mux_frames_until_close(&mut peers, 1).await;
         assert!(
             http_response(&frames, 14).ends_with("later"),
             "the newly shared directory should serve its files"

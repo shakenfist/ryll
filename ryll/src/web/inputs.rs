@@ -516,9 +516,8 @@ mod tests {
     /// browser, so it is whatever the page put there: `serde_json`
     /// accepts a float outside 0..=1, and a tampered or buggy client
     /// can send one. The result indexes the guest's surface, so the
-    /// property worth pinning is that the pair is always in range --
-    /// the clamp before the multiply and the saturating cast after
-    /// the round are both load-bearing, and neither was tested.
+    /// property worth pinning is that the pair is always in range,
+    /// whatever float arrives -- which nothing tested.
     ///
     /// NaN is the case that needs stating: `f32::clamp` returns NaN
     /// for a NaN input, the multiply and `round` keep it, and `as

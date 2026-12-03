@@ -1448,7 +1448,7 @@ Additional error codes may be added in future **minor** version bumps.
 Clients should treat any unrecognised `code` value as a generic error
 (print the `message` and fail the operation) rather than treating it as
 `internal_error`. This ensures forward compatibility when a client
-compiled against v1.0 connects to a v1.7 server that has added new
+compiled against v1.0 connects to a v1.8 server that has added new
 domain-specific codes.
 
 ---
@@ -1456,7 +1456,7 @@ domain-specific codes.
 ## Versioning
 
 The protocol version is a dotted `major.minor` string. The current
-version is **1.7**.
+version is **1.8**.
 
 Rules:
 
@@ -1506,10 +1506,12 @@ socket to `--web` mode and corrected `send_key`'s extended-scancode
 encoding. Version 1.3 added the clipboard and `resize` verbs and the
 `clipboard_changed` event. Version 1.4 added the `stats` verb. Version
 1.5 added the `input_rtt` event. Version 1.6 added the `stats`
-result's `playback` object. Version 1.7 (the current version) added
-the `stats` result's `frames_dropped_empty_dest` stream counter and
-the `paste_not_enabled` error code; see the version history at the top
-of this document.
+result's `playback` object. Version 1.7 added the `stats` result's
+`frames_dropped_empty_dest` stream counter and the
+`paste_not_enabled` error code. Version 1.8 (the current version)
+added `channel_id` to `screenshot`'s params, so a monitor other than
+the primary can be captured; see the version history at the top of
+this document.
 
 ---
 
@@ -1546,7 +1548,7 @@ Key observations from this transcript:
 
 - The `hello` handshake always comes first and its response lists the
   full verb and event catalogue. Note the minor-version interop at
-  work: the client requested `"1.0"` and the v1.7 server accepted it,
+  work: the client requested `"1.0"` and the v1.8 server accepted it,
   responding with the version *it* speaks and advertising verbs and
   events this v1.0 client simply never uses.
 - `status` gives a snapshot of the session state at that instant. The
