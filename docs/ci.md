@@ -42,7 +42,7 @@ enqueue` status check:
 | `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh` and `tools/test-fuzz-targets.sh` |
 | `bidi and zero-width` | self-hosted `s` | `tools/check-bidi.sh` |
 | `source size ratchet` | self-hosted `s` | `tools/source-size-ratchet.py`, which fails when a source file over 1,500 lines grows past its entry in `tools/source-size-baseline`, or when a new file crosses that line with no entry |
-| `runner label contract` | self-hosted `s` | `tools/check-runner-labels.py`, which fails when a `runs-on` carrying a `bind-` token carries anything but `self-hosted` and `bound-*` labels, or when a `bound-*` label appears with no token (see ["The Proxmox lane"](#the-proxmox-lane)), then `tools/test-check-runner-labels.py` |
+| `runner label contract` | self-hosted `s` | `tools/check-runner-labels.py`, which fails when a `runs-on` carrying a `bind-` token carries anything but `self-hosted` and `bound-*` labels, when a `bound-*` label appears with no token, when a `bind-` token is not per-run, or when it cannot read a `runs-on` at all (see ["The Proxmox lane"](#the-proxmox-lane)), then `tools/test-check-runner-labels.py` |
 | `skillsaw` | self-hosted `s` | `pre-commit run skillsaw` over the agent context, then `tools/test-wave0-scan.sh` |
 
 Every job in that table except `gitleaks` is fork-guarded: a pull
@@ -669,7 +669,13 @@ labels GitHub adds to every self-hosted runner itself — so the
 usual `vm` label is absent, because the conductor refuses a
 binding carrying any other label and a runner advertising `vm`
 could be taken by any unbound job asking for a subset of its
-labels. It is still a conductor-provisioned virtual machine,
+labels. `linux` and `x64` being advertised does not make them
+writable in `runs-on`: the conductor reads the label set the job
+*requests*, and refuses a binding that requests anything beyond
+`self-hosted`, `bound-*` and the token — which is why the lint
+below allows only those three, `linux` and `x64` included.
+
+It is still a conductor-provisioned virtual machine,
 with `/srv/github/id_ci` and `~/.shakenfist` written by the same
 cloud-init as every other runner, which is why dropping `vm`
 costs this lane nothing and why the fork guard above is
@@ -684,12 +690,29 @@ is an easy edit to wave through — so it is checked rather than
 left to the comment above.
 `tools/check-runner-labels.py` reads every `runs-on` in
 `.github/workflows/` and fails when a list carrying a `bind-`
-token carries anything but `self-hosted` and `bound-*` labels, or
-when a `bound-*` label appears with no token to claim it. It runs
-as a pre-commit hook and as the `runner label contract` job in
-`ci.yml`, and `tools/test-check-runner-labels.py` covers the
-`runs-on` shapes it has to parse — including the case of parsing
-nothing at all, which would otherwise pass every rule.
+token carries anything but `self-hosted` and `bound-*` labels,
+when a `bound-*` label appears with no token to claim it, or when
+a `bind-` token does not interpolate both `github.run_id` and
+`github.run_attempt` — a token that is the same on every run is
+shared between runs, which is the sharing binding exists to
+prevent. It runs as a pre-commit hook and as the `runner label
+contract` job in `ci.yml`, which `Can enqueue` and the automated
+reviewer both depend on, so breaking the contract blocks the pull
+request rather than only colouring a check red.
+
+Because the whole point is to remove a silent pass, a `runs-on`
+the checker cannot read as a list of labels — the
+`{group:, labels:}` mapping form, an unterminated flow sequence,
+a `runs-on:` with nothing under it — is a violation rather than a
+block it skips. Only a single `${{ }}` expression, which names no
+labels to check, is skipped. Two sentinels cover the parser
+breaking wholesale: a scan that reads labels from no `runs-on` at
+all fails, and so does one that finds no `bind-` token anywhere,
+since the flow-style lanes alone would keep the first count
+healthy while the one block-style bound lane went unread.
+`tools/test-check-runner-labels.py` covers each of those shapes
+and pins the real bound lane's parse, because an exit code of
+zero is also what a parser that never saw that lane returns.
 
 Binding trades the 403 for a dependency on the conductor, and
 the shape of that failure is worth knowing because it is quieter
@@ -851,6 +874,12 @@ why `Can merge` being skipped does not block a pull request, and
     There is one deliberate exception: the mermaid lint lane,
     which is path-filtered and so cannot be required. See [the
     mermaid lint lane](#the-mermaid-lint-lane).
+
+    Nothing checks this: a job added to no gate's `needs` list
+    looks exactly like a job that passes. The `runner label
+    contract` job was added that way and caught in review, not by
+    CI. A lint over `ci.yml` would make it derivable; tracked as
+    [shakenfist/ryll#868](https://github.com/shakenfist/ryll/issues/868).
 
 ## The life of a pull request
 

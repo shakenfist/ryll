@@ -552,6 +552,10 @@ jobs:
     name: runner label contract
     runs-on: [self-hosted, vm, debian-13, s]
     timeout-minutes: 15
+    # It only reads files from the checkout, so it needs none of the
+    # workflow-level write scopes.
+    permissions:
+      contents: read
     # Fork-guarded for the same reason as the checks above: it runs a
     # script from the checkout, which a fork can edit.
     if: >-
@@ -826,6 +830,7 @@ jobs:
       - shellcheck
       - bidi-check
       - source-size-ratchet
+      - runner-labels
       - skillsaw
     # A cross-repository reusable workflow cannot grant itself more
     # token scope than its caller has, so the permissions go here.
@@ -865,6 +870,7 @@ jobs:
       - shellcheck
       - bidi-check
       - source-size-ratchet
+      - runner-labels
       - skillsaw
     if: always() && github.event_name != 'merge_group'
     permissions:
