@@ -25,10 +25,11 @@
 # are what decide what `make` and CI would run, and they have to be read
 # by eye before either. It then runs the scanners and summarises.
 #
-# Needs git, GNU grep (for -P) and xargs (for -r), pre-commit, and
-# network access the first time pre-commit builds the gitleaks and
-# skillsaw environments; it checks for the tools before scanning, so a
-# missing one is a usage error rather than a finding. That means a Linux
+# Needs git, GNU grep (for -P) and xargs (for -r), pre-commit, python3
+# with PyYAML (for the fork-guard check), and network access the first
+# time pre-commit builds the gitleaks and skillsaw environments; it
+# checks for the tools before scanning, so a missing one is a usage
+# error rather than a finding. That means a Linux
 # host or the devcontainer. tools/test-wave0-scan.sh pins its
 # behaviour, and CI's skillsaw job runs that test.
 #
@@ -50,6 +51,12 @@ die() {
 [ $# -eq 1 ] || die "usage: wave0-scan.sh REF"
 command -v git >/dev/null || die "git is not installed"
 command -v pre-commit >/dev/null || die "pre-commit is not installed"
+# The fork-guard check is python3 reading YAML. Without these it exits
+# non-zero, which check() would report as a finding on a clean branch --
+# and this script's output is what gates approving a fork's CI, so a
+# false finding here is worse than a usage error.
+command -v python3 >/dev/null || die "python3 is not installed"
+python3 -I -c 'import yaml' 2>/dev/null || die "PyYAML is not installed (Debian: python3-yaml)"
 printf 'x\n' | grep -qP 'x' 2>/dev/null || die "grep does not support -P; GNU grep is needed"
 xargs -r true </dev/null 2>/dev/null || die "xargs does not support -r; GNU xargs is needed"
 

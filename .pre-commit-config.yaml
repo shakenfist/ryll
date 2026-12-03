@@ -140,7 +140,10 @@ repos:
         entry: python3 -I tools/check-fork-guards.py
         language: system
         pass_filenames: false
-        files: ^(\.github/workflows/|tools/check-fork-guards\.py$)
+        # .github/actionlint.yaml as well as the workflows: the checker
+        # fails when actionlint knows a runner label its own
+        # SELF_HOSTED_LABELS does not, so adding one there has to run it.
+        files: ^(\.github/workflows/|\.github/actionlint\.yaml$|tools/check-fork-guards\.py$)
 
       # And the checker itself, whose failure mode is the same silence
       # one step further out: a checker that resolves no runs-on, reads

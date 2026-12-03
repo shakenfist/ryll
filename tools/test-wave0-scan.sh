@@ -45,7 +45,13 @@ echo 'fn main() {}' > "$REPO/main.rs"
 # One guarded self-hosted job, so the fork-guard check has something to
 # verify. Without it the checker reports that it verified nothing, which
 # is a finding in its own right -- see tools/test-check-fork-guards.sh.
-cat > "$REPO/.github/workflows/ci.yml" <<'WORKFLOW'
+#
+# Deliberately not called ci.yml: the checker reports an ALLOWED entry
+# that matches no job as a finding, and it decides this tree is one the
+# allowlist describes by whether any of ALLOWED's workflow file names is
+# in it. A scratch repository is not this repository, so it must not
+# borrow their names.
+cat > "$REPO/.github/workflows/smoke-tier.yml" <<'WORKFLOW'
 name: CI
 on:
   pull_request:
@@ -296,7 +302,7 @@ expect "a merge-only prompt-injection shape is found" 1 "Prompt-injection shapes
 # this check lives in a fork-guarded job, so on a fork pull request it
 # does not run; this scan is where that case is caught.
 new_branch drop-guard
-cat > "$REPO/.github/workflows/ci.yml" <<'WORKFLOW'
+cat > "$REPO/.github/workflows/smoke-tier.yml" <<'WORKFLOW'
 name: CI
 on:
   pull_request:
@@ -312,7 +318,7 @@ expect "a dropped fork guard is found" 1 "Fork guards on self-hosted jobs: FINDI
 
 # --- And a branch that adds a new self-hosted job without one.
 new_branch add-unguarded-job
-cat >> "$REPO/.github/workflows/ci.yml" <<'WORKFLOW'
+cat >> "$REPO/.github/workflows/smoke-tier.yml" <<'WORKFLOW'
   smoke:
     runs-on: [self-hosted, vm, debian-13, s]
     steps:
@@ -325,7 +331,7 @@ expect "a new unguarded self-hosted job is found" 1 "job smoke"
 # --- The contributor's own copy of the checker is not the one that
 # runs: a branch that allowlists its unguarded job is still a finding.
 new_branch allowlist-itself
-cat >> "$REPO/.github/workflows/ci.yml" <<'WORKFLOW'
+cat >> "$REPO/.github/workflows/smoke-tier.yml" <<'WORKFLOW'
   smoke:
     runs-on: [self-hosted, vm, debian-13, s]
     steps:
@@ -338,7 +344,7 @@ text = open(path).read()
 marker = 'ALLOWED = {'
 assert marker in text
 open(path, 'w').write(
-    text.replace(marker, marker + "\n    ('ci.yml', 'smoke'): 'trust me',", 1))
+    text.replace(marker, marker + "\n    ('smoke-tier.yml', 'smoke'): 'trust me',", 1))
 PATCH
 commit
 scan allowlist-itself

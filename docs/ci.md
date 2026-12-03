@@ -118,18 +118,52 @@ merge-attributed fingerprint gitleaks printed to `develop`'s
 
 `Check paths` and the three gates are unguarded too, because they run
 nothing from the tree: `Check paths` checks out only on `merge_group`,
-and reads a pull request's changed files from the API.
+and reads a pull request's changed files from the API. `Automated
+reviewer` is unguarded here for a different reason: it is a
+cross-repository `uses:` call, and the guard lives on the `review` job
+in shakenfist/actions' `pr-auto-review.yml`, which is a stronger place
+for it — a pull request to this repository cannot edit that file.
 
 `tools/check-fork-guards.py` is what keeps that list honest. It walks
-`.github/workflows/*.yml` and fails if any job that a pull request can
-start on a `self-hosted` runner does not carry the guard, unless the
-job is in the script's `ALLOWED` table — which holds exactly the five
-jobs named above, each with the reason it needs none. It also refuses
-a `pull_request_target` trigger outright, because the guard's own
-`github.event_name != 'pull_request'` arm is true for that event and
-would permit it, and it fails on a `runs-on` it cannot resolve rather
-than assuming such a job is GitHub-hosted. Adding a job to `ALLOWED`
-is a security decision and reads like one in a diff.
+`.github/workflows/*.yml` and `*.yaml` and fails if any job that a
+pull request can start on a self-hosted runner does not carry the
+guard, unless the job is in the script's `ALLOWED` table — seven entries
+across six job names: `gitleaks`, `can_see_status`, `can_enqueue`,
+`can_merge` and `automated_reviewer` in `ci.yml`, plus `check_paths`
+in both `ci.yml` and `codeql-analysis.yml`, each with the reason it
+needs none. Adding a job to `ALLOWED` is a security decision and reads
+like one in a diff; a *stale* entry is a finding too, because an
+allowlist nobody is forced to prune stops reading like a decision at
+all.
+
+It refuses a `pull_request_target` trigger outright, because the
+guard's own `github.event_name != 'pull_request'` arm is true for that
+event and would permit it, and it fails rather than assuming a job is
+GitHub-hosted whenever it cannot tell: a `runs-on` built from an
+expression it cannot evaluate, a `runs-on: {group: ...}` with no
+labels (a runner group's membership is not in this repository), a
+`uses:` naming a local workflow that is not in the tree, or a
+cross-repository `uses:` with neither the guard nor an `ALLOWED`
+entry. "Self-hosted" is decided by the fleet's whole label set —
+`vm`, `static`, `debian-13`, `debian-13-docker`, `claude-code` and the
+`xs`–`xl` sizes — not by the literal `self-hosted` label, because
+GitHub matches a runner on any subset of its labels and
+`runs-on: [vm, debian-13, s]` reaches the pool without naming it. That
+list is kept in the script rather than read from
+`.github/actionlint.yaml`, since a pull request can edit that file and
+`tools/wave0-scan.sh` runs the base branch's checker against the pull
+request's tree; the check fails when actionlint knows a label the
+script does not, so the two cannot drift apart quietly.
+
+Its scope is workflows triggered by `pull_request`, plus local
+`workflow_call` workflows, since a `pull_request` workflow can call
+one. It does **not** cover the `issue_comment` lanes: `pr-re-review.yml`
+checks out `refs/pull/N/merge` on `[self-hosted, claude-code]` and
+`pr-retest.yml` on `[self-hosted, static]`, both gated by
+`shakenfist/actions/pr-bot-trigger`'s `authorized` and `same-repo`
+outputs rather than by this guard. Nothing checks that gating, so it
+is the second load-bearing control in this document with no red light
+behind it, after the fork-PR approval policy below.
 
 Without it the guard's failure mode is silence: a new self-hosted job
 added without one, or one copy dropped in a merge resolution, runs a
@@ -167,8 +201,10 @@ either. An automated check needs a credential with
 installation token: a decision about a new standing credential on the
 fleet, not a workflow edit, and it is not made here.
 
-So this is a by-hand check, and it is the one load-bearing control in
-this document with no red light behind it. Run it after any change to
+So this is a by-hand check, and it is one of the two load-bearing
+controls in this document with no red light behind it — the other
+being `pr-bot-trigger`'s `same-repo` gating of the `issue_comment`
+lanes, named above. Run it after any change to
 the repository's Actions settings. It should print
 `all_external_contributors`:
 

@@ -444,7 +444,13 @@ jobs:
   shellcheck:
     name: shellcheck
     runs-on: [self-hosted, vm, debian-13, s]
-    timeout-minutes: 15
+    # 25 rather than the 15 the other cheap jobs use: the actionlint
+    # hook below has pre-commit download a Go toolchain and build the
+    # pinned release from source, on fresh cloud-init runners with no
+    # warm pre-commit cache, and that lands on top of shellcheck and
+    # six smoke tests. A slow bootstrap would otherwise surface as a
+    # timeout attributed to "shellcheck".
+    timeout-minutes: 25
     needs: [check_paths]
     if: >-
       github.event_name != 'merge_group'
@@ -641,6 +647,15 @@ jobs:
       cancel-in-progress: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # tools/test-wave0-scan.sh below drives the fork-guard check,
+      # which is python3 reading YAML, and wave0-scan.sh refuses to run
+      # without PyYAML rather than reporting a false finding. Same
+      # image and same reasoning as the shellcheck job above: the
+      # debian-13 image is not assumed to carry tooling, and installing
+      # it costs nothing if it is already there.
+      - name: Install PyYAML
+        run: sudo apt-get update && sudo apt-get install -y python3-yaml
 
       # Into a venv, not the system python: the runners enforce PEP
       # 668, so a bare `pip install` is refused with "error:

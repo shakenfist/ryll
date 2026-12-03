@@ -23,6 +23,25 @@ that removes a guard, and what stops that is GitHub's fork workflow
 approval plus the reviewer reading .github/ first (tools/wave0-scan.sh
 runs this script from the base branch's copy for exactly that reading).
 
+Scope: workflows triggered by `pull_request`, and local workflows
+triggered by `workflow_call`, because a `pull_request` workflow can call
+one. It does not cover the `issue_comment` lanes, pr-re-review.yml and
+pr-retest.yml, which also check out a pull request's merge ref on a
+self-hosted runner. Those are gated by
+shakenfist/actions/pr-bot-trigger's `authorized` and `same-repo`
+outputs instead of by this guard, and nothing here checks that: it is
+the second control in docs/ci.md with no red light behind it, after the
+fork-PR approval policy.
+
+Two limits on the guard match itself, both deliberate. It is a
+substring test on the whitespace-normalised `if:`, in either operand
+order, so an `if:` that ORs the guard with something permissive
+(`... || github.actor == 'someone'`) still passes -- a bypass that
+needs write access and a deliberately odd expression, which is a far
+higher bar than the silence this closes. And the expression is read
+statically, so a guard built by an expression this cannot evaluate
+reads as absent, which is the safe direction.
+
 Run with `python3 -I` so that a module planted beside it in tools/ cannot
 shadow the standard library or PyYAML from inside the check.
 """
@@ -43,12 +62,43 @@ except ImportError:  # pragma: no cover - environment, not logic
     )
 
 GUARD = 'github.event.pull_request.head.repo.full_name == github.repository'
+# The same comparison written the other way round. Accepting both means
+# a contributor who writes the operands in the order that reads better
+# to them gets a passing check rather than a failure they have to guess
+# at; `==` is symmetric, so nothing is loosened.
+GUARD_REVERSED = 'github.repository == github.event.pull_request.head.repo.full_name'
+
+# Every runner label the fleet's self-hosted pool answers to. GitHub
+# does not require the `self-hosted` label in `runs-on`: a runner is
+# matched by any subset of its labels, so `runs-on: [vm, debian-13, s]`
+# reaches a self-hosted runner perfectly well and must not read as
+# GitHub-hosted. .github/actionlint.yaml carries the same list for
+# actionlint, and check_label_drift() below fails when the two disagree
+# rather than reading actionlint's copy -- a pull request can edit
+# actionlint.yaml, and tools/wave0-scan.sh runs the base branch's copy
+# of this script against the pull request's tree, so a label list taken
+# from that tree would let a fork exempt its own job by deleting a line.
+SELF_HOSTED_LABELS = frozenset({
+    'self-hosted',
+    'claude-code',
+    'debian-13',
+    'debian-13-docker',
+    'static',
+    'vm',
+    'xs',
+    's',
+    'm',
+    'l',
+    'xl',
+})
 
 # Jobs that run on a self-hosted runner on a pull request and carry no
 # guard, each with the reason it needs none. Every entry runs nothing
-# from the checkout; docs/ci.md states the same list in prose. Adding an
-# entry here is a security decision, so it wants a reviewer who reads
-# the job and not only this file.
+# from the checkout, or is guarded somewhere a pull request here cannot
+# edit; docs/ci.md states the same list in prose. Adding an entry here
+# is a security decision, so it wants a reviewer who reads the job and
+# not only this file. A stale entry is a finding too -- see
+# check_allowlist_rot().
 ALLOWED = {
     # Reads the fork's content purely as data: it installs its own
     # gitleaks and scans files without executing any of them, so it is
@@ -67,6 +117,13 @@ ALLOWED = {
     ('ci.yml', 'can_see_status'): 'jq over the needs context, no checkout',
     ('ci.yml', 'can_enqueue'): 'jq over the needs context, no checkout',
     ('ci.yml', 'can_merge'): 'jq over the needs context, no checkout',
+    # A cross-repository reusable workflow call. The guard lives in
+    # shakenfist/actions' pr-auto-review.yml, on the `review` job that
+    # actually holds the [self-hosted, claude-code] runner, which is a
+    # stronger place for it than here: a pull request to this
+    # repository cannot edit it. This script cannot read that file, so
+    # the exemption is recorded rather than resolved.
+    ('ci.yml', 'automated_reviewer'): 'guarded in shakenfist/actions pr-auto-review.yml',
 }
 
 
@@ -110,13 +167,18 @@ def runner_labels(job):
     """
     spec = job.get('runs-on')
     if spec is None:
-        # A job with no runs-on at all is a reusable-workflow call
-        # (`uses:`), which runs with the called workflow's own runners.
-        return [] if 'uses' in job else None
+        return None
     if isinstance(spec, dict):
-        # The group/labels form.
+        # The group/labels form. A runner group may hold self-hosted
+        # runners, and the group's membership is not in this
+        # repository, so `group:` with no labels to judge it by is
+        # unresolvable rather than GitHub-hosted.
         labels = spec.get('labels') or []
-        return [labels] if isinstance(labels, str) else list(labels)
+        if isinstance(labels, str):
+            labels = [labels]
+        if not labels:
+            return None
+        return list(labels)
     items = spec if isinstance(spec, list) else [spec]
     labels = []
     for item in items:
@@ -140,6 +202,85 @@ def normalise(expression):
     return ' '.join(str(expression).split())
 
 
+def is_guarded(job):
+    """Whether a job's `if:` carries the fork guard, in either operand order."""
+    expression = normalise(job.get('if', ''))
+    return GUARD in expression or GUARD_REVERSED in expression
+
+
+def local_callee(uses):
+    """The workflow file a local `uses:` names, or None if it is not local.
+
+    GitHub accepts a called workflow in this repository only as a path
+    from the repository root, written `./.github/workflows/x.yml`.
+    """
+    if not uses.startswith('./'):
+        return None
+    return os.path.basename(uses.split('@', 1)[0])
+
+
+def check_label_drift(root):
+    """Findings for runner labels actionlint knows and this script does not.
+
+    The two lists are kept separately on purpose -- see
+    SELF_HOSTED_LABELS -- so the thing that stops them drifting apart
+    has to be a check. A label actionlint has been taught about but
+    this script has not is a job this script would read as
+    GitHub-hosted, which is the silent direction.
+    """
+    path = os.path.join(root, '.github', 'actionlint.yaml')
+    if not os.path.exists(path):
+        # Not every tree this runs against has one; the fixtures in
+        # tools/test-check-fork-guards.sh do not. Nothing to compare.
+        return []
+    with open(path, encoding='utf-8') as handle:
+        config = yaml.safe_load(handle)
+    if not isinstance(config, dict):
+        return ['.github/actionlint.yaml: not a mapping, so its runner labels cannot be read']
+    labels = ((config.get('self-hosted-runner') or {}).get('labels')) or []
+    unknown = sorted(set(labels) - SELF_HOSTED_LABELS)
+    if not unknown:
+        return []
+    return [
+        f'.github/actionlint.yaml names runner label(s) {unknown} that '
+        f'SELF_HOSTED_LABELS in tools/check-fork-guards.py does not, so a '
+        f'job using one would read as GitHub-hosted; add them there too'
+    ]
+
+
+def check_allowlist_rot(matched, present):
+    """Findings for ALLOWED entries that no longer name a real exemption.
+
+    A dead entry exempts nothing, so this is hygiene rather than a
+    hole -- but an allowlist nobody is forced to prune stops reading
+    like the security decision it is, which is the same silence one
+    level out. Only enforced when at least one of the workflow files
+    ALLOWED names is in the tree: the fixture trees in
+    tools/test-check-fork-guards.sh are not this repository, and the
+    allowlist does not describe them.
+    """
+    if not {name for name, _ in ALLOWED} & present:
+        return []
+    failures = []
+    for name, job_id in sorted(ALLOWED):
+        if (name, job_id) in matched:
+            continue
+        if name not in present:
+            failures.append(
+                f'allowlist entry ({name}, {job_id}) names a workflow file '
+                f'that is not in .github/workflows; remove it from ALLOWED '
+                f'in tools/check-fork-guards.py'
+            )
+        else:
+            failures.append(
+                f'allowlist entry ({name}, {job_id}) matches no self-hosted '
+                f'job this check examined; the job was renamed, removed or '
+                f'is no longer self-hosted, so remove it from ALLOWED in '
+                f'tools/check-fork-guards.py'
+            )
+    return failures
+
+
 def main():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     paths = sorted(glob.glob(os.path.join(root, '.github', 'workflows', '*.yml')))
@@ -147,7 +288,9 @@ def main():
     if not paths:
         sys.exit('check-fork-guards: no workflow files found; refusing to pass')
 
-    failures = []
+    present = {os.path.basename(path) for path in paths}
+    failures = check_label_drift(root)
+    matched = set()
     checked = 0
     for path in paths:
         name = os.path.basename(path)
@@ -167,13 +310,54 @@ def main():
                 f'{name}: triggered by pull_request_target, which the guard '
                 f'does not cover; use pull_request'
             )
-        if 'pull_request' not in events:
+        # workflow_call as well as pull_request: a pull_request
+        # workflow may call a local reusable workflow, and the called
+        # workflow's own jobs are where its runs-on lives. Checking
+        # every workflow_call workflow in the tree means a self-hosted
+        # job moved into one is still examined, without this script
+        # having to work out which callers reach it.
+        if not events & {'pull_request', 'workflow_call'}:
             continue
 
         for job_id, job in (workflow.get('jobs') or {}).items():
             if not isinstance(job, dict):
                 failures.append(f'{name}: job {job_id} is not a mapping')
                 continue
+
+            uses = job.get('uses')
+            if uses is not None:
+                # A reusable-workflow call runs on the called
+                # workflow's runners, not on one named here.
+                callee = local_callee(str(uses))
+                if callee is not None:
+                    if callee in present:
+                        # Checked directly: it is in this tree and
+                        # workflow_call is in scope above.
+                        continue
+                    failures.append(
+                        f'{name}: job {job_id} calls {uses}, which is not in '
+                        f'.github/workflows, so this check cannot tell what '
+                        f'runners it uses'
+                    )
+                    continue
+                # A cross-repository call. The runner is in the other
+                # repository, so the only honest readings are "guarded
+                # here" or "allowlisted with the reason".
+                if (name, job_id) in ALLOWED:
+                    matched.add((name, job_id))
+                    continue
+                if is_guarded(job):
+                    checked += 1
+                    continue
+                failures.append(
+                    f'{name}: job {job_id} calls the reusable workflow {uses} '
+                    f'in another repository on a pull request, and this check '
+                    f'cannot read its runs-on. Either carry the fork guard in '
+                    f'this job\'s if:, or add it to ALLOWED in '
+                    f'tools/check-fork-guards.py naming where the guard is.'
+                )
+                continue
+
             labels = runner_labels(job)
             if labels is None:
                 failures.append(
@@ -182,11 +366,12 @@ def main():
                     f'whether the job is self-hosted'
                 )
                 continue
-            if 'self-hosted' not in labels:
+            if not SELF_HOSTED_LABELS.intersection(labels):
                 continue
             if (name, job_id) in ALLOWED:
+                matched.add((name, job_id))
                 continue
-            if GUARD in normalise(job.get('if', '')):
+            if is_guarded(job):
                 checked += 1
                 continue
             failures.append(
@@ -197,6 +382,8 @@ def main():
                 f'  or, if it runs nothing from the checkout, add it to '
                 f'ALLOWED in tools/check-fork-guards.py with the reason.'
             )
+
+    failures += check_allowlist_rot(matched, present)
 
     if not checked and not failures:
         # Every guard gone, or every job allowlisted, reads exactly like
@@ -212,8 +399,12 @@ def main():
             print(f'  - {failure}', file=sys.stderr)
         return 1
 
-    print(f'check-fork-guards: {checked} guarded self-hosted jobs, '
-          f'{len(ALLOWED)} allowlisted, clean')
+    # The matched count, not len(ALLOWED): "6 allowlisted" is true of a
+    # table whose entries resolve to nothing, and the whole point of
+    # the line is that a human can read what the check verified.
+    print(f'check-fork-guards: {checked} guarded self-hosted '
+          f'job{"" if checked == 1 else "s"}, '
+          f'{len(matched)} of {len(ALLOWED)} allowlist entries matched, clean')
     return 0
 
 

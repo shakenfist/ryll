@@ -94,7 +94,17 @@ jobs:
 EOF
 run_checker
 assert_status 0 "a guarded self-hosted job passes"
-assert_mentions "1 guarded self-hosted jobs" "it says how many it verified"
+# A substring, not the whole count-and-noun: the exact wording is the
+# line a human reads, and pinning it here made a pluralisation wart
+# load-bearing.
+assert_mentions "guarded self-hosted job" "it says how many it verified"
+assert_mentions "1 guarded" "the count is right"
+# This tree holds none of the workflow files ALLOWED names, so nothing
+# in it is exempt. Asserting the matched count here rather than the
+# table size is the only place the difference is visible: in a tree
+# that does name them, a run that passes has matched every entry,
+# because an unmatched one is a finding.
+assert_mentions "0 of " "it reports how many allowlist entries matched"
 
 # The same job with the guard removed. This is the case the whole script
 # exists for.
@@ -278,6 +288,330 @@ jobs:
 EOF
 run_checker
 assert_status 1 "the allowlist does not key on the job name alone"
+
+# GitHub matches a runner on any subset of its labels, so `self-hosted`
+# need not appear in runs-on at all. A check that looked for that
+# literal label would read this fleet's own label set as GitHub-hosted
+# and exempt the job.
+new_tree bare_labels
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: [vm, debian-13, s]
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 1 "runs-on without the self-hosted label is still self-hosted"
+assert_mentions "job lint" "the finding names the job"
+
+# The group form with no labels. A runner group's membership lives in
+# the organisation's settings, not in this tree, so it may hold
+# self-hosted runners and cannot be read as GitHub-hosted.
+new_tree runs_on_group
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on:
+      group: ryll-runners
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 1 "a runs-on group with no labels is unresolvable, not hosted"
+assert_mentions "cannot resolve" "the finding says it could not resolve it"
+
+# The group form that does carry labels is resolved from those.
+new_tree runs_on_group_labels
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on:
+      group: ryll-runners
+      labels: [vm, debian-13, s]
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 1 "a runs-on group's labels decide whether it is self-hosted"
+assert_mentions "job lint" "the finding names the job"
+
+# The guard written with its operands the other way round. `==` is
+# symmetric, so rejecting this would be a false failure a contributor
+# would have to guess at.
+new_tree guard_reversed
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    if: >-
+      github.event_name != 'pull_request'
+      || github.repository == github.event.pull_request.head.repo.full_name
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 0 "the guard is accepted in either operand order"
+
+# `on:` as a bare string and as a list. triggers() handles both, and a
+# workflow written either way is as reachable from a fork as the
+# mapping form is.
+new_tree on_string
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on: pull_request
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 1 "a string-form on: is in scope"
+assert_mentions "job lint" "the finding names the job"
+
+new_tree on_list
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on: [pull_request, push]
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 1 "a list-form on: is in scope"
+assert_mentions "job lint" "the finding names the job"
+
+# A cross-repository reusable-workflow call. The runner is named in the
+# other repository, which this check cannot read, so the permissive
+# reading -- no runs-on, therefore nothing to guard -- would exempt the
+# job silently. ci.yml's automated_reviewer is exactly this shape.
+new_tree remote_uses
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  review:
+    uses: other/repo/.github/workflows/review.yml@main
+EOF
+run_checker
+assert_status 1 "a cross-repository uses: is not silently exempt"
+assert_mentions "another repository" "the finding says why it cannot tell"
+assert_mentions "job review" "the finding names the job"
+
+new_tree remote_uses_guarded
+cat > "$TREE/.github/workflows/w.yml" <<EOF
+name: W
+on:
+  pull_request:
+jobs:
+  review:
+    uses: other/repo/.github/workflows/review.yml@main
+    if: >-
+      github.event_name != 'pull_request'
+      || ${GUARD}
+EOF
+run_checker
+assert_status 0 "a guarded cross-repository uses: passes"
+
+# A local reusable workflow. Checking every workflow_call workflow in
+# the tree is what covers this, so the caller needs no guard of its own
+# and the callee's jobs are examined on their merits.
+new_tree local_uses
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/called.yml
+EOF
+cat > "$TREE/.github/workflows/called.yml" <<EOF
+name: Called
+on:
+  workflow_call:
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    if: >-
+      github.event_name != 'pull_request'
+      || ${GUARD}
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 0 "a local reusable workflow's guarded job passes"
+
+new_tree local_uses_unguarded
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/called.yml
+EOF
+cat > "$TREE/.github/workflows/called.yml" <<'EOF'
+name: Called
+on:
+  workflow_call:
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 1 "a self-hosted job moved into a workflow_call workflow is found"
+assert_mentions "called.yml: job lint" "the finding names the called workflow's job"
+
+new_tree local_uses_missing
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/nowhere.yml
+EOF
+run_checker
+assert_status 1 "a local uses: naming no workflow in the tree fails"
+assert_mentions "cannot tell what runners" "the finding says what it could not read"
+
+# A runner label actionlint has been taught about and this script has
+# not. The two lists are kept separately on purpose -- a pull request
+# can edit actionlint.yaml, and wave0-scan.sh runs the base branch's
+# checker against the pull request's tree -- so what stops them
+# drifting has to be a finding.
+new_tree label_drift
+cat > "$TREE/.github/actionlint.yaml" <<'EOF'
+self-hosted-runner:
+  labels:
+    - vm
+    - gpu-box
+EOF
+cat > "$TREE/.github/workflows/w.yml" <<EOF
+name: W
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    if: >-
+      github.event_name != 'pull_request'
+      || ${GUARD}
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 1 "a runner label actionlint knows and the script does not fails"
+assert_mentions "gpu-box" "the finding names the label"
+assert_mentions "SELF_HOSTED_LABELS" "and says where to add it"
+
+# The allowlist resolving in full: every ALLOWED entry matched by an
+# unguarded self-hosted job of that name, plus one guarded job so the
+# "verified nothing" rule is not what is being tested. Without this the
+# ALLOWED lookup is pinned only by the real tree.
+allowlist_tree() {
+    cat > "$TREE/.github/workflows/ci.yml" <<EOF
+name: CI
+on:
+  pull_request:
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    if: >-
+      github.event_name != 'pull_request'
+      || ${GUARD}
+    steps:
+      - run: make lint
+  gitleaks:
+    runs-on: [self-hosted, vm, debian-13, s]
+    steps:
+      - run: gitleaks detect
+  can_see_status:
+    runs-on: [self-hosted, static]
+    steps:
+      - run: jq .
+  can_enqueue:
+    runs-on: [self-hosted, static]
+    steps:
+      - run: jq .
+  can_merge:
+    runs-on: [self-hosted, static]
+    steps:
+      - run: jq .
+  automated_reviewer:
+    uses: shakenfist/actions/.github/workflows/pr-auto-review.yml@main
+EOF
+    if [ "${1:-with-check-paths}" = "with-check-paths" ]; then
+        cat >> "$TREE/.github/workflows/ci.yml" <<'EOF'
+  check_paths:
+    runs-on: [self-hosted, static]
+    steps:
+      - run: true
+EOF
+    fi
+}
+
+new_tree allowlist_full
+allowlist_tree
+cat > "$TREE/.github/workflows/codeql-analysis.yml" <<'EOF'
+name: CodeQL
+on:
+  pull_request:
+jobs:
+  check_paths:
+    runs-on: [self-hosted, static]
+    steps:
+      - run: true
+EOF
+run_checker
+assert_status 0 "every allowlist entry resolving is clean"
+assert_mentions "7 of 7 allowlist entries matched" "it reports what matched, not the table size"
+
+# The same tree with ci.yml's check_paths removed. A dead entry exempts
+# nothing, so this is hygiene -- but an allowlist nobody is forced to
+# prune stops reading like the security decision it is, which is the
+# same silence one level out.
+new_tree allowlist_stale
+allowlist_tree without-check-paths
+cat > "$TREE/.github/workflows/codeql-analysis.yml" <<'EOF'
+name: CodeQL
+on:
+  pull_request:
+jobs:
+  check_paths:
+    runs-on: [self-hosted, static]
+    steps:
+      - run: true
+EOF
+run_checker
+assert_status 1 "an allowlist entry matching no job fails"
+assert_mentions "(ci.yml, check_paths) matches no self-hosted job" "the finding names the entry"
+
+# And an entry whose workflow file has gone entirely.
+new_tree allowlist_missing_file
+allowlist_tree
+run_checker
+assert_status 1 "an allowlist entry naming a missing workflow file fails"
+assert_mentions "codeql-analysis.yml" "the finding names the file"
+assert_mentions "not in .github/workflows" "and says it is not there"
 
 # And the real tree, which must be clean.
 OUT="$(cd "$REPO_ROOT" && python3 -I tools/check-fork-guards.py 2>&1)"
