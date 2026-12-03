@@ -212,10 +212,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/encoder/frame_source.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/digest.rs",
       "author": "mikal"
     },
@@ -496,10 +492,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/auto_snapshot.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/ui_state.rs",
       "author": "mikal"
     },
@@ -541,10 +533,6 @@
     },
     {
       "path": "shakenfist-spice-compression/src/log_once.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-protocol/src/logging.rs",
       "author": "mikal"
     },
     {
@@ -629,10 +617,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/encoder/h264.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/features.md",
       "author": "mikal"
     },
     {
@@ -768,10 +752,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/app/ui/dialogs.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/ui/notifications_panel.rs",
       "author": "mikal"
     },
@@ -832,10 +812,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/event_bus.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/channels/cursor.rs",
       "author": "mikal"
     },
@@ -845,18 +821,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/lib.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/display/surface.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/display",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/surface_mirror.rs",
       "author": "mikal"
     },
     {
@@ -928,14 +892,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/app/connection.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/ui/stats_bar.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/stats.rs",
       "author": "mikal"
     },
@@ -945,14 +901,6 @@
     },
     {
       "path": "ryll/src/web/audio.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/spice-protocol.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/troubleshooting.md",
       "author": "mikal"
     },
     {
@@ -981,10 +929,6 @@
     },
     {
       "path": "docs/development-macos.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/rendering-pipeline.md",
       "author": "mikal"
     },
     {

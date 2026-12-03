@@ -89,10 +89,6 @@
       "sha": "a2e3c920a7bb7b003794ace5e6450e5f0ad274cc",
       "date": "2026-11-29"
     },
-    "docs/features.md": {
-      "sha": "169359dcd7d5b54e0fd0b3dbcaff58499683e39f",
-      "date": "2026-11-08"
-    },
     "docs/installation.md": {
       "sha": "7ffe87a5ee1d274c1e3dfe535dcdacbfcf2b0d37",
       "date": "2026-11-29"
@@ -124,18 +120,6 @@
     "docs/releasing.md": {
       "sha": "06471f1a44d3558d41afe8bcd1965d2ce30174ad",
       "date": "2026-11-20"
-    },
-    "docs/rendering-pipeline.md": {
-      "sha": "3a933bcb1372a956ec7fb1be7c8bfa4fb1f6ff86",
-      "date": "2026-11-29"
-    },
-    "docs/spice-protocol.md": {
-      "sha": "19d43207734bfd2219c1e2af690789fa572b195c",
-      "date": "2026-11-29"
-    },
-    "docs/troubleshooting.md": {
-      "sha": "19b5d36b5137bceb03e6c8671f7aed9071f17ec8",
-      "date": "2026-11-29"
     },
     "docs/web-frontend.md": {
       "sha": "80dad03e781c51dd81ec8ba1b6bc73f2af4a1a58",
@@ -169,10 +153,6 @@
       "sha": "0d1c0069cc8b89ba59ffdb2ff626b9eee7254de8",
       "date": "2026-11-22"
     },
-    "ryll/src/app/connection.rs": {
-      "sha": "ced7cc9876190b4f68bf44768c8270910f6ca59e",
-      "date": "2026-11-27"
-    },
     "ryll/src/app/notification_snapshots.rs": {
       "sha": "76c732cf34ff7fb901bd042373fd699b8bac1d1f",
       "date": "2026-10-17"
@@ -201,10 +181,6 @@
       "sha": "d4c035f75ff736716422ecdd2ecd129d146eac89",
       "date": "2026-11-22"
     },
-    "ryll/src/app/ui/dialogs.rs": {
-      "sha": "90e16139a2a6dcaa05a4c6d73ade27effc41b06d",
-      "date": "2026-11-22"
-    },
     "ryll/src/app/ui/keys.rs": {
       "sha": "883d705349a37f962f783d9120ce68c51cecdb9f",
       "date": "2026-11-27"
@@ -217,20 +193,12 @@
       "sha": "64cc3cece0b360ea24b10f2e5b53dcd555ec2d01",
       "date": "2026-11-22"
     },
-    "ryll/src/app/ui/stats_bar.rs": {
-      "sha": "18c585265bbe257a2f94924b448fd931abd8fa2e",
-      "date": "2026-11-27"
-    },
     "ryll/src/app/ui/surface.rs": {
       "sha": "2d608ad604e5b08daa8c6582a63dd3753f397b25",
       "date": "2026-11-22"
     },
     "ryll/src/app/ui_state.rs": {
       "sha": "169d3f68cb04a342c5122753af309ba37f68e31d",
-      "date": "2026-11-03"
-    },
-    "ryll/src/auto_snapshot.rs": {
-      "sha": "f4225f528e3870b0e06b0a04238c1d0e89770517",
       "date": "2026-11-03"
     },
     "ryll/src/clipboard_arboard.rs": {
@@ -409,10 +377,6 @@
       "sha": "9a044803f14d07750ded5dffac6ef8f8a0d31eb9",
       "date": "2026-11-05"
     },
-    "shakenfist-spice-protocol/src/logging.rs": {
-      "sha": "421d82a4b1f1931122a4559a1262e84174d62c1b",
-      "date": "2026-11-05"
-    },
     "shakenfist-spice-protocol/src/messages/agent_stream.rs": {
       "sha": "7f3e9591f258c25e6aaf8e178f3f007d3d6d995b",
       "date": "2026-11-22"
@@ -545,14 +509,6 @@
       "sha": "29e0cf9ddc4cac700a7f112ebe4320221f562236",
       "date": "2026-11-23"
     },
-    "shakenfist-spice-renderer/src/display/surface.rs": {
-      "sha": "35a85653745432abb9800008cf9cc9d18f31fb1c",
-      "date": "2026-11-23"
-    },
-    "shakenfist-spice-renderer/src/encoder/frame_source.rs": {
-      "sha": "793e763c867f67031b21226d94b9784cd848584e",
-      "date": "2026-09-19"
-    },
     "shakenfist-spice-renderer/src/encoder/h264.rs": {
       "sha": "2585e79f746e0805588a65a5c65133481b6e0f5c",
       "date": "2026-11-07"
@@ -564,10 +520,6 @@
     "shakenfist-spice-renderer/src/encoder/types.rs": {
       "sha": "1983ac9f5a058874e3894f188050bce525a6ad62",
       "date": "2026-11-07"
-    },
-    "shakenfist-spice-renderer/src/event_bus.rs": {
-      "sha": "156c496198cbd9f4063715801615583d8bce5c74",
-      "date": "2026-11-23"
     },
     "shakenfist-spice-renderer/src/lib.rs": {
       "sha": "e58afb1d1a8981b0a3c51643bb8b87a8fad26074",
@@ -603,10 +555,6 @@
     },
     "shakenfist-spice-renderer/src/session_state.rs": {
       "sha": "cf5eb172a1a1a2422cfba88de023c7c3a8ebfdcc",
-      "date": "2026-11-23"
-    },
-    "shakenfist-spice-renderer/src/surface_mirror.rs": {
-      "sha": "95695dab0d2d0447cf9cf0e0ca528da84bf3bdc9",
       "date": "2026-11-23"
     },
     "shakenfist-spice-renderer/src/traffic.rs": {
