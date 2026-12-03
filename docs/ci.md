@@ -647,10 +647,11 @@ already occupies that claim, so the claim has to cover the
 runner *plus* the node. An unbound runner's claim is sized for
 whichever jobs the conductor saw pending in its `(image, size)`
 pool, and GitHub will then hand that runner any job whose labels
-the runner's cover -- which is how this lane once landed on a
-runner claimed for jobs that create nothing and had its node
-refused with a non-transient 403 (`shakenfist/private-ci#337`).
-Binding gives the lane a pool of one:
+the runner's own labels cover — which is how this lane once
+landed on a runner claimed for jobs that create nothing and had
+its node refused with a non-transient 403
+(`shakenfist/private-ci#337`). Binding gives the lane a pool of
+one:
 
 ```yaml
 runs-on:
@@ -660,15 +661,39 @@ runs-on:
   - "bind-${{ github.run_id }}-${{ github.run_attempt }}-proxmox-functional"
 ```
 
-A bound runner advertises nothing beyond its `bound-` labels and
-its token, so the usual `vm` label is absent: the conductor
-refuses a binding that carries any other label, because a runner
-advertising `vm` could be taken by any unbound job asking for a
-subset of its labels. The conductor still starts a virtual
-machine. Any future ryll lane that creates a Shaken Fist
-instance wants the same treatment; the claim machinery and the
-roster of who binds live in
-[`shakenfist/private-ci`](https://github.com/shakenfist/private-ci/blob/main/docs/capacity-claims.md).
+A bound runner advertises nothing beyond its `bound-` labels,
+its `bind-` token and the `self-hosted`, `linux` and `x64`
+labels GitHub adds to every self-hosted runner itself — so the
+usual `vm` label is absent, because the conductor refuses a
+binding carrying any other label and a runner advertising `vm`
+could be taken by any unbound job asking for a subset of its
+labels. It is still a conductor-provisioned virtual machine,
+with `/srv/github/id_ci` and `~/.shakenfist` written by the same
+cloud-init as every other runner, which is why dropping `vm`
+costs this lane nothing and why the fork guard above is
+unchanged.
+
+Binding trades the 403 for a dependency on the conductor, and
+the shape of that failure is worth knowing because it is quieter
+than the one it replaces. A bound job whose runner never appears
+does not go red: it sits queued, because `timeout-minutes`
+bounds execution once a runner picks the job up and not the wait
+beforehand, so the check stays pending for about a day and is
+then cancelled. Read a **Proxmox functional** check that sits
+pending with no runner as a binding that was never satisfied
+rather than as a GitHub outage, and look in that order: that the
+run's `bind-` token appears as a registered runner label on the
+repository, then the conductor's claim log. A run cut short by
+`cancel-in-progress` is cheaper than it looks, on the other
+hand — its runner is surplus for a token no job will ever claim,
+and is reaped like any other idle runner.
+
+Any future ryll lane that creates a Shaken Fist instance wants
+the same treatment. The claim machinery, the label contract and
+the roster of who binds live in `shakenfist/private-ci`, which
+is private and so not reachable from the published copy of these
+docs, in `docs/capacity-claims.md` under "Binding a job to its
+runner".
 
 ## The RDP smoke lane
 

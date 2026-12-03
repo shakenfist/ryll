@@ -35,23 +35,20 @@ permissions:
 jobs:
   proxmox-functional:
     name: Proxmox functional
-    # Bound, because this lane creates a Shaken Fist instance inside its
-    # runner's own namespace and that instance is admitted against the
-    # namespace's capacity claim, which the runner itself already fills.
-    # An unbound runner's claim is sized for whichever jobs the conductor
-    # saw pending in its (image, size) pool, and GitHub then hands the
-    # runner any job those labels fit -- so the Proxmox node's create was
-    # refused with a non-transient 403 when this lane landed on a runner
-    # claimed for jobs that create nothing (private-ci#337). Binding
-    # gives the lane a pool of one, so its claim is sized from its own
-    # recorded footprint: the runner plus the node.
+    # Bound to a runner of its own, because this lane creates a Shaken
+    # Fist instance inside the runner's namespace and so has to be
+    # claimed for the runner plus the node, not for whatever else shares
+    # its pool. The labels carry no plain vm, image or size element on
+    # purpose: the conductor refuses a binding carrying any other label,
+    # because GitHub gives a job to any runner whose labels are a
+    # superset of the job's. It is still a conductor-provisioned virtual
+    # machine. See "The Proxmox lane" in docs/ci.md for why, for what a
+    # binding that is never satisfied looks like from here, and for the
+    # 403 that prompted it.
     #
     # debian-13-docker because make release builds inside the devcontainer
     # (docs/ci.md, "Build network isolation"); l because that build is
-    # l-sized, same as build-linux in ci.yml. A bound runner advertises
-    # nothing beyond its bound- labels and its token, so there is no vm
-    # label here: the conductor rejects a binding carrying any other
-    # label, and it starts a virtual machine for this form regardless.
+    # l-sized, same as build-linux in ci.yml.
     runs-on:
       - self-hosted
       - bound-debian-13-docker
