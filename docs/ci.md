@@ -153,8 +153,23 @@ code. What stops that is GitHub's fork workflow approval — on this
 repository it requires approval for all external contributors, not
 only first-time ones — together with the reviewer reading the diff to
 `.github/` before approving. If that setting is ever relaxed, the guard
-stops being worth much. The daily configuration export does not
-capture it, so check it directly; this should print
+stops being worth much.
+
+Nothing checks it automatically, and nothing in this repository can.
+The endpoint is an administration-scoped read, and `GITHUB_TOKEN`
+cannot be granted that scope at all: `administration` is not one of
+the keys a workflow's `permissions:` block accepts. That is the same
+limit that makes the daily configuration export record no
+`bypass_actors` for any ruleset — see "Branch protection and the bot"
+below — so adding the policy to the export would not capture it
+either. An automated check needs a credential with
+`Administration: read`, which means a stored PAT or a GitHub App
+installation token: a decision about a new standing credential on the
+fleet, not a workflow edit, and it is not made here.
+
+So this is a by-hand check, and it is the one load-bearing control in
+this document with no red light behind it. Run it after any change to
+the repository's Actions settings. It should print
 `all_external_contributors`:
 
 ```sh
@@ -1018,6 +1033,13 @@ Ruleset changes are captured under `.github/exported-config/`
 by `export-repo-config.yml`, which runs daily and on demand. The
 export currently shows `"bypass_actors": []` although the live
 ruleset has two, so the audit trail does not record who can bypass.
+That is not a bug in the export: GitHub omits the field from a
+ruleset's representation for a reader without administration access,
+and `GITHUB_TOKEN` cannot be granted it — `administration` is not one
+of the keys a `permissions:` block accepts. The shared workflow
+therefore says it could not look rather than claiming there was
+nothing to see. The same limit is why the fork-PR approval policy
+above has no automated check.
 
 Two properties of the ruleset bite when editing it. `PUT
 /rulesets/{id}` replaces the `rules` array and `bypass_actors`
