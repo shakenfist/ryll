@@ -67,32 +67,48 @@ so it is both safe to run and the one CI signal a fork pull request
 still gets. It does read its configuration from the tree it scans, so
 on a fork pull request `.gitleaks.toml` and `.gitleaksignore` are first
 replaced with the base branch's; a fork that needs an ignore entry has
-to have it added on `develop`. That swap leaves three other ways to
-hide a credential, so a fork pull request's `gitleaks` job scans the
-pull request's own commits a second time with each one closed:
+to have it added on `develop`.
+
+**Every** pull request's `gitleaks` job then scans the pull request's
+own commits a second time, each merge diffed against its first parent.
+That second scan is not a fork measure: `git log -p` prints no patch
+for a merge commit, so content that exists only in a merge resolution
+— a conflict resolved by pasting a credential — reaches no scan at
+all, and a branch on this repository can do that as easily as a fork
+can. The history scan does not catch it even when the credential
+survives into the final tree, because it reads patches.
+
+The configuration swap leaves a fork two further ways to hide a
+credential, and the second scan closes both for a fork only:
 
 - An inline `gitleaks:allow` comment silences the finding on its line
-  whatever the configuration says. The second scan reads every file
-  through a textconv that renames the comment, so it suppresses
-  nothing, and prose that only mentions it, with no credential on the
-  line, is still not a finding. (Debian's gitleaks 8.16 has no
-  `--ignore-gitleaks-allow`; `tools/wave0-scan.sh` uses that flag.)
+  whatever the configuration says. On a fork pull request the scan
+  reads every file through a textconv that renames the comment, so it
+  suppresses nothing, and prose that only mentions it, with no
+  credential on the line, is still not a finding. (Debian's gitleaks
+  8.16 has no `--ignore-gitleaks-allow`; `tools/wave0-scan.sh` uses
+  that flag.) It stays fork-only because someone with write access may
+  legitimately add an allow for a false positive in the very pull
+  request that adds the line, and neutralising it would reject their
+  own exemption.
 - A `.gitattributes` marking a file `-diff`, or a NUL byte in the
   file, makes `git log -p` print `Binary files differ` instead of its
-  patch. The textconv is attached in `.git/info/attributes`, which
-  outranks every `.gitattributes`, and git diffs a file with a
-  textconv as text.
-- `git log -p` prints no patch for a merge commit, so content that
-  exists only in a merge resolution would reach no scan. The second
-  scan diffs each merge against its first parent.
+  patch. The same textconv closes that, since git diffs a file with a
+  textconv as text, and it is attached in `.git/info/attributes`,
+  which outranks every `.gitattributes`.
 
 The range starts at the merge ref's first parent rather than the
 event's `base.sha`, which is stale when a run is repeated after
-`develop` has moved, and a step before both checks that the checkout
-really is that merge ref.
+`develop` has moved, and a step before it checks that the checkout
+really is that merge ref — on every pull request, since the range
+depends on it.
 
-A merge of `develop` into the fork's branch, diffed against its first
-parent, shows everything `develop` brought across as added by that
+There is no `merge_group` copy of the second scan. The queue builds
+its own merge commit and ejects the entry if it conflicts, so no queue
+merge carries a resolution a human wrote.
+
+A merge of `develop` into the pull request's branch, diffed against
+its first parent, shows everything `develop` brought across as added by that
 merge. So a finding attributed to a merge commit may be content
 `develop` already carries, which `.gitleaksignore` cannot match: its
 fingerprints name the commit that added the line. Check the line on
