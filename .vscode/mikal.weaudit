@@ -264,14 +264,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/fuzz-targets.sh",
-      "author": "mikal"
-    },
-    {
-      "path": "tools/report-fuzz-run.sh",
-      "author": "mikal"
-    },
-    {
       "path": "tools/start-desktop-qemu.sh",
       "author": "mikal"
     },
@@ -281,10 +273,6 @@
     },
     {
       "path": "tools/test-report-fuzz-failure.sh",
-      "author": "mikal"
-    },
-    {
-      "path": "tools/test-report-fuzz-run.sh",
       "author": "mikal"
     },
     {
@@ -860,22 +848,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/test-wave0-scan.sh",
-      "author": "mikal"
-    },
-    {
-      "path": "PUSH-AUDIT.md",
-      "author": "mikal"
-    },
-    {
-      "path": "tools/wave0-scan.sh",
-      "author": "mikal"
-    },
-    {
-      "path": "MERGE-TEMPLATE.md",
-      "author": "mikal"
-    },
-    {
       "path": "tools/source-size-exclude",
       "author": "mikal"
     },
@@ -913,10 +885,6 @@
     },
     {
       "path": "docs/development-macos.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/development.md",
       "author": "mikal"
     }
   ],
