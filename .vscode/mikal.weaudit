@@ -912,10 +912,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/web-mode-internals.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/channel-diagnostics-audit.md",
       "author": "mikal"
     },

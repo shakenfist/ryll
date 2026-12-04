@@ -125,10 +125,6 @@
       "sha": "80dad03e781c51dd81ec8ba1b6bc73f2af4a1a58",
       "date": "2026-11-29"
     },
-    "docs/web-mode-internals.md": {
-      "sha": "a202d6c14d7c89254d052559c6e22f7db042ef53",
-      "date": "2026-11-29"
-    },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
       "date": "2026-09-17"
