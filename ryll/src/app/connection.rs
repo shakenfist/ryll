@@ -13,11 +13,15 @@ use crate::notifications::NotificationSource;
 use crate::reconnect_policy::{ReconnectPolicy, MAX_RECONNECT_ATTEMPTS};
 use crate::settings;
 use shakenfist_spice_protocol::NotifySeverity;
-use shakenfist_spice_renderer::{ByteCounter, ClipboardBackend, SessionState, MOUSE_MODE_UNKNOWN};
+use shakenfist_spice_renderer::channels::DisplaySize;
+use shakenfist_spice_renderer::{
+    ByteCounter, ChannelEvent, ClipboardBackend, InputEvent, SessionState, SessionStateRx,
+    UsbCommand, WebdavCommand, MOUSE_MODE_UNKNOWN,
+};
 
 use super::agent_state::AgentState;
 use super::reconnect::{modal_variant_notification, server_notice, ModalVariant, ReconnectState};
-use super::stats::{BandwidthTracker, Statistics};
+use super::stats::{BandwidthTracker, LatencyTracker, Statistics};
 use super::trigger_snapshot::RegionSelectEnd;
 use super::ui_state::UiStateTracker;
 use super::{RyllApp, EVENT_CHANNEL_SIZE, INPUT_CHANNEL_SIZE};
@@ -74,6 +78,272 @@ pub(super) fn build_connection_runtime(single_thread: bool) -> tokio::runtime::R
     }
 }
 
+/// The per-session values [`RyllApp::reconnect`] has just built, so
+/// that the reset takes one argument rather than nine and cannot be
+/// called with half of them.
+pub(super) struct FreshSession {
+    pub(super) event_rx: mpsc::Receiver<ChannelEvent>,
+    pub(super) session_state: SessionStateRx,
+    pub(super) input_tx: mpsc::Sender<InputEvent>,
+    pub(super) resize_tx: Arc<mpsc::Sender<DisplaySize>>,
+    pub(super) usb_tx: mpsc::Sender<UsbCommand>,
+    pub(super) webdav_tx: mpsc::Sender<WebdavCommand>,
+    pub(super) traffic: Arc<TrafficBuffers>,
+    pub(super) channel_snapshots: ChannelSnapshots,
+    pub(super) byte_counter: Arc<ByteCounter>,
+}
+
+impl RyllApp {
+    /// Put every session-scoped field back to its just-started state.
+    ///
+    /// `self` is destructured exhaustively and **without a `..` rest
+    /// pattern**, so a field added to `RyllApp` does not compile until
+    /// it has been classified here: reset below, or named in the
+    /// carried-across list with the reason it survives a reconnect.
+    /// That is the whole point of the function, and the reason it is
+    /// one long match rather than a tidy call per group. The error is
+    /// `E0027`, "pattern does not mention field", and rustc's third
+    /// suggestion for it is to "always ignore missing fields here" by
+    /// adding `..`. Taking that suggestion turns the guard off for
+    /// every field after it; classify the field instead.
+    ///
+    /// What it replaced was a hand-maintained list of 34 assignments
+    /// inside `reconnect`, parallel to the 100 fields `RyllApp::new`
+    /// initialises with nothing tying the two together. A field added
+    /// to `new` and forgotten there kept the previous session's value,
+    /// in silence (#834). Phase 5 of the `app-split` plan had already
+    /// taken the panels this way: `usb` and `webdav` know how to reset
+    /// themselves, and this delegates to them.
+    ///
+    /// Some fields are neither reset nor carried but *replaced
+    /// elsewhere in `reconnect`*: the cancel flag, the failure
+    /// channel and the auto-snapshot handles belong to the thread
+    /// spawn, which is further down that function. They are listed
+    /// with that as their reason, so the classification stays
+    /// complete.
+    fn reset_for_session(&mut self, fresh: FreshSession) {
+        // Read before `fresh.traffic` is moved below: the key and
+        // UI-state trackers stamp their entries relative to the
+        // session's start, which is the new traffic buffer's.
+        let session_start = fresh.traffic.session_start();
+
+        let RyllApp {
+            // ── Reset: this session's own state ──────────────────
+            event_rx,
+            session_state,
+            input_tx,
+            resize_tx,
+            last_sent_resize,
+            pending_guest_size,
+            surfaces,
+            textures,
+            cursor_pos,
+            cursor_visible,
+            cursor_image,
+            cursor_texture,
+            surface_rect,
+            stats,
+            last_cadence_key,
+            connected,
+            error_message,
+            mouse_mode,
+            pointer,
+            last_modifiers,
+            held_keys,
+            ui_state,
+            forwarded_buttons,
+            wheel,
+            pending_resize,
+            last_auto_resize,
+            pending_resolution_notify,
+            last_notified_resolution,
+            bandwidth,
+            ping_interval,
+            input_rtt,
+            channel_ends,
+            pending_disconnect_report,
+            usb,
+            webdav,
+            traffic,
+            channel_snapshots,
+            recent_image_ready_lag_us,
+            recent_display_mark_lag_us,
+            agent_state,
+            paste_hint_shown,
+            last_seen_events_dropped,
+
+            // ── Carried: the user's choices ──────────────────────
+            // Settings and window state the user set deliberately. A
+            // reconnect is not a reason to undo any of them.
+            cadence_enabled: _,
+            obey_guest_size: _,
+            enable_paste: _,
+            paste_char_delay_ms: _,
+            gaps_popup_open: _,
+            show_notifications_panel: _,
+            notifications_panel_was_open_last_frame: _,
+            traffic_viewer: _,
+            screenshot_requested: _,
+            // Volume slider position and mute state are host-side
+            // (the cpal output gain), not session state; the same
+            // `Arc` is handed to the new connection task. See the
+            // `vol_for_conn` binding in `reconnect`.
+            volume_control: _,
+            // A paste failure is the host clipboard's or the guest
+            // agent's, and the user dismisses it from the dialog.
+            paste_error_message: _,
+            cached_clipboard: _,
+
+            // ── Carried: the reconnect machinery itself ──────────
+            // `reconnect` is called *by* this state machine, from a
+            // `Pending` tick or the modal's button, so resetting any
+            // of it here would cancel the attempt being made.
+            reconnect_state: _,
+            awaiting_reconnect_outcome: _,
+            last_modal_at: _,
+            // Cleared by the next `SessionInitialized` instead
+            // (`events.rs`), and self-expiring within
+            // `SERVER_NOTICE_WINDOW` either way.
+            last_main_notice: _,
+            // Lifetime counters and latches, reported in
+            // `session.json` or fired once per run.
+            auto_reconnect_count: _,
+            auto_snapshot_startup_notified: _,
+            last_flap_notification_ts: _,
+            // The ticket and its wall-clock expiry are the same
+            // across reconnects, so the pre-expiry warning is once
+            // per run rather than once per session.
+            ticket_expiry_warned: _,
+            // The cross-session guards: how recently a session was
+            // accepted and a disconnect report written. Both exist
+            // to rate-limit across exactly this boundary.
+            last_session_initialized_at: _,
+            last_disconnect_report_at: _,
+            // The id of the session that has just ended. A report
+            // written in the gap should name it; the next
+            // `SessionInitialized` replaces it.
+            current_session_id: _,
+
+            // ── Carried: spans the whole run ─────────────────────
+            // The bell history, its snapshots and the shared
+            // `AppSnapshot` outlive any one session by design: a
+            // reconnect cluster is what the user reads them for.
+            notifications: _,
+            notification_snapshots: _,
+            app_snapshot: _,
+            // One capture file per run, so the count of frames
+            // dropped into it is the run's too.
+            capture: _,
+            video_drop_count: _,
+            // A bug report being composed. The dialog stays up
+            // across a reconnect, and its region selection has
+            // already been ended by `end_region_select` at the top
+            // of `reconnect`.
+            show_bug_dialog: _,
+            bug_report_type: _,
+            bug_description: _,
+            pending_trigger: _,
+            window_shot: _,
+            pending_bug_report: _,
+            region_select_active: _,
+            region_drag_start: _,
+            region_drag_end: _,
+
+            // ── Carried: fixed at startup ────────────────────────
+            // Command line, configuration and host handles. The
+            // connection is rebuilt from these, so by definition
+            // they outlive it.
+            config: _,
+            target: _,
+            monitors: _,
+            reconnect_virtual_disks: _,
+            reconnect_share_dir: _,
+            bug_report_dir: _,
+            egui_ctx: _,
+            app_focused: _,
+            debug_single_thread_runtime: _,
+            h264: _,
+            image_cache_cap_bytes: _,
+            glz_dictionary_cap_bytes: _,
+            preferred_compression: _,
+            auto_snapshot_interval: _,
+            auto_snapshot_cap: _,
+
+            // ── Replaced further down `reconnect` ────────────────
+            // These belong to the thread spawn: the cancel flag is
+            // taken at the top of `reconnect` and the new one stored
+            // with the spawn, the failure channel is created there,
+            // and the auto-snapshot handles are retired by
+            // `signal_auto_snapshot_retire` and respawned on the
+            // next `SessionInitialized`.
+            connection_cancel: _,
+            connection_failure_rx: _,
+            pending_connection_failure: _,
+            auto_snapshot_cancel: _,
+            auto_snapshot_thread: _,
+            auto_snapshot_retiring: _,
+        } = self;
+
+        *event_rx = fresh.event_rx;
+        *session_state = fresh.session_state;
+        *input_tx = Some(fresh.input_tx);
+        *resize_tx = Some(fresh.resize_tx);
+        *last_sent_resize = None;
+        *pending_guest_size = None;
+        surfaces.surfaces.clear();
+        textures.clear();
+        *cursor_pos = (0, 0);
+        *cursor_visible = true;
+        *cursor_image = None;
+        *cursor_texture = None;
+        *surface_rect = egui::Rect::NOTHING;
+        *stats = Statistics::default();
+        *last_cadence_key = Instant::now();
+        *connected = false;
+        *error_message = None;
+        *mouse_mode = MOUSE_MODE_UNKNOWN;
+        pointer.reset();
+        *last_modifiers = None;
+        *held_keys = HeldKeys::new(session_start);
+        *ui_state = UiStateTracker::new(session_start);
+        *forwarded_buttons = 0;
+        wheel.reset();
+        *pending_resize = None;
+        *last_auto_resize = None;
+        *pending_resolution_notify = None;
+        *last_notified_resolution = None;
+        // The three status-bar sparklines, which are per-session
+        // because `Statistics` above is: a reconnect is the moment an
+        // operator looks at the PING and RTT traces to see whether the
+        // new link is healthy, and `LATENCY_HISTORY_LEN` samples of
+        // the old one arrive at a few hertz, so they would sit in the
+        // trace for minutes.
+        *bandwidth = BandwidthTracker::new(fresh.byte_counter);
+        *ping_interval = LatencyTracker::new();
+        *input_rtt = LatencyTracker::new();
+        // The same for the two render-lag rings behind
+        // `session.json`'s min/max/mean, which would otherwise
+        // average two sessions' samples together.
+        recent_image_ready_lag_us.clear();
+        recent_display_mark_lag_us.clear();
+        channel_ends.clear();
+        *pending_disconnect_report = None;
+        usb.reset_for_session(fresh.usb_tx);
+        webdav.reset_for_session(fresh.webdav_tx);
+        *traffic = fresh.traffic;
+        // A fresh `ChannelSnapshots` is every channel's snapshot at
+        // its `Default`, so nothing has to be cleared through it --
+        // the main channel's `keepalive_timeout_fired` included, which
+        // the old list cleared on the snapshots it was about to
+        // discard.
+        *channel_snapshots = fresh.channel_snapshots;
+        *agent_state = AgentState::Unknown;
+        *paste_hint_shown = false;
+        // The new session's drop counter starts at zero.
+        *last_seen_events_dropped = 0;
+    }
+}
+
 impl RyllApp {
     pub(super) fn reconnect(&mut self) {
         // The surfaces are cleared below, which would leave a region
@@ -111,53 +381,23 @@ impl RyllApp {
         let traffic = Arc::new(TrafficBuffers::new());
         let channel_snapshots = ChannelSnapshots::new();
 
-        self.event_rx = event_rx;
-        self.channel_ends.clear();
-        self.pending_disconnect_report = None;
-        self.session_state = session_state.subscribe();
-        self.agent_state = AgentState::Unknown;
-        self.paste_hint_shown = false;
-        self.input_tx = Some(input_tx);
-        self.resize_tx = Some(resize_tx);
-        self.last_sent_resize = None;
-        self.pending_guest_size = None;
-        // volume_control is intentionally NOT replaced — see the
-        // `vol_for_conn` binding below for the rationale.
-        self.surfaces.surfaces.clear();
-        self.textures.clear();
-        self.cursor_pos = (0, 0);
-        self.cursor_visible = true;
-        self.cursor_image = None;
-        self.cursor_texture = None;
-        self.surface_rect = egui::Rect::NOTHING;
-        self.stats = Statistics::default();
-        self.last_cadence_key = Instant::now();
-        self.connected = false;
-        self.error_message = None;
-        self.mouse_mode = MOUSE_MODE_UNKNOWN;
-        // Clear the main-channel keepalive-timeout flag so a
-        // subsequent disconnect reports its own cause cleanly
-        // rather than inheriting the previous attempt's state.
-        if let Ok(mut snap) = self.channel_snapshots.main.lock() {
-            snap.keepalive_timeout_fired = false;
-        }
-        self.pointer.reset();
-        self.last_modifiers = None;
-        self.held_keys = HeldKeys::new(traffic.session_start());
-        self.ui_state = UiStateTracker::new(traffic.session_start());
-        self.forwarded_buttons = 0;
-        self.wheel.reset();
-        self.pending_resize = None;
-        self.last_auto_resize = None;
-        self.pending_resolution_notify = None;
-        self.last_notified_resolution = None;
-        self.bandwidth = BandwidthTracker::new(byte_counter.clone());
-        self.usb.reset_for_session(usb_tx);
-        self.webdav.reset_for_session(webdav_tx);
-        self.traffic = traffic.clone();
-        self.channel_snapshots = channel_snapshots;
-        // The new session's drop counter starts at zero.
-        self.last_seen_events_dropped = 0;
+        // Every session-scoped field goes back to its just-started
+        // value in one place, which the compiler holds to the whole
+        // field list. `volume_control` is one of the fields that
+        // deliberately survives -- see the `vol_for_conn` binding
+        // below for the rationale, and `reset_for_session` for the
+        // other fifty-odd.
+        self.reset_for_session(FreshSession {
+            event_rx,
+            session_state: session_state.subscribe(),
+            input_tx,
+            resize_tx,
+            usb_tx,
+            webdav_tx,
+            traffic: traffic.clone(),
+            channel_snapshots,
+            byte_counter: byte_counter.clone(),
+        });
 
         let repaint_notify = Arc::new(Notify::new());
         let connection_config: shakenfist_spice_protocol::ConnectionConfig = (&self.config).into();

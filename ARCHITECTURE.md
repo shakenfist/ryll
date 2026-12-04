@@ -328,6 +328,13 @@ shakenfist-spice-webrtc/src/
 │                        #   non-loopback host address, ephemeral
 │                        #   port; --web-media-addr / --web-media-port
 │                        #   narrow it
+├── gathering.rs         # GATHER_TIMEOUT, GatheringTimeout: how long
+│                        #   to wait for ICE candidates, and the typed
+│                        #   error when that wait runs out
+├── offer.rs             # validate_offer_sdp: the part of accepting
+│                        #   an offer that needs only the text, so a
+│                        #   caller can refuse an unusable one before
+│                        #   retiring the viewer it already has
 ├── sticky.rs            # StickySignal (Notify + sticky AtomicBool)
 └── test_client.rs       # TestPeer client-side PC for tests
                          #   (`test-support` feature)
