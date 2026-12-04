@@ -363,12 +363,40 @@ pre-commit run --all-files
 ./scripts/check-rust.sh fix     # Auto-fix mode
 ```
 
-The pre-commit hooks run:
+The hooks need `python3` with **PyYAML** on the host (Debian:
+`python3-yaml`). Two hooks are `language: system` and run the host's
+interpreter rather than an environment pre-commit builds:
+`check-fork-guards` reads `.github/workflows/` with it, and
+`source-size-ratchet` is stdlib only. Without PyYAML the fork-guard
+hook fails rather than passing quietly.
 
-- **rustfmt** - Code formatting
-- **clippy** - Linting with warnings as errors
-- **shellcheck** - Shell script linting
-- **source-size-ratchet** - File-length ratchet, described below
+The pre-commit hooks run, as `.pre-commit-config.yaml` defines them:
+
+- **rustfmt** and **clippy** - formatting, and linting with warnings
+  as errors
+- **shellcheck** - shell script linting, over `scripts/` and `tools/`
+- **actionlint** - the workflow files, described in
+  [docs/ci.md](ci.md#linting-the-workflow-files)
+- **gitleaks** - credentials
+- **skillsaw** - the agent context (`AGENTS.md` and anything else an
+  agent is given)
+- **bidi-check** - bidi and zero-width Unicode
+- **docs-line-references** - documentation naming source by line number
+- **parity-matrix** - the shape and verdicts of
+  `docs/multi-mode-parity.md`
+- **source-size-ratchet** - file-length ratchet, described below
+- **check-fork-guards** - that every self-hosted job reachable from a
+  fork pull request keeps its guard, described with the threat model
+  in [docs/ci.md](ci.md)
+- Smoke tests for the scripts whose own failure mode is silence, each
+  described where its subject is: `check-fork-guards-test`,
+  `wave0-scan-test`, `audit-range-test`, `wave1-style-test`,
+  `fuzz-reporter-test`, `fuzz-run-report-test`, `fuzz-targets-test`,
+  `proxmox-smoke-test` and `rdp-smoke-test`
+
+Most are cheap. `wave0-scan-test` runs the real gitleaks and skillsaw
+through pre-commit, so its first run needs network to build their
+environments.
 
 ## The function-length lint
 

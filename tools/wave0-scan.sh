@@ -258,6 +258,12 @@ fork_guards() {
     # rather than being run from the base one. A fork that adds an
     # unguarded job cannot allowlist it by editing the script: that copy
     # is overwritten here.
+    # A base branch with no checker at all is a usage error, not a
+    # finding: the same distinction the python3 and PyYAML preflights
+    # draw. Reported as a finding it would read as the contributor
+    # having dropped a guard, which is the opposite of what happened.
+    [ -f "$WORK/base/tools/check-fork-guards.py" ] \
+        || die "${BASE_REF} has no tools/check-fork-guards.py, so there is no base copy to scan with"
     cp "$WORK/base/tools/check-fork-guards.py" "$WORK/pr/tools/check-fork-guards.py" \
         || return 1
     (cd "$WORK/pr" && python3 -I tools/check-fork-guards.py)

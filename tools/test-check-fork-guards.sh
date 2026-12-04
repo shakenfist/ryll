@@ -76,6 +76,21 @@ assert_mentions() {
     fi
 }
 
+# The finding for a self-hosted job with no guard, named job and all,
+# rather than any finding that happens to mention the same job. Asking
+# only for "job build" is satisfied by "job build has a runs-on this
+# check cannot resolve" too, so a resolution bug would read as the
+# missing guard the case was written to catch -- and the exit code
+# cannot tell them apart either, because the "verified nothing" rule
+# makes a tree whose only job resolved wrongly exit 1 as well. Mutation
+# testing is what found that: dropping the plain matrix form left every
+# assertion in the matrix cases green.
+assert_unguarded() {
+    local job="$1" what="$2"
+    assert_mentions "job ${job} runs on " "$what"
+    assert_mentions "without a fork guard" "$what, as a missing guard"
+}
+
 # A self-hosted job on a pull request, with the guard. The baseline: if
 # this does not pass, nothing below means anything.
 new_tree guarded
@@ -121,7 +136,7 @@ jobs:
 EOF
 run_checker
 assert_status 1 "an unguarded self-hosted job fails"
-assert_mentions "job lint" "the finding names the job"
+assert_unguarded lint "the finding names the job"
 
 # An `if:` that is present but tests something else. A guard check that
 # only looked for the presence of `if:` would pass this.
@@ -208,7 +223,92 @@ jobs:
 EOF
 run_checker
 assert_status 1 "a matrix that resolves to self-hosted needs the guard"
-assert_mentions "job build" "the finding names the matrixed job"
+assert_unguarded build "the finding names the matrixed job"
+
+# The same in the plain form, where the matrix key carries the list
+# itself rather than one value per `include:` entry. Both reach the
+# same resolution, and nothing exercised this one.
+new_tree matrix_plain
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  build:
+    strategy:
+      matrix:
+        runner: [ubuntu-latest, self-hosted]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - run: make build
+EOF
+run_checker
+assert_status 1 "a plain matrix list resolving to self-hosted needs the guard"
+assert_unguarded build "the finding names the matrixed job"
+
+# A matrix value that is itself a list of labels -- release.yml's
+# shape. Stringifying the list rather than flattening it yields labels
+# like "['self-hosted'", which match nothing, so the job would read as
+# GitHub-hosted and be exempted in the one direction this never takes.
+new_tree matrix_list_value
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: [self-hosted, vm, debian-13, s]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - run: make build
+EOF
+run_checker
+assert_status 1 "a matrix value that is a list of labels is still self-hosted"
+assert_unguarded build "the finding names the job"
+assert_mentions "'self-hosted', 'vm', 'debian-13', 's'" "the finding names the flattened labels"
+
+# And the same shape with the guard, so the case above is failing on
+# the missing guard rather than on the list resolution itself.
+new_tree matrix_list_value_guarded
+cat > "$TREE/.github/workflows/w.yml" <<EOF
+name: W
+on:
+  pull_request:
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - runner: [self-hosted, vm, debian-13, s]
+    runs-on: \${{ matrix.runner }}
+    if: >-
+      github.event_name != 'pull_request'
+      || ${GUARD}
+    steps:
+      - run: make build
+EOF
+run_checker
+assert_status 0 "a guarded job with a list-valued matrix runner passes"
+
+# An empty runs-on matches no runner, so the job is broken rather than
+# GitHub-hosted. Reading it as GitHub-hosted would exempt it.
+new_tree runs_on_empty
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on: []
+    steps:
+      - run: make build
+EOF
+run_checker
+assert_status 1 "an empty runs-on is unresolvable, not hosted"
+assert_mentions "cannot resolve" "the finding says it could not resolve it"
 
 # A runs-on the checker cannot resolve is a failure, not a pass. The
 # permissive reading is how this class of check comes to verify nothing.
@@ -306,7 +406,7 @@ jobs:
 EOF
 run_checker
 assert_status 1 "runs-on without the self-hosted label is still self-hosted"
-assert_mentions "job lint" "the finding names the job"
+assert_unguarded lint "the finding names the job"
 
 # The group form with no labels. A runner group's membership lives in
 # the organisation's settings, not in this tree, so it may hold
@@ -343,7 +443,7 @@ jobs:
 EOF
 run_checker
 assert_status 1 "a runs-on group's labels decide whether it is self-hosted"
-assert_mentions "job lint" "the finding names the job"
+assert_unguarded lint "the finding names the job"
 
 # The guard written with its operands the other way round. `==` is
 # symmetric, so rejecting this would be a false failure a contributor
@@ -380,7 +480,7 @@ jobs:
 EOF
 run_checker
 assert_status 1 "a string-form on: is in scope"
-assert_mentions "job lint" "the finding names the job"
+assert_unguarded lint "the finding names the job"
 
 new_tree on_list
 cat > "$TREE/.github/workflows/w.yml" <<'EOF'
@@ -394,7 +494,7 @@ jobs:
 EOF
 run_checker
 assert_status 1 "a list-form on: is in scope"
-assert_mentions "job lint" "the finding names the job"
+assert_unguarded lint "the finding names the job"
 
 # A cross-repository reusable-workflow call. The runner is named in the
 # other repository, which this check cannot read, so the permissive
@@ -493,6 +593,33 @@ run_checker
 assert_status 1 "a local uses: naming no workflow in the tree fails"
 assert_mentions "cannot tell what runners" "the finding says what it could not read"
 
+# A local callee that is in the tree but does not declare
+# workflow_call. Treating "it is in .github/workflows" as "it is
+# checked directly" would skip the caller while the scope test above
+# skips the callee, leaving its self-hosted job examined by nothing.
+new_tree local_uses_not_callable
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  call:
+    uses: ./.github/workflows/called.yml
+EOF
+cat > "$TREE/.github/workflows/called.yml" <<'EOF'
+name: Called
+on:
+  workflow_dispatch:
+jobs:
+  lint:
+    runs-on: [self-hosted, vm, debian-13, s]
+    steps:
+      - run: make lint
+EOF
+run_checker
+assert_status 1 "a local callee that does not declare workflow_call fails"
+assert_mentions "does not declare workflow_call" "the finding says why it is not in scope"
+
 # A runner label actionlint has been taught about and this script has
 # not. The two lists are kept separately on purpose -- a pull request
 # can edit actionlint.yaml, and wave0-scan.sh runs the base branch's
@@ -583,6 +710,10 @@ jobs:
 EOF
 run_checker
 assert_status 0 "every allowlist entry resolving is clean"
+# This couples to ALLOWED's size on purpose: an eighth entry fails here
+# until allowlist_tree() above grows a job that matches it. Adding to
+# the allowlist is a security decision, so it should cost a test edit.
+# If this is what failed, it is the ratchet firing, not an off-by-one.
 assert_mentions "7 of 7 allowlist entries matched" "it reports what matched, not the table size"
 
 # The same tree with ci.yml's check_paths removed. A dead entry exempts

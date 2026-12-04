@@ -356,6 +356,13 @@ jobs:
       # since the contributor's head may itself be a merge, so this
       # checks HEAD^2 is the pull request's head. Every pull request,
       # not only a fork's: the range scan below depends on it too.
+      #
+      # One expected false failure, now that it runs on same-repository
+      # pull requests as well: a push that lands between GitHub
+      # creating the merge ref and this job checking it out leaves
+      # HEAD^2 naming the previous head, so the step fails on a tree
+      # that is fine. Re-running the job against the new head clears
+      # it; there is nothing to fix.
       - name: Check HEAD is the pull request's merge commit
         if: github.event_name == 'pull_request'
         env:
@@ -424,7 +431,15 @@ jobs:
           fi
           gitleaks detect --source . --redact --verbose --no-banner \
             --log-opts="--diff-merges=first-parent HEAD^1..HEAD" || status=$?
-          rm -f .git/info/attributes
+          if [ "${IS_FORK}" = 'true' ]; then
+            # Only the branch above creates this file, so only it
+            # removes one: the runners are persistent, and
+            # actions/checkout's `git clean -ffdx` does not reach
+            # inside .git, so an unconditional rm here would delete
+            # whatever else had been put there. -f because gitleaks
+            # may have aborted before the file was written.
+            rm -f .git/info/attributes
+          fi
           exit "$status"
 
       # --log-opts="HEAD" scopes the scan to this branch and the
@@ -444,13 +459,14 @@ jobs:
   shellcheck:
     name: shellcheck
     runs-on: [self-hosted, vm, debian-13, s]
-    # 25 rather than the 15 the other cheap jobs use: the actionlint
-    # hook below has pre-commit download a Go toolchain and build the
-    # pinned release from source, on fresh cloud-init runners with no
-    # warm pre-commit cache, and that lands on top of shellcheck and
-    # six smoke tests. A slow bootstrap would otherwise surface as a
-    # timeout attributed to "shellcheck".
-    timeout-minutes: 25
+    # 15, as the other cheap jobs use. The actionlint hook below has
+    # pre-commit download a Go toolchain and build the pinned release
+    # from source, on a fresh cloud-init runner with no warm
+    # pre-commit cache, which looked like a reason to raise this.
+    # Measured instead: that cold build takes about 35 s and the whole
+    # job, shellcheck and six smoke tests included, under a minute, so
+    # 15 is already better than an order of magnitude of headroom.
+    timeout-minutes: 15
     needs: [check_paths]
     if: >-
       github.event_name != 'merge_group'
@@ -496,12 +512,27 @@ jobs:
       # which is what happens on a developer's machine, where the
       # pre-commit hook lints the YAML and not the shell inside it.
       # Here both run. .github/actionlint.yaml lists the exemptions.
+      #
+      # Only the `pre-commit` entry point goes on PATH, not the venv's
+      # whole bin directory. GITHUB_PATH *prepends*, so the directory
+      # would put the venv's python3 ahead of /usr/bin/python3 for every
+      # later step -- and `python3 -m venv` builds a venv without system
+      # site-packages, so the python3-yaml installed above would be
+      # invisible to `Check the fork guards` below. It would still pass,
+      # because pre-commit depends on PyYAML and pip pulls it into the
+      # venv, which makes the apt install inert and the real dependency
+      # a transitive one nothing declares. The symlink's shebang names
+      # the venv interpreter, so pre-commit still runs from the venv.
+      # The skillsaw job below does the same, for the same reason.
       - name: Install pre-commit
         run: |
           python3 -m venv "${RUNNER_TEMP}/venv-actionlint"
           "${RUNNER_TEMP}/venv-actionlint/bin/pip" install --quiet \
               --disable-pip-version-check pre-commit
-          echo "${RUNNER_TEMP}/venv-actionlint/bin" >> "${GITHUB_PATH}"
+          mkdir -p "${RUNNER_TEMP}/bin"
+          ln -sf "${RUNNER_TEMP}/venv-actionlint/bin/pre-commit" \
+              "${RUNNER_TEMP}/bin/pre-commit"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       - name: Lint the workflow files
         run: pre-commit run actionlint --all-files
@@ -661,12 +692,21 @@ jobs:
       # 668, so a bare `pip install` is refused with "error:
       # externally-managed-environment". pre-commit then builds the
       # skillsaw hook its own environment from the pinned rev.
+      #
+      # Only the `pre-commit` entry point on PATH, not the venv's bin
+      # directory: the shellcheck job's copy of this step has the
+      # reason. Here it is wave0-scan.sh's PyYAML preflight and its
+      # `python3 -I tools/check-fork-guards.py` that have to run the
+      # interpreter the step above installed python3-yaml for.
       - name: Install pre-commit
         run: |
           python3 -m venv "${RUNNER_TEMP}/venv-skillsaw"
           "${RUNNER_TEMP}/venv-skillsaw/bin/pip" install --quiet \
               --disable-pip-version-check pre-commit
-          echo "${RUNNER_TEMP}/venv-skillsaw/bin" >> "${GITHUB_PATH}"
+          mkdir -p "${RUNNER_TEMP}/bin"
+          ln -sf "${RUNNER_TEMP}/venv-skillsaw/bin/pre-commit" \
+              "${RUNNER_TEMP}/bin/pre-commit"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       # Just this hook. The others already have jobs of their own, and
       # running them again here would report the same failure under two

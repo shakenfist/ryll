@@ -179,22 +179,56 @@ def runner_labels(job):
         if not labels:
             return None
         return list(labels)
-    items = spec if isinstance(spec, list) else [spec]
+    # A work list rather than one pass over `runs-on`, so that a label
+    # reached by resolving a matrix reference goes through exactly the
+    # same rules as one written literally. A matrix value may itself be
+    # a list -- `runs-on: ${{ matrix.runs-on }}` with an `include:`
+    # entry of `runs-on: [self-hosted, vm, debian-13-docker, l]`, which
+    # is release.yml's shape -- and stringifying that list yields
+    # "['self-hosted'", "'vm'", ... , none of which match a label, so
+    # the job would have read as GitHub-hosted and been exempted in
+    # silence.
+    pending = list(spec) if isinstance(spec, list) else [spec]
     labels = []
-    for item in items:
+    resolved_keys = set()
+    while pending:
+        item = pending.pop(0)
+        if isinstance(item, list):
+            pending.extend(item)
+            continue
+        if isinstance(item, dict) or item is None:
+            # The group/labels form nested inside a matrix value, or an
+            # empty list entry. Both are shapes this cannot read as a
+            # label, and unresolvable is a failure, not a pass.
+            return None
         item = str(item)
         reference = re.fullmatch(r'\$\{\{\s*matrix\.([A-Za-z0-9_-]+)\s*\}\}', item.strip())
         if reference:
-            resolved = matrix_values(job, reference.group(1))
+            key = reference.group(1)
+            if key in resolved_keys:
+                # A matrix key that resolves back to itself. GitHub
+                # does not accept it, and resolving it here would not
+                # terminate.
+                return None
+            resolved_keys.add(key)
+            resolved = matrix_values(job, key)
             if not resolved:
                 return None
-            for value in resolved:
-                labels.extend(str(value).split(','))
+            pending.extend(resolved)
             continue
         if '${{' in item:
             return None
-        labels.append(item)
-    return [label.strip() for label in labels]
+        labels.extend(item.split(','))
+    labels = [label.strip() for label in labels if label.strip()]
+    if not labels:
+        # `runs-on: []`, or one that resolves only to empty strings.
+        # GitHub matches no runner for it, so the job is broken rather
+        # than GitHub-hosted -- and reading it as GitHub-hosted is the
+        # permissive direction, which is the one this never takes. The
+        # group form with no labels is refused just above for the same
+        # reason.
+        return None
+    return labels
 
 
 def normalise(expression):
@@ -288,14 +322,30 @@ def main():
     if not paths:
         sys.exit('check-fork-guards: no workflow files found; refusing to pass')
 
-    present = {os.path.basename(path) for path in paths}
+    # Parsed up front rather than file by file, because a job's local
+    # `uses:` is only in scope if the file it names declares
+    # workflow_call, and that is read from the callee rather than from
+    # the caller.
+    parsed = {}
+    for path in paths:
+        with open(path, encoding='utf-8') as handle:
+            parsed[os.path.basename(path)] = yaml.safe_load(handle)
+
+    present = set(parsed)
+    # The files a local `uses:` may name. A file this cannot parse as a
+    # mapping, or one whose `on:` does not name workflow_call, is not
+    # in it: the jobs inside such a file are skipped by the scope test
+    # below, so treating a call to it as "checked directly" would leave
+    # a self-hosted job in it examined by nothing.
+    callable_locally = {
+        callee for callee, workflow in parsed.items()
+        if isinstance(workflow, dict) and 'workflow_call' in triggers(workflow)
+    }
     failures = check_label_drift(root)
     matched = set()
     checked = 0
-    for path in paths:
-        name = os.path.basename(path)
-        with open(path, encoding='utf-8') as handle:
-            workflow = yaml.safe_load(handle)
+    for name in sorted(parsed):
+        workflow = parsed[name]
         if not isinstance(workflow, dict):
             failures.append(f'{name}: not a mapping, so its jobs cannot be read')
             continue
@@ -330,9 +380,17 @@ def main():
                 # workflow's runners, not on one named here.
                 callee = local_callee(str(uses))
                 if callee is not None:
-                    if callee in present:
+                    if callee in callable_locally:
                         # Checked directly: it is in this tree and
                         # workflow_call is in scope above.
+                        continue
+                    if callee in present:
+                        failures.append(
+                            f'{name}: job {job_id} calls {uses}, which is in '
+                            f'.github/workflows but does not declare '
+                            f'workflow_call, so this check does not examine '
+                            f'its jobs (GitHub refuses the call too)'
+                        )
                         continue
                     failures.append(
                         f'{name}: job {job_id} calls {uses}, which is not in '

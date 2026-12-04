@@ -214,13 +214,29 @@ help:
 devcontainer:
 	docker build -t $(RYLL_IMAGE) $(DEVCONTAINER_DIR)
 
+# Refuse a symlinked cargo cache, for the same reason target-dir
+# refuses a symlinked target/: .gitignore lists /.cargo-cache/ with a
+# trailing slash, so a branch can commit a `.cargo-cache` symlink, and
+# the default CARGO_CACHE is inside the checkout. `mkdir -p` follows
+# one, and ensure-cache's root `chown -R /cache` follows it off the
+# checkout and onto the host. Both recipes below use it: the directory
+# rule does not run when the directories already exist, which is
+# exactly the state a committed symlink arrives in.
+REFUSE_CACHE_SYMLINK = \
+	if [ -L "$(CARGO_CACHE)" ]; then \
+		echo "$(CARGO_CACHE) is a symlink; refusing to create or chown through it" >&2; \
+		exit 1; \
+	fi
+
 # Create cargo cache directories
 $(CARGO_CACHE)/registry $(CARGO_CACHE)/git:
+	@$(REFUSE_CACHE_SYMLINK)
 	mkdir -p $@
 
 # Ensure cargo cache directories are writable by the build user.
 # A previous root-owned docker run can leave these owned by root.
 ensure-cache: devcontainer $(CARGO_CACHE)/registry $(CARGO_CACHE)/git
+	@$(REFUSE_CACHE_SYMLINK)
 	@if [ ! -w "$(CARGO_CACHE)/registry" ] || [ ! -w "$(CARGO_CACHE)/git" ]; then \
 		echo "Fixing cargo cache permissions..."; \
 		docker run --rm \
