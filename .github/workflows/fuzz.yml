@@ -90,10 +90,14 @@ jobs:
     # would be cancelled by night N+1, the report job skips `cancelled`,
     # and the lane goes silent in precisely the runner-starvation
     # condition it was written for, every night the pool stays starved.
-    # Left to queue instead, night N is failed by GitHub after 24h and
-    # correctly files `--no-artifact`. A dispatch superseding a nightly
-    # keeps its documented meaning, and its `cancelled` result is the
-    # one the report job is right to ignore.
+    # Left to queue instead, night N is ended by GitHub's job-queue
+    # limit after 24h, which is at worst no worse -- and a day later.
+    # Whether that ending arrives as `failure` (so this lane files
+    # `--no-artifact`) or as `cancelled` (so it does not) is NOT
+    # settled: GitHub documents both (#867). See "The 24-hour queue
+    # limit" in docs/ci.md before relying on either. A dispatch
+    # superseding a nightly keeps its documented meaning, and its
+    # `cancelled` result is the one the report job is right to ignore.
     concurrency:
       group: ${{ github.workflow }}-fuzz-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}

@@ -14,6 +14,11 @@ self-hosted-runner:
     - m
     - l
     - xl
+    # Bound-job labels (see "The Proxmox lane" in docs/ci.md). The
+    # per-job bind- token is a dynamic expression, so actionlint does
+    # not check it and it cannot be enumerated here.
+    - bound-debian-13-docker
+    - bound-l
 
 # Ignore certain shellcheck rules from run: blocks in workflow files.
 # These are overly pedantic for CI workflow scripts where the inputs are
