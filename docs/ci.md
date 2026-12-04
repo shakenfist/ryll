@@ -142,13 +142,27 @@ It refuses a `pull_request_target` trigger outright, because the
 guard's own `github.event_name != 'pull_request'` arm is true for that
 event and would permit it, and it fails rather than assuming a job is
 GitHub-hosted whenever it cannot tell: a `runs-on` built from an
-expression it cannot evaluate, a `runs-on: {group: ...}` with no
-labels (a runner group's membership is not in this repository), a
-`uses:` naming a local workflow that is not in the tree, or a
-cross-repository `uses:` with neither the guard nor an `ALLOWED`
-entry. "Self-hosted" is decided by the fleet's whole label set —
-`vm`, `static`, `debian-13`, `debian-13-docker`, `claude-code` and the
-`xs`–`xl` sizes — not by the literal `self-hosted` label, because
+expression it cannot evaluate *and* naming no label it knows to be
+self-hosted, a `runs-on: {group: ...}` with no labels (a runner group's
+membership is not in this repository), a `uses:` naming a local
+workflow that is not in the tree, or a cross-repository `uses:` with
+neither the guard nor an `ALLOWED` entry.
+
+An unreadable expression beside a label it does know is not
+unresolvable, because GitHub *ands* the labels in a `runs-on` — a
+runner matches only if it carries all of them — so an extra label can
+only narrow which runners match and can never move a job off the pool
+its other labels name. A bound lane is exactly that shape:
+`[self-hosted, bound-debian-13-docker, bound-l, "bind-${{ github.run_id
+}}-…"]` resolves to a self-hosted job that needs the guard, not to a
+`runs-on` nobody can read. The narrowing argument says nothing about a
+list with no recognised self-hosted label in it, so that case stays
+unresolvable.
+
+"Self-hosted" is decided by the fleet's whole label set — `vm`,
+`static`, `debian-13`, `debian-13-docker`, `claude-code`, the
+`xs`–`xl` sizes and the `bound-*` labels — not by the literal
+`self-hosted` label, because
 GitHub matches a runner on any subset of its labels and
 `runs-on: [vm, debian-13, s]` reaches the pool without naming it. That
 list is kept in the script rather than read from
