@@ -39,7 +39,7 @@ enqueue` status check:
 | `cargo audit` | self-hosted `s` | RustSec advisory check with the `cargo audit` CLI: fails on a vulnerability, prints unmaintained and unsound warnings without failing. It does not use `rustsec/audit-check`, whose check-run update fails intermittently ([rustsec/audit-check#56](https://github.com/rustsec/audit-check/issues/56)) |
 | `cargo deny` | self-hosted `s` | Licence, ban, and advisory policy (`deny.toml`) |
 | `gitleaks` | self-hosted `s` | Secret scanning over full history |
-| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh` and `tools/test-fuzz-targets.sh` |
+| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, `pre-commit run actionlint` and `tools/check-fork-guards.py`, then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh`, `tools/test-fuzz-targets.sh` and `tools/test-check-fork-guards.sh` |
 | `bidi and zero-width` | self-hosted `s` | `tools/check-bidi.sh` |
 | `source size ratchet` | self-hosted `s` | `tools/source-size-ratchet.py`, which fails when a source file over 1,500 lines grows past its entry in `tools/source-size-baseline`, or when a new file crosses that line with no entry |
 | `runner label contract` | self-hosted `s` | `tools/check-runner-labels.py`, which fails when a `runs-on` carrying a `bind-` token carries anything but `self-hosted` and `bound-*` labels, when a `bound-*` label appears with no token, when a `bind-` token is not per-run, or when it cannot read a `runs-on` at all (see ["The Proxmox lane"](#the-proxmox-lane)), then `tools/test-check-runner-labels.py` |
@@ -69,32 +69,48 @@ so it is both safe to run and the one CI signal a fork pull request
 still gets. It does read its configuration from the tree it scans, so
 on a fork pull request `.gitleaks.toml` and `.gitleaksignore` are first
 replaced with the base branch's; a fork that needs an ignore entry has
-to have it added on `develop`. That swap leaves three other ways to
-hide a credential, so a fork pull request's `gitleaks` job scans the
-pull request's own commits a second time with each one closed:
+to have it added on `develop`.
+
+**Every** pull request's `gitleaks` job then scans the pull request's
+own commits a second time, each merge diffed against its first parent.
+That second scan is not a fork measure: `git log -p` prints no patch
+for a merge commit, so content that exists only in a merge resolution
+— a conflict resolved by pasting a credential — reaches no scan at
+all, and a branch on this repository can do that as easily as a fork
+can. The history scan does not catch it even when the credential
+survives into the final tree, because it reads patches.
+
+The configuration swap leaves a fork two further ways to hide a
+credential, and the second scan closes both for a fork only:
 
 - An inline `gitleaks:allow` comment silences the finding on its line
-  whatever the configuration says. The second scan reads every file
-  through a textconv that renames the comment, so it suppresses
-  nothing, and prose that only mentions it, with no credential on the
-  line, is still not a finding. (Debian's gitleaks 8.16 has no
-  `--ignore-gitleaks-allow`; `tools/wave0-scan.sh` uses that flag.)
+  whatever the configuration says. On a fork pull request the scan
+  reads every file through a textconv that renames the comment, so it
+  suppresses nothing, and prose that only mentions it, with no
+  credential on the line, is still not a finding. (Debian's gitleaks
+  8.16 has no `--ignore-gitleaks-allow`; `tools/wave0-scan.sh` uses
+  that flag.) It stays fork-only because someone with write access may
+  legitimately add an allow for a false positive in the very pull
+  request that adds the line, and neutralising it would reject their
+  own exemption.
 - A `.gitattributes` marking a file `-diff`, or a NUL byte in the
   file, makes `git log -p` print `Binary files differ` instead of its
-  patch. The textconv is attached in `.git/info/attributes`, which
-  outranks every `.gitattributes`, and git diffs a file with a
-  textconv as text.
-- `git log -p` prints no patch for a merge commit, so content that
-  exists only in a merge resolution would reach no scan. The second
-  scan diffs each merge against its first parent.
+  patch. The same textconv closes that, since git diffs a file with a
+  textconv as text, and it is attached in `.git/info/attributes`,
+  which outranks every `.gitattributes`.
 
 The range starts at the merge ref's first parent rather than the
 event's `base.sha`, which is stale when a run is repeated after
-`develop` has moved, and a step before both checks that the checkout
-really is that merge ref.
+`develop` has moved, and a step before it checks that the checkout
+really is that merge ref — on every pull request, since the range
+depends on it.
 
-A merge of `develop` into the fork's branch, diffed against its first
-parent, shows everything `develop` brought across as added by that
+There is no `merge_group` copy of the second scan. The queue builds
+its own merge commit and ejects the entry if it conflicts, so no queue
+merge carries a resolution a human wrote.
+
+A merge of `develop` into the pull request's branch, diffed against
+its first parent, shows everything `develop` brought across as added by that
 merge. So a finding attributed to a merge commit may be content
 `develop` already carries, which `.gitleaksignore` cannot match: its
 fingerprints name the commit that added the line. Check the line on
@@ -104,7 +120,67 @@ merge-attributed fingerprint gitleaks printed to `develop`'s
 
 `Check paths` and the three gates are unguarded too, because they run
 nothing from the tree: `Check paths` checks out only on `merge_group`,
-and reads a pull request's changed files from the API.
+and reads a pull request's changed files from the API. `Automated
+reviewer` is unguarded here for a different reason: it is a
+cross-repository `uses:` call, and the guard lives on the `review` job
+in shakenfist/actions' `pr-auto-review.yml`, which is a stronger place
+for it — a pull request to this repository cannot edit that file.
+
+`tools/check-fork-guards.py` is what keeps that list honest. It walks
+`.github/workflows/*.yml` and `*.yaml` and fails if any job that a
+pull request can start on a self-hosted runner does not carry the
+guard, unless the job is in the script's `ALLOWED` table — seven entries
+across six job names: `gitleaks`, `can_see_status`, `can_enqueue`,
+`can_merge` and `automated_reviewer` in `ci.yml`, plus `check_paths`
+in both `ci.yml` and `codeql-analysis.yml`, each with the reason it
+needs none. Adding a job to `ALLOWED` is a security decision and reads
+like one in a diff; a *stale* entry is a finding too, because an
+allowlist nobody is forced to prune stops reading like a decision at
+all.
+
+It refuses a `pull_request_target` trigger outright, because the
+guard's own `github.event_name != 'pull_request'` arm is true for that
+event and would permit it, and it fails rather than assuming a job is
+GitHub-hosted whenever it cannot tell: a `runs-on` built from an
+expression it cannot evaluate, a `runs-on: {group: ...}` with no
+labels (a runner group's membership is not in this repository), a
+`uses:` naming a local workflow that is not in the tree, or a
+cross-repository `uses:` with neither the guard nor an `ALLOWED`
+entry. "Self-hosted" is decided by the fleet's whole label set —
+`vm`, `static`, `debian-13`, `debian-13-docker`, `claude-code` and the
+`xs`–`xl` sizes — not by the literal `self-hosted` label, because
+GitHub matches a runner on any subset of its labels and
+`runs-on: [vm, debian-13, s]` reaches the pool without naming it. That
+list is kept in the script rather than read from
+`.github/actionlint.yaml`, since a pull request can edit that file and
+`tools/wave0-scan.sh` runs the base branch's checker against the pull
+request's tree; the check fails when actionlint knows a label the
+script does not, so the two cannot drift apart quietly.
+
+Its scope is workflows triggered by `pull_request`, plus local
+`workflow_call` workflows, since a `pull_request` workflow can call
+one. It does **not** cover the `issue_comment` lanes: `pr-re-review.yml`
+checks out `refs/pull/N/merge` on `[self-hosted, claude-code]` and
+`pr-retest.yml` on `[self-hosted, static]`, both gated by
+`shakenfist/actions/pr-bot-trigger`'s `authorized` and `same-repo`
+outputs rather than by this guard. Nothing checks that gating, so it
+is the second load-bearing control in this document with no red light
+behind it, after the fork-PR approval policy below.
+
+Without it the guard's failure mode is silence: a new self-hosted job
+added without one, or one copy dropped in a merge resolution, runs a
+fork's code on a runner holding `/srv/github/id_ci` and turns nothing
+red. The check reports how many guarded jobs it verified, and fails
+when that count is zero, because every guard removed at once would
+otherwise read exactly like a clean tree.
+
+It runs in pre-commit, in the `shellcheck` job, and — because that job
+is itself fork-guarded, so it does not run on the pull requests this
+matters most for — in `tools/wave0-scan.sh`, from the base branch's
+copy of the script and its allowlist. `tools/test-check-fork-guards.sh`
+tests the checker itself, for the same reason the fuzz reporting has a
+test: a checker that resolves no `runs-on` or reads no workflow passes
+exactly as a clean tree does.
 
 The guard is defence in depth, not the boundary. A pull request's
 workflows run from the pull request's own copy of `ci.yml`, so a fork
@@ -113,14 +189,68 @@ code. What stops that is GitHub's fork workflow approval — on this
 repository it requires approval for all external contributors, not
 only first-time ones — together with the reviewer reading the diff to
 `.github/` before approving. If that setting is ever relaxed, the guard
-stops being worth much. The daily configuration export does not
-capture it, so check it directly; this should print
+stops being worth much.
+
+Nothing checks it automatically, and nothing in this repository can.
+The endpoint is an administration-scoped read, and `GITHUB_TOKEN`
+cannot be granted that scope at all: `administration` is not one of
+the keys a workflow's `permissions:` block accepts. That is the same
+limit that makes the daily configuration export record no
+`bypass_actors` for any ruleset — see "Branch protection and the bot"
+below — so adding the policy to the export would not capture it
+either. An automated check needs a credential with
+`Administration: read`, which means a stored PAT or a GitHub App
+installation token: a decision about a new standing credential on the
+fleet, not a workflow edit, and it is not made here.
+
+So this is a by-hand check, and it is one of the two load-bearing
+controls in this document with no red light behind it — the other
+being `pr-bot-trigger`'s `same-repo` gating of the `issue_comment`
+lanes, named above. Run it after any change to
+the repository's Actions settings. It should print
 `all_external_contributors`:
 
 ```sh
 gh api repos/shakenfist/ryll/actions/permissions/fork-pr-contributor-approval \
   --jq .approval_policy
 ```
+
+### Linting the workflow files
+
+`actionlint` lints `.github/workflows/*.yml` from the
+`actionlint` pre-commit hook, and `ci.yml`'s `shellcheck` job runs
+that hook over the whole tree. It is there because a workflow's
+mistakes are quiet ones: a `needs:` entry naming a job that does
+not exist, a runner label the fleet does not have, or an
+expression that cannot evaluate, each skip a job rather than
+failing it, and `Can enqueue`'s jq counts a skipped dependency as
+success. The gate then goes green having run less than its table
+says.
+
+`.github/actionlint.yaml` carries the configuration, and did so
+for some time before anything ran it: the fleet's runner labels,
+and the four shellcheck rules exempted inside `run:` blocks. Add
+a new label there when a job starts using one, or actionlint
+fails on it.
+
+The hook is `actionlint`, not `actionlint-docker`, so the version
+comes from `.pre-commit-config.yaml`'s `rev` rather than a
+mutable image tag, and Renovate's pre-commit manager moves it.
+pre-commit builds a Go toolchain and that release into the hook's
+own environment, so neither the runner nor a developer's machine
+installs anything.
+
+One asymmetry is deliberate. actionlint shells out to
+`shellcheck` for the shell inside each `run:` block and skips
+that rule in silence when `shellcheck` is not on `PATH`, which is
+the usual case on a developer's machine. The CI step therefore
+runs after the job installs `shellcheck`, so the shell in a
+`run:` block is linted there even when the hook alone did not
+lint it locally. Nothing *executes* a `run:` block, which is why
+anything in one whose failure mode is silence belongs in a
+`tools/` script with a test instead, which is why the nightly
+fuzz lane's reporting lives in `tools/` rather than in
+`fuzz.yml`.
 
 The trade-off is that a fork pull request is otherwise untested by CI,
 and `Can enqueue`'s jq treats a skipped dependency as success, so the
@@ -223,10 +353,9 @@ The extraction lives in `tools/fuzz-targets.sh` rather than
 inline in the workflow. It decides which targets get fuzzed at
 all, which makes its failure mode silence — a target it drops is
 never built, never fails, and so is never reported — and nothing
-in this repository lints or tests a workflow `run:` block, since
-`tools/run-shellcheck.sh` globs `scripts/` and `tools/` and no
-job invokes `actionlint`. As a script it gets both, the second
-through `tools/test-fuzz-targets.sh`.
+in this repository *tests* a workflow `run:` block: `actionlint`
+lints the shell in one, but no lane executes it. As a script it
+gets both, the second through `tools/test-fuzz-targets.sh`.
 
 The extraction is an `awk` pattern, not a TOML parser, so it can
 be shown valid TOML it does not understand — `name="x"` without
@@ -1046,6 +1175,13 @@ Ruleset changes are captured under `.github/exported-config/`
 by `export-repo-config.yml`, which runs daily and on demand. The
 export currently shows `"bypass_actors": []` although the live
 ruleset has two, so the audit trail does not record who can bypass.
+That is not a bug in the export: GitHub omits the field from a
+ruleset's representation for a reader without administration access,
+and `GITHUB_TOKEN` cannot be granted it — `administration` is not one
+of the keys a `permissions:` block accepts. The shared workflow
+therefore says it could not look rather than claiming there was
+nothing to see. The same limit is why the fork-PR approval policy
+above has no automated check.
 
 Two properties of the ruleset bite when editing it. `PUT
 /rulesets/{id}` replaces the `rules` array and `bypass_actors`
@@ -1286,11 +1422,41 @@ compiles. To contain that, the Makefile splits the build in two:
   is the only build step allowed network access.
 - the targets that compile the workspace — `build`,
   `build-tokio-console`, `release`, `release-rdp`, `check-windows`,
-  `test`, `lint`, `lint-fix` and `package-check` — then run in the devcontainer with
-  `--network none` and the cargo cache mounted read-only. A malicious build
-  script cannot reach a C2 or exfiltrate secrets (its download call
-  fails and the build aborts loudly), and it cannot poison the
-  cache for the rest of the job.
+  `test`, `test-crates`, `lint` and `package-check` — then run in
+  the devcontainer with `--network none`, the cargo cache mounted
+  read-only, and the checkout mounted read-only with only `target/`
+  writable. A malicious build script cannot reach a C2 or exfiltrate
+  secrets (its download call fails and the build aborts loudly), and
+  it cannot poison the cache or rewrite the tree for the rest of the
+  job.
+
+The read-only checkout is not redundant with the read-only cache.
+`CARGO_CACHE` defaults to `.cargo-cache` *inside* the checkout, so
+with a writable `/workspace` a build script could rewrite
+`/workspace/.cargo-cache/registry/src` — which cargo trusts once a
+source is marked `.cargo-ok`, and which CI's cargo-cache action then
+saves and carries forward through its prefix `restore-keys` — or
+plant `core.fsmonitor` or `core.hooksPath` in `/workspace/.git/config`
+and have it run on the host, with network, at the next `git` command
+there: pre-commit's own `git diff`, or a developer's `git status`.
+Measured on this tree: under the old mount a container could write
+`.git/config`, `.cargo-cache/` and `ryll/src/main.rs`; under the new
+one all three are refused and `target/` still is not.
+
+What a build script can still write is `target/`, so treat `target/`
+as being exactly as trustworthy as the code compiled into it.
+
+The `target-dir` prerequisite creates `target/` on the host first,
+because docker cannot create a mountpoint inside a read-only mount,
+and refuses to proceed if `target` is a symlink: it is gitignored
+only as a directory, so a branch could commit a `target` symlink and
+mounting that writable would hand a build script whatever it points
+at.
+
+`lint-fix` is the one exception. `cargo fmt` and `clippy --fix`
+rewrite sources, and clippy compiles the dependency tree to do it, so
+its build scripts run with the whole checkout writable. It is
+documented as trusted-code-only and CI never runs it.
 
 This is the same reason docs.rs builds every crate offline, and is
 what would have turned the 2026-08-20 `arrayref` / `proc-macro1`

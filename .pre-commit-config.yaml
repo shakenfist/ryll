@@ -21,6 +21,24 @@ repos:
     hooks:
       - id: gitleaks
 
+  # The workflow files themselves. Their failure mode is silence: a bad
+  # `needs:` entry, a runner label the fleet does not have or an
+  # expression that cannot evaluate does not fail a run, it skips the
+  # job -- and a skipped job satisfies the gates' jq, which treats a
+  # skipped dependency as success. .github/actionlint.yaml has carried
+  # the fleet's runner labels and the shellcheck exemptions for the
+  # `run:` blocks since before anything ran actionlint, so the
+  # configuration this lints with is the one already maintained here.
+  #
+  # The `actionlint` hook, not `actionlint-docker`: it builds the
+  # pinned release from source in pre-commit's own environment, so the
+  # version comes from the rev below rather than from a mutable image
+  # tag, and Renovate's pre-commit manager keeps it current.
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+
   # Lints the agent context (AGENTS.md and anything else an agent is
   # given) for malformed structure, smuggled instructions and the like.
   # Renovate's pre-commit manager keeps the rev current.
@@ -104,6 +122,39 @@ repos:
         language: script
         pass_filenames: false
         files: ^tools/(test-)?rdp-smoke
+
+      # The fork guards on the self-hosted jobs, whose failure mode is
+      # silence: a new self-hosted job added without one, or one copy
+      # dropped in a merge resolution, turns nothing red -- it simply
+      # runs a fork's code on a runner holding the CI mesh key. A
+      # skipped job even satisfies the gates, whose jq counts a skipped
+      # dependency as success. Reads .github/workflows/ with PyYAML;
+      # no network, no gh.
+      #
+      # -I (isolated mode) keeps tools/ off sys.path, as the source
+      # size ratchet does below, so a module a pull request plants
+      # beside the script cannot shadow the standard library or PyYAML
+      # from inside the check.
+      - id: check-fork-guards
+        name: fork guards on self-hosted jobs
+        entry: python3 -I tools/check-fork-guards.py
+        language: system
+        pass_filenames: false
+        # .github/actionlint.yaml as well as the workflows: the checker
+        # fails when actionlint knows a runner label its own
+        # SELF_HOSTED_LABELS does not, so adding one there has to run it.
+        files: ^(\.github/workflows/|\.github/actionlint\.yaml$|tools/check-fork-guards\.py$)
+
+      # And the checker itself, whose failure mode is the same silence
+      # one step further out: a checker that resolves no runs-on, reads
+      # no workflow or allowlists everything passes exactly as a clean
+      # tree does. Workflow fixtures in scratch trees; python3 only.
+      - id: check-fork-guards-test
+        name: fork guard checker smoke test
+        entry: ./tools/test-check-fork-guards.sh
+        language: script
+        pass_filenames: false
+        files: ^tools/(test-)?check-fork-guards
 
       # And MERGE-TEMPLATE.md's Wave 0 scanner, whose failure mode is a
       # scan that reads nothing, or reads the contributor's configuration,

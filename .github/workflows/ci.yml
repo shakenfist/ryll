@@ -349,16 +349,22 @@ jobs:
       # tools/ script: this job is unguarded, so it runs nothing from
       # the checkout. Same-repository pull requests keep their own, so a
       # false positive can still be ignored in the pull request adding it.
-      # Both fork-only steps below read the base branch as HEAD^1, which
-      # holds only on the merge ref actions/checkout gives a pull_request:
+      # Both steps below read the base branch as HEAD^1, which holds
+      # only on the merge ref actions/checkout gives a pull_request:
       # checked out at the head commit instead, HEAD^1 would be a commit
-      # the fork chose. A second parent alone does not prove it, since
-      # the fork's head may itself be a merge, so this checks HEAD^2 is
-      # the pull request's head.
+      # the contributor chose. A second parent alone does not prove it,
+      # since the contributor's head may itself be a merge, so this
+      # checks HEAD^2 is the pull request's head. Every pull request,
+      # not only a fork's: the range scan below depends on it too.
+      #
+      # One expected false failure, now that it runs on same-repository
+      # pull requests as well: a push that lands between GitHub
+      # creating the merge ref and this job checking it out leaves
+      # HEAD^2 naming the previous head, so the step fails on a tree
+      # that is fine. Re-running the job against the new head clears
+      # it; there is nothing to fix.
       - name: Check HEAD is the pull request's merge commit
-        if: >-
-          github.event_name == 'pull_request'
-          && github.event.pull_request.head.repo.full_name != github.repository
+        if: github.event_name == 'pull_request'
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
@@ -382,34 +388,58 @@ jobs:
             fi
           done
 
-      # The swap above leaves a fork three ways to hide a credential
-      # from gitleaks: an inline gitleaks:allow comment, which silences
-      # the finding on its line whatever the configuration says; a
-      # .gitattributes marking a file -diff, or a NUL byte in it, either
-      # of which prints its patch as "Binary files differ"; and a merge
-      # resolution, which `git log -p` prints no patch for. So the pull
-      # request's commits are scanned again, each merge diffed against
-      # its first parent, and every file read through a textconv that
-      # renames the allow comment. The textconv is attached in
-      # .git/info/attributes, which outranks every .gitattributes, and
-      # a file with a textconv is diffed as text. Debian's gitleaks 8.16
-      # has no --ignore-gitleaks-allow, which tools/wave0-scan.sh uses
-      # instead. The range starts at the merge ref's first parent, not
-      # the event's base.sha, which is stale on a re-run after develop
-      # moves. Inline, like the step above, because this job runs
-      # nothing from the checkout.
+      # `git log -p`, which the history scan below runs, prints no patch
+      # for a merge commit, so content that exists only in a merge
+      # resolution is read by nothing. That is true of a branch on this
+      # repository as much as of a fork: a conflict resolved by pasting
+      # a credential is invisible either way. So every pull request's
+      # own commits are scanned again here, each merge diffed against
+      # its first parent. The range starts at the merge ref's first
+      # parent, not the event's base.sha, which is stale on a re-run
+      # after develop moves. Inline, like the step above, because this
+      # job runs nothing from the checkout.
+      #
+      # A fork gets two further defences, which a branch on this
+      # repository does not. The configuration swap above leaves it two
+      # more ways to hide a credential: an inline gitleaks:allow
+      # comment, which silences the finding on its line whatever the
+      # configuration says, and a .gitattributes marking a file -diff,
+      # or a NUL byte in it, either of which prints the patch as
+      # "Binary files differ". A textconv closes both -- it renames the
+      # allow comment, and a file with a textconv is diffed as text --
+      # and is attached in .git/info/attributes, which outranks every
+      # .gitattributes. It stays fork-only deliberately: someone with
+      # write access to this repository may add an inline allow for a
+      # false positive in the very pull request that adds the line, and
+      # neutralising it here would reject their own exemption. Debian's
+      # gitleaks 8.16 has no --ignore-gitleaks-allow, which
+      # tools/wave0-scan.sh uses instead.
+      #
+      # There is no merge_group copy of this step. The queue builds its
+      # own merge commit and refuses the entry if it conflicts, so no
+      # queue merge carries a resolution a human wrote.
       - name: Scan the pull request's commits, merges included
-        if: >-
-          github.event_name == 'pull_request'
-          && github.event.pull_request.head.repo.full_name != github.repository
+        if: github.event_name == 'pull_request'
+        env:
+          IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
         run: |
-          mkdir -p .git/info && echo '* diff=neutralise-allow' > .git/info/attributes
-          export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.neutralise-allow.textconv \
-            GIT_CONFIG_VALUE_0="sed -e 's/gitleaks:allow/gitleaks-allow-ignored/g'"
           status=0
+          if [ "${IS_FORK}" = 'true' ]; then
+            mkdir -p .git/info && echo '* diff=neutralise-allow' > .git/info/attributes
+            export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=diff.neutralise-allow.textconv \
+              GIT_CONFIG_VALUE_0="sed -e 's/gitleaks:allow/gitleaks-allow-ignored/g'"
+          fi
           gitleaks detect --source . --redact --verbose --no-banner \
             --log-opts="--diff-merges=first-parent HEAD^1..HEAD" || status=$?
-          rm .git/info/attributes
+          if [ "${IS_FORK}" = 'true' ]; then
+            # Only the branch above creates this file, so only it
+            # removes one: the runners are persistent, and
+            # actions/checkout's `git clean -ffdx` does not reach
+            # inside .git, so an unconditional rm here would delete
+            # whatever else had been put there. -f because gitleaks
+            # may have aborted before the file was written.
+            rm -f .git/info/attributes
+          fi
           exit "$status"
 
       # --log-opts="HEAD" scopes the scan to this branch and the
@@ -429,6 +459,13 @@ jobs:
   shellcheck:
     name: shellcheck
     runs-on: [self-hosted, vm, debian-13, s]
+    # 15, as the other cheap jobs use. The actionlint hook below has
+    # pre-commit download a Go toolchain and build the pinned release
+    # from source, on a fresh cloud-init runner with no warm
+    # pre-commit cache, which looked like a reason to raise this.
+    # Measured instead: that cold build takes about 35 s and the whole
+    # job, shellcheck and six smoke tests included, under a minute, so
+    # 15 is already better than an order of magnitude of headroom.
     timeout-minutes: 15
     needs: [check_paths]
     if: >-
@@ -449,11 +486,76 @@ jobs:
       # that the `debian-13` image carries it -- and this job already
       # demonstrates that the image is not assumed to carry tooling.
       # Installing it costs nothing if it is already there.
-      - name: Install shellcheck and jq
-        run: sudo apt-get update && sudo apt-get install -y shellcheck jq
+      - name: Install shellcheck, jq and PyYAML
+        run: sudo apt-get update && sudo apt-get install -y shellcheck jq python3-yaml
 
       - name: Run shellcheck
         run: ./tools/run-shellcheck.sh
+
+      # The workflow files, which tools/run-shellcheck.sh does not
+      # reach: it globs scripts/ and tools/. A bad `needs:` entry, a
+      # runner label the fleet does not have or an expression that
+      # cannot evaluate skips a job rather than failing it, and `Can
+      # enqueue`'s jq counts a skipped dependency as success, so the
+      # gate goes green having run less than it reports.
+      #
+      # Through the pre-commit hook, not the binary, for the reason the
+      # skillsaw job below gives: .pre-commit-config.yaml's rev is then
+      # the only place the version is written down, and Renovate's
+      # pre-commit manager keeps it current. pre-commit builds the Go
+      # toolchain and the pinned release into its own environment, so
+      # this job installs neither.
+      #
+      # It runs after the shellcheck install deliberately. actionlint
+      # shells out to shellcheck for the shell in every `run:` block
+      # and silently skips that rule when shellcheck is not on PATH --
+      # which is what happens on a developer's machine, where the
+      # pre-commit hook lints the YAML and not the shell inside it.
+      # Here both run. .github/actionlint.yaml lists the exemptions.
+      #
+      # Only the `pre-commit` entry point goes on PATH, not the venv's
+      # whole bin directory. GITHUB_PATH *prepends*, so the directory
+      # would put the venv's python3 ahead of /usr/bin/python3 for every
+      # later step -- and `python3 -m venv` builds a venv without system
+      # site-packages, so the python3-yaml installed above would be
+      # invisible to `Check the fork guards` below. It would still pass,
+      # because pre-commit depends on PyYAML and pip pulls it into the
+      # venv, which makes the apt install inert and the real dependency
+      # a transitive one nothing declares. The symlink's shebang names
+      # the venv interpreter, so pre-commit still runs from the venv.
+      # The skillsaw job below does the same, for the same reason.
+      - name: Install pre-commit
+        run: |
+          python3 -m venv "${RUNNER_TEMP}/venv-actionlint"
+          "${RUNNER_TEMP}/venv-actionlint/bin/pip" install --quiet \
+              --disable-pip-version-check pre-commit
+          mkdir -p "${RUNNER_TEMP}/bin"
+          ln -sf "${RUNNER_TEMP}/venv-actionlint/bin/pre-commit" \
+              "${RUNNER_TEMP}/bin/pre-commit"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
+
+      - name: Lint the workflow files
+        run: pre-commit run actionlint --all-files
+
+      # The fork guards themselves, which actionlint knows nothing
+      # about. A new self-hosted job without one, or one copy dropped
+      # in a merge resolution, runs a fork's code on a runner holding
+      # /srv/github/id_ci and ~/.shakenfist, and nothing goes red --
+      # the guard's whole failure mode is silence. The allowlist of
+      # jobs that need none is in the script, with a reason each.
+      #
+      # This job is itself fork-guarded, so on a fork pull request this
+      # step does not run. tools/wave0-scan.sh runs the same check from
+      # the base branch's copy, which is the reading that gates
+      # approving a fork's CI at all.
+      - name: Check the fork guards
+        run: python3 -I tools/check-fork-guards.py
+
+      # And the checker, whose own failure mode is the same silence:
+      # one that resolves no runs-on or reads no workflow passes like a
+      # clean tree.
+      - name: Test the fork guard checker
+        run: ./tools/test-check-fork-guards.sh
 
       # The audit range is the one part of the audit scripts whose
       # failure mode is silence, so its guards are pinned by a scratch-
@@ -615,16 +717,34 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
+      # tools/test-wave0-scan.sh below drives the fork-guard check,
+      # which is python3 reading YAML, and wave0-scan.sh refuses to run
+      # without PyYAML rather than reporting a false finding. Same
+      # image and same reasoning as the shellcheck job above: the
+      # debian-13 image is not assumed to carry tooling, and installing
+      # it costs nothing if it is already there.
+      - name: Install PyYAML
+        run: sudo apt-get update && sudo apt-get install -y python3-yaml
+
       # Into a venv, not the system python: the runners enforce PEP
       # 668, so a bare `pip install` is refused with "error:
       # externally-managed-environment". pre-commit then builds the
       # skillsaw hook its own environment from the pinned rev.
+      #
+      # Only the `pre-commit` entry point on PATH, not the venv's bin
+      # directory: the shellcheck job's copy of this step has the
+      # reason. Here it is wave0-scan.sh's PyYAML preflight and its
+      # `python3 -I tools/check-fork-guards.py` that have to run the
+      # interpreter the step above installed python3-yaml for.
       - name: Install pre-commit
         run: |
           python3 -m venv "${RUNNER_TEMP}/venv-skillsaw"
           "${RUNNER_TEMP}/venv-skillsaw/bin/pip" install --quiet \
               --disable-pip-version-check pre-commit
-          echo "${RUNNER_TEMP}/venv-skillsaw/bin" >> "${GITHUB_PATH}"
+          mkdir -p "${RUNNER_TEMP}/bin"
+          ln -sf "${RUNNER_TEMP}/venv-skillsaw/bin/pre-commit" \
+              "${RUNNER_TEMP}/bin/pre-commit"
+          echo "${RUNNER_TEMP}/bin" >> "${GITHUB_PATH}"
 
       # Just this hook. The others already have jobs of their own, and
       # running them again here would report the same failure under two

@@ -6,9 +6,10 @@
 # This is the part of the nightly fuzz lane that decides *what* gets
 # reported; tools/report-fuzz-failure.sh decides what an issue says.
 # It lives in a script for the same reason its two siblings do:
-# nothing in this repository lints or tests a workflow `run:` block --
-# tools/run-shellcheck.sh globs scripts/ and tools/, and no job
-# invokes actionlint -- and this block's failure mode is silence. A
+# nothing in this repository *tests* a workflow `run:` block --
+# actionlint, which the shellcheck job runs, lints the shell in one,
+# but no lane executes it -- and this block's failure mode is
+# silence. A
 # report job that walks the markers wrongly is indistinguishable, from
 # the outside, from a nightly with nothing to report. See
 # tools/test-report-fuzz-run.sh.

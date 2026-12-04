@@ -7,11 +7,11 @@
 # This lives in a script rather than inline in .github/workflows/fuzz.yml
 # because it decides which targets the nightly fuzzes at all, and its
 # failure mode is silence: a target that quietly falls out of the list is
-# never built, never fails, and so is never reported. Nothing lints or
-# tests a workflow `run:` block -- tools/run-shellcheck.sh globs scripts/
-# and tools/, and no job invokes actionlint -- so the same reasoning that
-# put tools/report-fuzz-failure.sh under a smoke test applies here. See
-# tools/test-fuzz-targets.sh.
+# never built, never fails, and so is never reported. Nothing *tests* a
+# workflow `run:` block -- actionlint, which the shellcheck job runs,
+# lints the shell in one, but no lane executes it -- so the same
+# reasoning that put tools/report-fuzz-failure.sh under a smoke test
+# applies here. See tools/test-fuzz-targets.sh.
 #
 # The `[[bin]]` tables in fuzz/Cargo.toml are the source rather than a
 # glob over fuzz_targets/, because that manifest is what

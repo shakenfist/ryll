@@ -257,8 +257,9 @@ echo "== the marker names the workflow and the walk both hard-code =="
 # report-fuzz-run.sh reads, so the script and its test can agree
 # perfectly while .github/workflows/fuzz.yml -- the only thing that
 # ever *writes* these files -- quietly disagrees. Nothing else joins
-# the two: tools/run-shellcheck.sh globs scripts/ and tools/, and no
-# job runs actionlint, so a `run:` block is unlinted and untested.
+# the two: actionlint, which the shellcheck job runs, checks the shell
+# in a `run:` block but not the file names it writes, and no lane
+# executes the block.
 # Renaming targets-ran.txt in the workflow alone would make every
 # night file --run-failure with all three suites green, which is the
 # silent misdiagnosis this lane exists to close.

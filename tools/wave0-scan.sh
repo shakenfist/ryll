@@ -25,10 +25,11 @@
 # are what decide what `make` and CI would run, and they have to be read
 # by eye before either. It then runs the scanners and summarises.
 #
-# Needs git, GNU grep (for -P) and xargs (for -r), pre-commit, and
-# network access the first time pre-commit builds the gitleaks and
-# skillsaw environments; it checks for the tools before scanning, so a
-# missing one is a usage error rather than a finding. That means a Linux
+# Needs git, GNU grep (for -P) and xargs (for -r), pre-commit, python3
+# with PyYAML (for the fork-guard check), and network access the first
+# time pre-commit builds the gitleaks and skillsaw environments; it
+# checks for the tools before scanning, so a missing one is a usage
+# error rather than a finding. That means a Linux
 # host or the devcontainer. tools/test-wave0-scan.sh pins its
 # behaviour, and CI's skillsaw job runs that test.
 #
@@ -50,6 +51,12 @@ die() {
 [ $# -eq 1 ] || die "usage: wave0-scan.sh REF"
 command -v git >/dev/null || die "git is not installed"
 command -v pre-commit >/dev/null || die "pre-commit is not installed"
+# The fork-guard check is python3 reading YAML. Without these it exits
+# non-zero, which check() would report as a finding on a clean branch --
+# and this script's output is what gates approving a fork's CI, so a
+# false finding here is worse than a usage error.
+command -v python3 >/dev/null || die "python3 is not installed"
+python3 -I -c 'import yaml' 2>/dev/null || die "PyYAML is not installed (Debian: python3-yaml)"
 printf 'x\n' | grep -qP 'x' 2>/dev/null || die "grep does not support -P; GNU grep is needed"
 xargs -r true </dev/null 2>/dev/null || die "xargs does not support -r; GNU xargs is needed"
 
@@ -239,11 +246,35 @@ skillsaw_tree() {
     (cd "$WORK/pr" && run_hook skillsaw)
 }
 
+fork_guards() {
+    # The pull request's workflows, read by the base branch's checker
+    # and its allowlist. CI's own copy of this check is in a job that is
+    # itself fork-guarded, so on a fork pull request -- the one case
+    # where a missing guard matters most, and the reading this script
+    # exists for -- it does not run. Here it does.
+    #
+    # The checker walks up from its own path to find .github/workflows,
+    # so the base branch's copy goes into the pull request's worktree
+    # rather than being run from the base one. A fork that adds an
+    # unguarded job cannot allowlist it by editing the script: that copy
+    # is overwritten here.
+    # A base branch with no checker at all is a usage error, not a
+    # finding: the same distinction the python3 and PyYAML preflights
+    # draw. Reported as a finding it would read as the contributor
+    # having dropped a guard, which is the opposite of what happened.
+    [ -f "$WORK/base/tools/check-fork-guards.py" ] \
+        || die "${BASE_REF} has no tools/check-fork-guards.py, so there is no base copy to scan with"
+    cp "$WORK/base/tools/check-fork-guards.py" "$WORK/pr/tools/check-fork-guards.py" \
+        || return 1
+    (cd "$WORK/pr" && python3 -I tools/check-fork-guards.py)
+}
+
 check "Unicode controls in changed files (check-bidi.sh)" bidi_files
 check "Unicode controls in messages and patches" no_match "$BIDI_PATTERN"
 check "Prompt-injection shapes" no_match "$INJECTION"
 check "Credentials (gitleaks)" gitleaks_range
 check "Agent context (skillsaw)" skillsaw_tree
+check "Fork guards on self-hosted jobs" fork_guards
 
 echo
 if [ ${#FAILED[@]} -gt 0 ]; then
