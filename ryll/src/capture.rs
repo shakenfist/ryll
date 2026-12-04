@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use pcap_file::pcap::{PcapHeader, PcapPacket, PcapWriter};
+use pcap_file::pcap::{PcapHeader, PcapPacket, PcapWriteError, PcapWriter};
 use pcap_file::DataLink;
 use tracing::{debug, info, warn};
 
@@ -51,8 +51,9 @@ struct PcapChannelWriter {
     client_seq: u32,
     server_seq: u32,
     client_port: u16,
-    /// Frames the pcap writer refused. The first is logged; a pcap
-    /// missing frames is otherwise indistinguishable from a quiet one.
+    /// Frames the pcap refused, on construction or on write. The
+    /// first is logged; a pcap missing frames is otherwise
+    /// indistinguishable from a quiet one.
     refused_frames: u64,
 }
 
@@ -121,8 +122,13 @@ impl PcapChannelWriter {
     }
 
     fn write_frame(&mut self, frame: &[u8], elapsed: std::time::Duration) {
-        let packet = PcapPacket::new(elapsed, frame.len() as u32, frame);
-        if let Err(e) = self.writer.write_packet(&packet) {
+        // pcap-file validates a packet on construction as well as on
+        // write, and both mean the same thing here: a frame the pcap
+        // will not carry. One `Result` keeps `refused_frames` honest.
+        let written = PcapPacket::new(elapsed, frame.len() as u32, frame)
+            .map_err(PcapWriteError::from)
+            .and_then(|packet| self.writer.write_packet(&packet));
+        if let Err(e) = written {
             self.refused_frames += 1;
             if self.refused_frames == 1 {
                 warn!(
