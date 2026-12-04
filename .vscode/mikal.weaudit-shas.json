@@ -17,10 +17,6 @@
       "sha": "93f4cbb152c8c9e1822d48d4fa45eabef5602ba3",
       "date": "2026-10-14"
     },
-    ".github/actionlint.yaml": {
-      "sha": "96f8de34ab79cb7b61c051138f54f4a00618f9ab",
-      "date": "2026-09-26"
-    },
     ".github/workflows/export-repo-config.yml": {
       "sha": "b9b3936053b8685ef0ae47f656b2f35aa62ba637",
       "date": "2026-10-05"
@@ -40,10 +36,6 @@
     ".gitleaksignore": {
       "sha": "1f53f681ae0be57f075ddf35696097b2771a9b0e",
       "date": "2026-11-08"
-    },
-    ".pre-commit-config.yaml": {
-      "sha": "659d420112301ce60dca79a8e298ff4d888d076c",
-      "date": "2026-11-23"
     },
     "MERGE-TEMPLATE.md": {
       "sha": "3745059d23bab5792a82857766ddaa4fcb85ceab",
@@ -71,10 +63,6 @@
     },
     "docs/channel-diagnostics-audit.md": {
       "sha": "e8c4593128727350081deba6ac4d473121caad4c",
-      "date": "2026-11-29"
-    },
-    "docs/ci.md": {
-      "sha": "1f4fe969851f4278eb07dca4121d7f53a45acec7",
       "date": "2026-11-29"
     },
     "docs/configuration.md": {

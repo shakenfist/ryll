@@ -312,10 +312,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/actionlint.yaml",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_parse_connect_response.rs",
       "author": "mikal"
     },
@@ -868,10 +864,6 @@
       "author": "mikal"
     },
     {
-      "path": ".pre-commit-config.yaml",
-      "author": "mikal"
-    },
-    {
       "path": "PUSH-AUDIT.md",
       "author": "mikal"
     },
@@ -913,10 +905,6 @@
     },
     {
       "path": "docs/channel-diagnostics-audit.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/ci.md",
       "author": "mikal"
     },
     {
