@@ -392,10 +392,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/display_gui.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/settings.rs",
       "author": "mikal"
     },

@@ -173,10 +173,6 @@
       "sha": "02ab9fde0444561003cf645f7918666177dce78c",
       "date": "2026-11-22"
     },
-    "ryll/src/display_gui.rs": {
-      "sha": "e363fd1127f0d1201f7272ca4c3da13e2ec9a499",
-      "date": "2026-10-17"
-    },
     "ryll/src/input_egui.rs": {
       "sha": "44b5e6e108ab73c57fadd40d5e279be56694ff12",
       "date": "2026-11-03"
