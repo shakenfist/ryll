@@ -276,6 +276,7 @@ fn test_display_snapshot_serialises() {
     snap.glz_dictionary_cap_bytes = 268_435_456;
     snap.glz_dictionary_evictions_total = 5;
     snap.glz_dictionary_evicted_bytes_total = 1_048_576;
+    snap.glz_dictionary_cross_refs_abandoned = 7;
     let text = serde_json::to_string_pretty(&snap).unwrap();
     let with_caps: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(with_caps["image_cache_evictions_total"], json!(42));
@@ -292,6 +293,7 @@ fn test_display_snapshot_serialises() {
         with_caps["glz_dictionary_evicted_bytes_total"],
         json!(1_048_576u64)
     );
+    assert_eq!(with_caps["glz_dictionary_cross_refs_abandoned"], json!(7));
 }
 
 #[test]
@@ -633,6 +635,8 @@ fn test_webdav_snapshot_serialises() {
         last_request_ts_secs: Some(0.5),
         last_response_ts_secs: Some(0.9),
         decompressed_size_limit_exceeded_count: 1,
+        mux_clients_dropped_backpressure: 2,
+        mux_frames_discarded_after_close: 3,
         ..Default::default()
     };
     snap.messages_recv_by_opcode.insert(1, 10);
@@ -656,6 +660,8 @@ fn test_webdav_snapshot_serialises() {
     assert_eq!(v["last_request_ts_secs"], json!(0.5));
     assert_eq!(v["last_response_ts_secs"], json!(0.9));
     assert_eq!(v["decompressed_size_limit_exceeded_count"], json!(1));
+    assert_eq!(v["mux_clients_dropped_backpressure"], json!(2));
+    assert_eq!(v["mux_frames_discarded_after_close"], json!(3));
 }
 
 #[test]

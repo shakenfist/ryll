@@ -248,6 +248,17 @@ pub struct DisplaySnapshot {
     /// non-zero value means the server asked for more concurrent
     /// video streams than the client will carry decoders for.
     pub streams_rejected_total: u64,
+    /// Cumulative count of `STREAM_ACTIVATE_REPORT` messages whose
+    /// trigger values were clamped into the range the STREAM_REPORT
+    /// send predicate can safely use — the frame-window floor, or the
+    /// report timeout's floor or ceiling. One per clamped message, not
+    /// one per clamped field. Nothing is refused: the stream still
+    /// reports, on the client's own cadence rather than the one asked
+    /// for, so the server can still adapt its bitrate. Non-zero means
+    /// the server asked for a cadence that would have made the send
+    /// trigger fire on every inbound frame; the matching warning names
+    /// the stream and both values.
+    pub activate_reports_clamped: u64,
     /// Currently-open SPICE video streams (one entry per active
     /// `STREAM_CREATE`). Empty when the server has not promoted
     /// any region to a stream. See `StreamSnapshot`.
@@ -337,6 +348,18 @@ pub struct DisplaySnapshot {
     /// Cumulative bytes freed by GLZ-dictionary cap-driven
     /// evictions since session start.
     pub glz_dictionary_evicted_bytes_total: u64,
+    /// Cross-image GLZ references skipped without waiting because
+    /// the image that referenced them had already spent its share
+    /// of the cross-reference timeout. Nothing is refused: the
+    /// reference is unsatisfied and is skipped exactly as a
+    /// reference to a cap-evicted id is, it simply does not pay a
+    /// second timeout to find that out. Non-zero means some image
+    /// referenced ids the dictionary did not have — either a server
+    /// encoding against a window this session has already dropped,
+    /// or a server trying to make one image hold the display
+    /// channel's task. Counted on the shared dictionary, so it
+    /// spans every display channel in the session.
+    pub glz_dictionary_cross_refs_abandoned: u64,
     /// Min H.264 decode duration (µs) over the most recent
     /// `MAX_RECENT_DECODES` calls. Zero when no H.264 frame
     /// has been decoded this session.
@@ -533,6 +556,14 @@ pub struct MainSnapshot {
     pub keepalive_timeout_fired: bool,
     /// See `DisplaySnapshot::writer_dropped_count`.
     pub writer_dropped_count: u64,
+    /// Cumulative count of `CHANNELS_LIST` messages refused because
+    /// they advertised more channels than a session can link. Non-zero
+    /// means the server offered a list the client would otherwise have
+    /// turned into thousands of connections and tasks; the message was
+    /// dropped whole, so the session ran on with whatever list it had
+    /// already accepted — and if the refused list was the first, with
+    /// main alone and no picture.
+    pub channel_lists_refused: u64,
     /// Total `ChannelEvent`s the main channel discarded because the
     /// renderer's event queue stayed full for longer than
     /// `MAIN_EVENT_SEND_TIMEOUT`. Non-zero means the UI stopped draining
@@ -928,6 +959,18 @@ pub struct UsbredirSnapshot {
     /// Session-relative seconds of the most recent device-connect
     /// or device-disconnect event. `None` until the first one.
     pub last_device_event_ts_secs: Option<f64>,
+    /// Monotonic count of virtual-disk data-out phases refused since
+    /// session start because the server delivered more bytes than the
+    /// SCSI command declared. Nothing was written for any of them.
+    /// Non-zero means a server overshot a declared transfer, which a
+    /// well-behaved one never does; it counts across device
+    /// attachments, so it survives the disk being detached.
+    pub bulk_writes_refused: u64,
+    /// Count of `COMPRESSED_DATA` frames dropped because the
+    /// declared uncompressed size exceeded the 64 MiB safety
+    /// cap. A non-zero value indicates a misbehaving or
+    /// malicious server.
+    pub decompressed_size_limit_exceeded_count: u64,
 
     // --- protocol caps observed at handshake ---
     /// Capability bitmask the server reported in its Hello
@@ -1007,6 +1050,35 @@ pub struct WebdavSnapshot {
     /// cap. A non-zero value indicates a misbehaving or
     /// malicious server.
     pub decompressed_size_limit_exceeded_count: u64,
+    /// Cumulative count of mux clients dropped because the channel
+    /// could not hand their request data on: the client's outbound
+    /// queue was full. The client is closed rather than the data
+    /// discarded, because a hole in the middle of an HTTP request
+    /// corrupts that request where an EOF ends it cleanly and the
+    /// guest reconnects. Non-zero means a shared-folder client fell
+    /// far enough behind the guest to be given up on, which an
+    /// ordinary file transfer does not do.
+    ///
+    /// A client whose writer task has already exited is closed the
+    /// same way but is not counted here: that is the response that
+    /// closed before the guest finished sending its request, which is
+    /// how a rejected PUT ends and not a client falling behind.
+    pub mux_clients_dropped_backpressure: u64,
+    /// Cumulative count of mux frames discarded because they named a
+    /// client ryll had already closed. The guest keeps sending for a
+    /// few frames after a close ryll sent, and those bytes are the
+    /// middle of an HTTP request: taken for a new client they would
+    /// start one mid-stream, so they are dropped until the guest's own
+    /// disconnect frame releases the id or the hold on it lapses.
+    ///
+    /// Non-zero usually accompanies a client ryll dropped or refused,
+    /// where the close and the rest of the request crossed in flight.
+    /// It can also stand alone, for a guest that keeps writing to a
+    /// connection it has been told is closed, or for a spice-webdavd
+    /// that restarted and asked for an id ryll was still holding --
+    /// there the first frames of one connection are lost and the
+    /// share recovers by itself when the hold lapses.
+    pub mux_frames_discarded_after_close: u64,
 }
 
 /// Holds every per-channel snapshot `Arc<Mutex<T>>`. Includes
