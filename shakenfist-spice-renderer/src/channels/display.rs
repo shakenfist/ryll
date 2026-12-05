@@ -132,19 +132,24 @@ const MAX_SNAPSHOT_IMAGE_CACHE_IDS: usize = 64;
 const SNAPSHOT_SEND_PUBLISH_MIN_INTERVAL: std::time::Duration =
     std::time::Duration::from_millis(50);
 
-/// Substituted for a `STREAM_ACTIVATE_REPORT` `max_window_size` of
-/// zero. Zero makes the `num_frames >= max_window_size` trigger
-/// always true (`report_num_frames` is already >= 1 when the
-/// predicate runs), so a server could force a STREAM_REPORT marshal,
-/// a socket flush and a snapshot publish for every inbound
-/// `STREAM_DATA`. 5 is spice-server's own default.
-const STREAM_REPORT_DEFAULT_WINDOW_SIZE: u32 = 5;
+/// Floor for a `STREAM_ACTIVATE_REPORT` `max_window_size`.
+///
+/// The window is how many frames may pass before a STREAM_REPORT is
+/// due, and any window of zero *or one* makes the
+/// `num_frames >= max_window_size` trigger unconditionally true,
+/// because `report_num_frames` is already >= 1 when the predicate
+/// runs. A server could then force a STREAM_REPORT marshal, a socket
+/// flush and a snapshot publish for every inbound `STREAM_DATA`. A
+/// window of two to four is wasteful rather than pathological, but 5
+/// is spice-server's own default and no server needs feedback finer
+/// grained than it asks for, so one floor covers both cases.
+const STREAM_REPORT_MIN_WINDOW_SIZE: u32 = 5;
 
 /// Clamp range for a `STREAM_ACTIVATE_REPORT` `timeout_ms`.
 ///
 /// The floor keeps a server from requesting a report per frame; at
-/// 60 fps a 100 ms window is ~6 frames, comparable to the default
-/// window size of 5. The ceiling keeps the value inside `i32`, which
+/// 60 fps a 100 ms window is ~6 frames, comparable to the window
+/// floor of 5. The ceiling keeps the value inside `i32`, which
 /// the trigger predicate compares against: unclamped, any value from
 /// `0x8000_0000` up casts to a negative `i32` and makes the elapsed
 /// check unconditionally true. A server wanting reports less often
@@ -211,11 +216,13 @@ const STREAM_REPORT_DROP_SEQ_LEN_LIMIT: u32 = 3;
 ///
 /// `max_window_size` and `timeout_ms` are server-supplied and are
 /// clamped where `STREAM_ACTIVATE_REPORT` is parsed, not here: callers
-/// must pass a `max_window_size` of at least 1 (zero makes the first
-/// branch unconditionally true) and a `timeout_ms` of at most
-/// `i32::MAX` (larger values cast negative and make the second branch
-/// unconditionally true). See `STREAM_REPORT_DEFAULT_WINDOW_SIZE` and
-/// `STREAM_REPORT_MAX_TIMEOUT_MS`.
+/// must pass a `max_window_size` of at least
+/// `STREAM_REPORT_MIN_WINDOW_SIZE` — anything below the floor makes
+/// the first branch unconditionally true, since `num_frames` is
+/// already >= 1 when the predicate runs — and a `timeout_ms` of at
+/// most `i32::MAX` (larger values cast negative and make the second
+/// branch unconditionally true). See `STREAM_REPORT_MIN_WINDOW_SIZE`
+/// and `STREAM_REPORT_MAX_TIMEOUT_MS`.
 fn stream_report_should_send(
     num_frames: u32,
     max_window_size: u32,
@@ -238,13 +245,8 @@ fn stream_report_should_send(
 /// marshal, a socket flush and a snapshot publish for every inbound
 /// 18-byte STREAM_DATA. See the constants above for each bound.
 fn clamp_stream_report_params(max_window_size: u32, timeout_ms: u32) -> (u32, u32) {
-    let window = if max_window_size == 0 {
-        STREAM_REPORT_DEFAULT_WINDOW_SIZE
-    } else {
-        max_window_size
-    };
     (
-        window,
+        max_window_size.max(STREAM_REPORT_MIN_WINDOW_SIZE),
         timeout_ms.clamp(STREAM_REPORT_MIN_TIMEOUT_MS, STREAM_REPORT_MAX_TIMEOUT_MS),
     )
 }
@@ -983,6 +985,11 @@ pub struct DisplayChannel {
     /// `MAX_CONCURRENT_STREAMS`. Mirrored into
     /// `DisplaySnapshot::streams_rejected_total`.
     streams_rejected_total: u64,
+    /// Cumulative count of `STREAM_ACTIVATE_REPORT` messages at least
+    /// one of whose trigger values had to be clamped. One per message,
+    /// not one per field. Mirrored into
+    /// `DisplaySnapshot::activate_reports_clamped`.
+    activate_reports_clamped: u64,
     /// Bounded per-opcode message counters; flushed to the
     /// snapshot by `update_snapshot`. See `OpcodeCounters`.
     opcodes: OpcodeCounters,
@@ -1110,6 +1117,7 @@ impl DisplayChannel {
             stream_data_orphan_count: 0,
             stream_reports_sent_total: 0,
             streams_rejected_total: 0,
+            activate_reports_clamped: 0,
             opcodes: OpcodeCounters::new(
                 message_names::display_server,
                 message_names::display_client,
@@ -2221,7 +2229,8 @@ impl DisplayChannel {
                     timeout_ms: raw_timeout_ms,
                 }) = StreamActivateReport::decode(payload)
                 else {
-                    warn!(
+                    warn_once!(
+                        "display:stream_activate_report:short",
                         "display: short stream_activate_report payload ({} bytes)",
                         payload.len()
                     );
@@ -2231,10 +2240,20 @@ impl DisplayChannel {
                 let (max_window_size, timeout_ms) =
                     clamp_stream_report_params(raw_max_window_size, raw_timeout_ms);
                 if max_window_size != raw_max_window_size || timeout_ms != raw_timeout_ms {
-                    warn!(
+                    // One per clamped message: the warning covers both
+                    // the window and the timeout, and a message that
+                    // needed both clamped is still one message the
+                    // server got wrong.
+                    self.activate_reports_clamped = self.activate_reports_clamped.saturating_add(1);
+                    warn_once!(
+                        "display:stream_activate_report:clamped",
                         "display: stream_activate_report: id={} clamped window {}→{} \
                          timeout_ms {}→{}",
-                        stream_id, raw_max_window_size, max_window_size, raw_timeout_ms, timeout_ms
+                        stream_id,
+                        raw_max_window_size,
+                        max_window_size,
+                        raw_timeout_ms,
+                        timeout_ms
                     );
                 }
 
@@ -3429,6 +3448,7 @@ impl DisplayChannel {
         snap.glz_dictionary_cap_bytes = self.glz_dictionary.cap_bytes() as u64;
         snap.glz_dictionary_evictions_total = self.glz_dictionary.evictions_total();
         snap.glz_dictionary_evicted_bytes_total = self.glz_dictionary.evicted_bytes_total();
+        snap.glz_dictionary_cross_refs_abandoned = self.glz_dictionary.cross_refs_abandoned();
         snap.recent_decodes = self.recent_decodes.clone();
 
         // Cumulative decode counters and recent-window decode duration
@@ -3468,6 +3488,7 @@ impl DisplayChannel {
         snap.streams_created_total = self.streams_created_total;
         snap.streams_destroyed_total = self.streams_destroyed_total;
         snap.streams_rejected_total = self.streams_rejected_total;
+        snap.activate_reports_clamped = self.activate_reports_clamped;
         snap.stream_data_orphan_count = self.stream_data_orphan_count;
         snap.streams_recently_destroyed = self.recently_destroyed_streams.clone();
         snap.stream_reports_sent_total = self.stream_reports_sent_total;
@@ -4350,13 +4371,48 @@ mod tests {
     }
 
     #[test]
-    fn clamp_replaces_a_zero_window_with_the_server_default() {
-        // Zero makes `num_frames >= max_window_size` true on the very
-        // first frame, since report_num_frames is already >= 1 when
-        // the predicate runs.
-        let (window, _) = clamp_stream_report_params(0, 1000);
-        assert_eq!(window, STREAM_REPORT_DEFAULT_WINDOW_SIZE);
-        assert!(!stream_report_should_send(1, window, 0, 1000, 0));
+    fn clamp_raises_a_window_of_one_to_the_floor() {
+        // A window of one used to pass through unclamped, which is the
+        // same defect as a window of zero: `num_frames >= 1` is true on
+        // the very first frame, since report_num_frames is already >= 1
+        // when the predicate runs.
+        let (window, _) = clamp_stream_report_params(1, 1000);
+        assert_eq!(window, STREAM_REPORT_MIN_WINDOW_SIZE);
+    }
+
+    #[test]
+    fn clamp_raises_every_window_below_the_floor() {
+        for raw in [0u32, 1, 4] {
+            let (window, _) = clamp_stream_report_params(raw, 1000);
+            assert_eq!(
+                window, STREAM_REPORT_MIN_WINDOW_SIZE,
+                "window {raw} must be raised to the floor"
+            );
+        }
+        for raw in [
+            STREAM_REPORT_MIN_WINDOW_SIZE,
+            STREAM_REPORT_MIN_WINDOW_SIZE + 1,
+        ] {
+            let (window, _) = clamp_stream_report_params(raw, 1000);
+            assert_eq!(window, raw, "window {raw} is at or above the floor");
+        }
+    }
+
+    #[test]
+    fn a_clamped_window_of_one_does_not_report_on_every_frame() {
+        // The bug this floor closes: unclamped, a window of one made
+        // the frame-count branch fire on the first frame of every
+        // window, which is one STREAM_REPORT marshal, socket flush and
+        // snapshot publish per inbound STREAM_DATA.
+        let (window, timeout_ms) = clamp_stream_report_params(1, 1000);
+        assert!(
+            !stream_report_should_send(1, window, 0, timeout_ms, 0),
+            "a clamped window must not trigger on the first frame"
+        );
+        assert!(
+            stream_report_should_send(window, window, 0, timeout_ms, 0),
+            "the frame-count branch must still fire at the window's end"
+        );
     }
 
     #[test]
@@ -4615,6 +4671,115 @@ mod tests {
         assert_eq!(
             channel.streams_created_total, MAX_CONCURRENT_STREAMS as u64,
             "a refusal must not count as a creation"
+        );
+    }
+
+    /// A `STREAM_ACTIVATE_REPORT` payload asking for `window` frames
+    /// and `timeout_ms` milliseconds between reports.
+    fn stream_activate_report_payload(window: u32, timeout_ms: u32) -> Vec<u8> {
+        let mut v = Vec::new();
+        StreamActivateReport {
+            stream_id: 0,
+            unique_id: 7,
+            max_window_size: window,
+            timeout_ms,
+        }
+        .write(&mut v);
+        v
+    }
+
+    #[tokio::test]
+    async fn an_activate_report_below_the_window_floor_is_clamped_and_counted() {
+        let (mut channel, _peer) = test_display_channel().await;
+        channel
+            .handle_message(
+                display_server::STREAM_CREATE,
+                &stream_create_payload(0, SPICE_VIDEO_CODEC_TYPE_MJPEG),
+            )
+            .await
+            .expect("stream_create must not error");
+
+        channel
+            .handle_message(
+                display_server::STREAM_ACTIVATE_REPORT,
+                &stream_activate_report_payload(1, 1000),
+            )
+            .await
+            .expect("a clamped stream_activate_report is not an error");
+
+        assert_eq!(channel.activate_reports_clamped, 1);
+        let stream = channel.streams.get(&0).expect("stream 0 is live");
+        assert!(stream.report_is_active, "the report is still activated");
+        assert_eq!(
+            stream.report_max_window_size, STREAM_REPORT_MIN_WINDOW_SIZE,
+            "the stream must hold the clamped window, not the asked-for one"
+        );
+
+        channel.update_snapshot();
+        assert_eq!(
+            channel
+                .snapshot
+                .lock()
+                .expect("lock poisoned")
+                .activate_reports_clamped,
+            1
+        );
+        // A server can send this message as often as it likes, so the
+        // log line is bounded and the counter carries the repeats.
+        assert!(
+            logging::warn_once_keys().contains(&"display:stream_activate_report:clamped"),
+            "the clamp has to log once per session, not once per message"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_activate_report_inside_the_bounds_is_not_counted() {
+        // One count per clamped message, and none at all for a message
+        // that needed nothing clamped — a counter that ticks for every
+        // activate report says nothing about the server.
+        let (mut channel, _peer) = test_display_channel().await;
+        channel
+            .handle_message(
+                display_server::STREAM_CREATE,
+                &stream_create_payload(0, SPICE_VIDEO_CODEC_TYPE_MJPEG),
+            )
+            .await
+            .expect("stream_create must not error");
+
+        channel
+            .handle_message(
+                display_server::STREAM_ACTIVATE_REPORT,
+                &stream_activate_report_payload(STREAM_REPORT_MIN_WINDOW_SIZE, 1000),
+            )
+            .await
+            .expect("stream_activate_report must not error");
+
+        assert_eq!(channel.activate_reports_clamped, 0);
+        assert_eq!(
+            channel
+                .streams
+                .get(&0)
+                .expect("stream 0 is live")
+                .report_max_window_size,
+            STREAM_REPORT_MIN_WINDOW_SIZE
+        );
+    }
+
+    #[tokio::test]
+    async fn an_activate_report_with_both_values_clamped_counts_once() {
+        let (mut channel, _peer) = test_display_channel().await;
+
+        channel
+            .handle_message(
+                display_server::STREAM_ACTIVATE_REPORT,
+                &stream_activate_report_payload(1, u32::MAX),
+            )
+            .await
+            .expect("a clamped stream_activate_report is not an error");
+
+        assert_eq!(
+            channel.activate_reports_clamped, 1,
+            "the count is per message, not per clamped field"
         );
     }
 
@@ -5617,6 +5782,75 @@ mod tests {
         let (_, _, width, height, pixels) = &events[0];
         assert_eq!((*width, *height), (2, 2));
         assert_eq!(pixels, &rgba);
+    }
+
+    /// A GLZ stream of `refs` cross-image references, each naming the
+    /// id one before this image's own, which an empty dictionary has
+    /// never held. Two pixels wide per reference, so the references
+    /// cover the whole image.
+    fn glz_cross_ref_stream(refs: u32) -> Vec<u8> {
+        let mut stream = Vec::new();
+        stream.extend_from_slice(b"  ZL");
+        stream.extend_from_slice(&[0, 1, 0, 1, 0x18]); // GLZ 1.1, top-down RGB32
+        for value in [refs * 2, 1, refs * 8] {
+            stream.extend_from_slice(&value.to_be_bytes());
+        }
+        stream.extend_from_slice(&1u64.to_be_bytes()); // image id
+        stream.extend_from_slice(&1u32.to_be_bytes()); // window head dist
+        for _ in 0..refs {
+            // Two pixels from image_dist 1 at no extra offset.
+            stream.extend_from_slice(&[0x40, 0x00, 0x01]);
+        }
+        stream
+    }
+
+    /// The dictionary's abandoned-reference count has to reach the
+    /// published snapshot, which is the only place a bug report can
+    /// read it: `StatsResult` has no member for it. Asserted through a
+    /// real decode rather than by setting the field, so deleting the
+    /// line that publishes it fails here.
+    #[tokio::test]
+    async fn abandoned_glz_cross_refs_reach_the_published_snapshot() {
+        let (mut channel, _peers) = test_display_channel().await;
+        let refs = 3u32;
+        let stream = glz_cross_ref_stream(refs);
+        let zlib = deflate(&stream);
+        let mut data = Vec::new();
+        data.extend_from_slice(&(stream.len() as u32).to_le_bytes());
+        data.extend_from_slice(&(zlib.len() as u32).to_le_bytes());
+        data.extend_from_slice(&zlib);
+        let image = SpiceImage {
+            descriptor: image_descriptor(9, ImageType::ZlibGlzRgb, 0, refs * 2, 1),
+            payload: ImagePayload::Other(data),
+        };
+
+        channel
+            .handle_message(
+                display_server::DRAW_COPY,
+                &draw_copy_payload((0, 0, refs * 2, 1), &[], &image),
+            )
+            .await
+            .expect("an image with unsatisfiable references is not an error");
+
+        // The first reference waits out the image's whole budget and
+        // is the one the `glz:cross_ref_timeout` warning names; every
+        // later one is abandoned without waiting, which is what this
+        // counter carries.
+        assert_eq!(
+            channel.glz_dictionary.cross_refs_abandoned(),
+            u64::from(refs) - 1,
+            "the dictionary counted the abandoned references"
+        );
+        channel.update_snapshot();
+        assert_eq!(
+            channel
+                .snapshot
+                .lock()
+                .expect("lock poisoned")
+                .glz_dictionary_cross_refs_abandoned,
+            u64::from(refs) - 1,
+            "and the snapshot publishes what the dictionary counted"
+        );
     }
 
     #[tokio::test]

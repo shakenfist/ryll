@@ -4,9 +4,14 @@
 /// (channel type 11). This carries multiplexed HTTP traffic between
 /// the guest's spice-webdavd daemon and the client's embedded WebDAV
 /// server. Each mux client gets a DuplexStream pair connecting the
-/// mux layer to a per-client hyper/dav-server instance.
-use std::collections::HashMap;
+/// mux layer to a per-client hyper/dav-server instance, and three
+/// tasks of its own: the dav-server, a reader that carries responses
+/// back to the channel task, and a writer that carries requests into
+/// the duplex. The channel task never waits for any of them — see
+/// `spawn_client_writer` for the cycle that would otherwise close.
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{Context, Result};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, WriteHalf};
@@ -26,10 +31,17 @@ use shakenfist_spice_protocol::messages::{
     make_message, Notify as NotifyMessage, Ping, ReceiveBuffer, SetAck, WireType,
 };
 use shakenfist_spice_protocol::{
-    port_server, spicevmc_client, spicevmc_server, ChannelType, NotifySeverity,
+    port_server, spicevmc_client, spicevmc_server, warn_once, ChannelType, NotifySeverity,
 };
 
 use super::{ChannelEvent, DisconnectReason, EventSink, WebdavCommand, MAX_MESSAGE_BODY};
+
+/// One client id ryll closed, and the channel clock reading at which
+/// it was closed. See [`CLOSED_ID_HOLD`].
+struct ClosedClient {
+    id: i64,
+    at: Duration,
+}
 
 /// Response data from a per-client reader task back to the main loop.
 struct MuxResponse {
@@ -37,17 +49,132 @@ struct MuxResponse {
     data: Vec<u8>, // empty = client connection finished
 }
 
+/// Bytes buffered in each direction of a client's `DuplexStream`
+/// before a write to it blocks.
+const DUPLEX_BUFFER_BYTES: usize = 65536;
+
+/// Most mux clients served at once, to bound the tasks, duplex buffers
+/// and outbound queues a guest can ask the channel to hold.
+const MAX_CONCURRENT_CLIENTS: usize = 64;
+
+/// Chunks of request data one client's outbound queue holds before the
+/// client is dropped.
+///
+/// The queue only has to cover the time a client's server task spends
+/// on a request before it reads from the duplex again — a disk write,
+/// a directory walk, a scheduler hiccup — not to buffer a whole
+/// upload: the duplex behind it already holds
+/// `DUPLEX_BUFFER_BYTES`. Thirty-two chunks of at most
+/// `mux::MAX_MUX_SIZE` bytes each bounds one client at about 2 MiB,
+/// and the whole channel at about 128 MiB with
+/// `MAX_CONCURRENT_CLIENTS` clients stalled at once — the same order
+/// as the 64 MiB this channel already accepts for one compressed
+/// message. Deeper would buy a stalled client a longer grace period at
+/// a cost a guest can ask for sixty-four times over; shallower would
+/// start dropping clients for ordinary disk latency.
+const CLIENT_WRITE_QUEUE_DEPTH: usize = 32;
+
+/// Client ids remembered after ryll itself closed them, so that data
+/// already in flight for one cannot be read as a new client.
+///
+/// A close travels to the guest while frames it had already sent are
+/// still in the channel's buffer, and those frames carry the middle of
+/// an HTTP request. `MAX_CONCURRENT_CLIENTS` ids is more than that
+/// in-flight window needs and costs one `i64` each; the oldest is
+/// forgotten when a newer close needs the room, and an id is forgotten
+/// outright as soon as the guest acknowledges the close with a
+/// disconnect frame of its own.
+const RECENTLY_CLOSED_IDS: usize = MAX_CONCURRENT_CLIENTS;
+
+/// How long an id ryll closed stays closed when the guest never
+/// acknowledges the close.
+///
+/// The count bound above is not enough on its own, because the guest
+/// chooses the ids. spice-webdavd numbers its connections from a
+/// per-process counter, so a daemon that restarts -- the channel
+/// itself survives it, since the channel is to the SPICE server and
+/// not to the daemon -- starts again at the low ids ryll may still be
+/// holding, and the first frame of each such connection would be
+/// discarded for as long as the id was held. Nothing in the protocol
+/// distinguishes that frame from the tail of the request the previous
+/// daemon was sending, so the two are told apart by age instead: the
+/// tail arrives within one channel buffer's worth of reads, where a
+/// daemon restart takes orders of magnitude longer. Five seconds is
+/// far longer than the first and far shorter than the second.
+///
+/// A reused id inside the window still loses its first frames, which
+/// `mux_frames_discarded_after_close` counts and
+/// `webdav:mux:after_close` logs. It recovers without operator
+/// action, either when the guest's own disconnect frame releases the
+/// id or when the hold lapses.
+const CLOSED_ID_HOLD: Duration = Duration::from_secs(5);
+
 /// Per-client state for a mux-multiplexed HTTP connection.
 struct MuxClient {
     /// Bytes of HTTP request data received so far.
     bytes_received: u64,
-    /// Write half of the client end of the DuplexStream.
-    /// Request data from the guest is written here.
-    write_half: WriteHalf<tokio::io::DuplexStream>,
+    /// Request data from the guest, on its way to the write half of
+    /// the client end of the DuplexStream. The write half belongs to
+    /// the writer task rather than to the channel task, for the reason
+    /// `spawn_client_writer` gives.
+    write_tx: mpsc::Sender<Vec<u8>>,
     /// Handle for the hyper server task.
     server_handle: tokio::task::JoinHandle<()>,
     /// Handle for the response reader task.
     reader_handle: tokio::task::JoinHandle<()>,
+    /// Handle for the request writer task.
+    writer_handle: tokio::task::JoinHandle<()>,
+}
+
+impl MuxClient {
+    /// Abort every task this client owns.
+    ///
+    /// Every teardown path goes through here rather than aborting
+    /// handles one at a time, so a task added later cannot be left
+    /// running by the one path that forgot it.
+    fn abort(self) {
+        self.server_handle.abort();
+        self.reader_handle.abort();
+        self.writer_handle.abort();
+    }
+}
+
+/// Spawn the task that owns one client's duplex write half and writes
+/// the guest's request data into it.
+///
+/// This write cannot be awaited on the channel task. A client's
+/// hyper/dav-server task stops reading its duplex while it is blocked
+/// writing a response, and it blocks there when `response_tx` is full
+/// — and the channel task is the only thing that drains
+/// `response_tx`. Awaiting `write_all` on the channel task therefore
+/// closes a cycle: the duplex fills, the channel task blocks in the
+/// write, nothing drains the response queue, the client's server task
+/// never moves again, and the channel stops answering even a `PING`.
+/// Nothing in that cycle times out. With the write on a task of its
+/// own the channel task only ever `try_send`s, so a wedged client
+/// costs its own queue and nothing else.
+fn spawn_client_writer(
+    client_id: i64,
+    mut write_half: WriteHalf<tokio::io::DuplexStream>,
+    mut requests: mpsc::Receiver<Vec<u8>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        while let Some(data) = requests.recv().await {
+            if let Err(e) = write_half.write_all(&data).await {
+                warn_once!(
+                    "webdav:mux:write_failed",
+                    "webdav: failed to write to client {}: {}",
+                    client_id,
+                    e
+                );
+                break;
+            }
+        }
+        // Returning drops the write half, which gives hyper EOF — so
+        // dropping a client's `write_tx` is enough to end its
+        // connection, and the aborts on the teardown paths are a
+        // safety net rather than the mechanism.
+    })
 }
 
 pub struct WebdavChannel {
@@ -90,6 +217,8 @@ pub struct WebdavChannel {
     last_request_ts_secs: Option<f64>,
     last_response_ts_secs: Option<f64>,
     decompressed_size_limit_exceeded_count: u64,
+    mux_clients_dropped_backpressure: u64,
+    mux_frames_discarded_after_close: u64,
 
     // Sharing state
     shared_dir: Option<ShareDirConfig>,
@@ -97,6 +226,12 @@ pub struct WebdavChannel {
     // Mux protocol state
     demuxer: MuxDemuxer,
     clients: HashMap<i64, MuxClient>,
+    /// Ids ryll closed itself, oldest first. See
+    /// [`RECENTLY_CLOSED_IDS`] and [`CLOSED_ID_HOLD`].
+    recently_closed: VecDeque<ClosedClient>,
+    /// [`CLOSED_ID_HOLD`], as a field so that a test can shorten it
+    /// and assert that the hold lapses rather than waiting for it.
+    closed_id_hold: Duration,
 
     // Response channel: per-client reader tasks send
     // response data here for muxing back to the guest.
@@ -155,9 +290,13 @@ impl WebdavChannel {
             last_request_ts_secs: None,
             last_response_ts_secs: None,
             decompressed_size_limit_exceeded_count: 0,
+            mux_clients_dropped_backpressure: 0,
+            mux_frames_discarded_after_close: 0,
             shared_dir: auto_share_dir,
             demuxer: MuxDemuxer::new(),
             clients: HashMap::new(),
+            recently_closed: VecDeque::new(),
+            closed_id_hold: CLOSED_ID_HOLD,
             response_tx,
             response_rx,
             server: None,
@@ -408,13 +547,16 @@ impl WebdavChannel {
     /// Dispatch a single demuxed mux frame.
     async fn handle_mux_frame(&mut self, frame: MuxFrame) -> Result<()> {
         if frame.data.is_empty() {
-            // Client disconnect
+            // Client disconnect. The guest acknowledging a close ryll
+            // sent is what frees the id again: nothing more is in
+            // flight for it, so a later connection may reuse it.
+            self.forget_closed(frame.client_id);
             if let Some(client) = self.clients.remove(&frame.client_id) {
                 debug!("webdav: client {} disconnected by guest", frame.client_id);
-                // Dropping write_half causes hyper to see EOF.
-                // Abort tasks as a safety net.
-                client.server_handle.abort();
-                client.reader_handle.abort();
+                // Dropping write_tx ends the writer task, which drops
+                // the duplex write half and so causes hyper to see
+                // EOF. Abort tasks as a safety net.
+                client.abort();
             } else {
                 debug!(
                     "webdav: client {} disconnect for unknown client (stale close)",
@@ -422,37 +564,90 @@ impl WebdavChannel {
                 );
             }
         } else if let Some(client) = self.clients.get_mut(&frame.client_id) {
-            // Existing client — forward data to its DuplexStream
+            // Existing client — hand the data to its writer task.
+            // Never awaited; `spawn_client_writer` says why.
             client.bytes_received += frame.data.len() as u64;
-            if let Err(e) = client.write_half.write_all(&frame.data).await {
-                warn!(
-                    "webdav: failed to write to client {}: {}",
-                    frame.client_id, e
+            if let Err(e) = client.write_tx.try_send(frame.data) {
+                let full = matches!(e, mpsc::error::TrySendError::Full(_));
+                let reason = if full {
+                    "its request queue is full"
+                } else {
+                    "its writer task is gone"
+                };
+                warn_once!(
+                    "webdav:mux:client_dropped",
+                    "webdav: dropping client {}: {}",
+                    frame.client_id,
+                    reason
                 );
-                // Remove the broken client
-                if let Some(client) = self.clients.remove(&frame.client_id) {
-                    client.server_handle.abort();
-                    client.reader_handle.abort();
+                // Counted for a full queue only. `Closed` means the
+                // writer task has already exited, which it does when
+                // its write into the duplex fails -- hyper having
+                // dropped the read end because dav-server answered and
+                // closed while the guest was still sending the request
+                // body, as it does for a rejected PUT. That is an
+                // ordinary end to a request, not a client falling
+                // behind, and a counter the troubleshooting guide
+                // reads as backpressure must not carry it.
+                if full {
+                    self.mux_clients_dropped_backpressure =
+                        self.mux_clients_dropped_backpressure.saturating_add(1);
                 }
+                // The client goes, not the bytes: a gap in the middle
+                // of an HTTP request corrupts that request, where
+                // closing the connection ends it cleanly and the guest
+                // reconnects.
+                self.close_client(frame.client_id).await?;
             }
+        } else if self.is_closed(frame.client_id) {
+            // Data for a client ryll closed itself, which the guest
+            // sent before the close reached it. Taken for a new client
+            // it would start an HTTP request in the middle, so the
+            // bytes are discarded and the id stays closed until the
+            // guest's own disconnect frame releases it or the hold
+            // lapses -- see [`CLOSED_ID_HOLD`] for which of the two a
+            // guest that has reused the id depends on.
+            warn_once!(
+                "webdav:mux:after_close",
+                "webdav: discarding {} bytes for client {}, which ryll has closed",
+                frame.data.len(),
+                frame.client_id
+            );
+            self.mux_frames_discarded_after_close =
+                self.mux_frames_discarded_after_close.saturating_add(1);
+            self.update_snapshot();
         } else {
-            // New client — create DuplexStream pair and spawn tasks
-            let Some(ref server) = self.server else {
-                warn!(
+            // New client — create DuplexStream pair and spawn tasks.
+            // The server is cloned out (it wraps an `Arc`) rather than
+            // borrowed, so the paths below that refuse the client can
+            // still close it towards the guest.
+            let Some(server) = self.server.clone() else {
+                warn_once!(
+                    "webdav:mux:no_share",
                     "webdav: received data for client {} but no directory is shared",
                     frame.client_id
                 );
-                return Ok(());
+                // Closed rather than ignored: silence leaves the guest
+                // holding a connection nothing will ever answer, and
+                // re-deciding this for every frame of a request it
+                // keeps sending.
+                return self.close_client(frame.client_id).await;
             };
 
-            // Cap concurrent clients to prevent resource exhaustion
-            if self.clients.len() >= 64 {
-                warn!(
+            // Cap concurrent clients to prevent resource exhaustion.
+            // Checked before any task is spawned, so a rejected client
+            // has nothing to tear down.
+            if self.clients.len() >= MAX_CONCURRENT_CLIENTS {
+                warn_once!(
+                    "webdav:mux:client_cap",
                     "webdav: rejecting client {} — too many concurrent clients ({})",
                     frame.client_id,
                     self.clients.len()
                 );
-                return Ok(());
+                // Closed for the reason the no-share path gives: the
+                // guest is told, rather than left waiting on a
+                // connection ryll has decided not to serve.
+                return self.close_client(frame.client_id).await;
             }
 
             info!(
@@ -461,14 +656,13 @@ impl WebdavChannel {
                 frame.data.len(),
             );
 
-            let (client_end, server_end) = tokio::io::duplex(65536);
-            let (read_half, mut write_half) = tokio::io::split(client_end);
+            let (client_end, server_end) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+            let (read_half, write_half) = tokio::io::split(client_end);
 
             // Spawn server task: hyper + dav-server on the server end
-            let server_clone = server.clone();
             let cid = frame.client_id;
             let server_handle = tokio::spawn(async move {
-                if let Err(e) = server_clone.serve_client(server_end).await {
+                if let Err(e) = server.serve_client(server_end).await {
                     debug!("webdav: server task for client {} ended: {}", cid, e);
                 }
             });
@@ -508,26 +702,39 @@ impl WebdavChannel {
                 }
             });
 
-            // Write initial request data
-            if let Err(e) = write_half.write_all(&frame.data).await {
-                warn!(
-                    "webdav: failed to write initial data for client {}: {}",
-                    frame.client_id, e
+            // Spawn writer task: owns the duplex write half and writes
+            // the guest's request data into it, off the channel task.
+            let (write_tx, write_rx) = mpsc::channel(CLIENT_WRITE_QUEUE_DEPTH);
+            let writer_handle = spawn_client_writer(frame.client_id, write_half, write_rx);
+
+            let client = MuxClient {
+                bytes_received: frame.data.len() as u64,
+                write_tx,
+                server_handle,
+                reader_handle,
+                writer_handle,
+            };
+
+            // Queue the initial request data. The queue is empty and
+            // its writer was spawned a moment ago, so this cannot
+            // fail; it is handled rather than unwrapped because the
+            // alternative is a client in the map whose first bytes
+            // never arrive.
+            if let Err(e) = client.write_tx.try_send(frame.data) {
+                warn_once!(
+                    "webdav:mux:initial_queue",
+                    "webdav: failed to queue initial data for client {}: {}",
+                    frame.client_id,
+                    e
                 );
-                server_handle.abort();
-                reader_handle.abort();
-                return Ok(());
+                client.abort();
+                // Not in the map yet, so this closes nothing here; it
+                // is the guest that has to be told, and the id that
+                // has to stay closed.
+                return self.close_client(frame.client_id).await;
             }
 
-            self.clients.insert(
-                frame.client_id,
-                MuxClient {
-                    bytes_received: frame.data.len() as u64,
-                    write_half,
-                    server_handle,
-                    reader_handle,
-                },
-            );
+            self.clients.insert(frame.client_id, client);
 
             // Count this new connection as an HTTP request received
             // and record when it arrived.
@@ -544,25 +751,29 @@ impl WebdavChannel {
         if resp.data.is_empty() {
             // Client connection finished — send close frame to guest
             debug!("webdav: client {} finished, sending close", resp.client_id);
-            self.send_mux_close(resp.client_id).await?;
-            if let Some(client) = self.clients.remove(&resp.client_id) {
-                client.server_handle.abort();
-                client.reader_handle.abort();
-            }
-            // active_session_count decreased; flush snapshot.
-            self.update_snapshot();
+            self.close_client(resp.client_id).await?;
         } else {
             let n = resp.data.len() as u64;
             self.send_mux_frame(resp.client_id, &resp.data).await?;
             self.http_response_bytes_sent = self.http_response_bytes_sent.saturating_add(n);
             self.last_response_ts_secs = Some(self.traffic.elapsed().as_secs_f64());
+            // The send above flushes the snapshot, and it does so
+            // before these two are updated — so without a flush here
+            // the published byte count and timestamp lag a whole chunk
+            // behind, and stay at their initial values altogether for a
+            // response that reached the guest in a single chunk.
+            self.update_snapshot();
         }
         Ok(())
     }
 
     async fn handle_vmc_compressed_data(&mut self, payload: &[u8]) -> Result<()> {
         if payload.len() < 5 {
-            warn!("webdav: compressed_data too short: {} bytes", payload.len());
+            warn_once!(
+                "webdav:compressed_data:short",
+                "webdav: compressed_data too short: {} bytes",
+                payload.len()
+            );
             return Ok(());
         }
 
@@ -573,7 +784,8 @@ impl WebdavChannel {
 
         // Cap decompression size to prevent OOM from malicious server
         if uncompressed_size > 64 * 1024 * 1024 {
-            warn!(
+            warn_once!(
+                "webdav:compressed_data:size_cap",
                 "webdav: decompressed size {} exceeds limit, dropping",
                 uncompressed_size
             );
@@ -598,7 +810,8 @@ impl WebdavChannel {
                 let decompressed = lz4_flex::decompress(compressed, uncompressed_size)
                     .map_err(|e| anyhow::anyhow!("webdav: LZ4 decompress failed: {}", e))?;
                 if decompressed.len() != uncompressed_size {
-                    warn!(
+                    warn_once!(
+                        "webdav:compressed_data:size_mismatch",
                         "webdav: LZ4 size mismatch: expected {} got {}",
                         uncompressed_size,
                         decompressed.len(),
@@ -610,7 +823,11 @@ impl WebdavChannel {
                 self.handle_vmc_data(compressed).await?;
             }
             _ => {
-                warn!("webdav: unknown compression type {}", compression_type);
+                warn_once!(
+                    "webdav:compressed_data:unknown_type",
+                    "webdav: unknown compression type {}",
+                    compression_type
+                );
             }
         }
 
@@ -662,13 +879,95 @@ impl WebdavChannel {
 
     // ── Client lifecycle ──────────────────────────────
 
-    /// Abort all client tasks and clear the client map.
+    /// End one client that ryll, rather than the guest, decided to
+    /// stop serving: tear down whatever it still holds for it, tell
+    /// the guest the connection has ended, and hold the id closed.
+    ///
+    /// Every such path goes through here, for the reason
+    /// `MuxClient::abort` is one function: a teardown that skipped the
+    /// close frame would leave spice-webdavd holding a connection ryll
+    /// no longer serves, and the next frame of the request it is still
+    /// sending would arrive for an id the channel does not know — a
+    /// new client, started from the middle of an HTTP request. The
+    /// guest's own disconnect frame is not one of these paths: there
+    /// the connection is already gone and there is nothing to tell it.
+    ///
+    /// The snapshot is published before the send, so a counter a bug
+    /// report needs is already out even when it is the send that
+    /// fails.
+    async fn close_client(&mut self, client_id: i64) -> Result<()> {
+        if let Some(client) = self.clients.remove(&client_id) {
+            client.abort();
+        }
+        self.note_closed(client_id);
+        self.update_snapshot();
+        self.send_mux_close(client_id).await
+    }
+
+    /// Remember that ryll closed `client_id`, dropping the oldest id
+    /// when the window is full. See [`RECENTLY_CLOSED_IDS`].
+    ///
+    /// Re-closing an id already held moves it to the back of the
+    /// window with a fresh timestamp, so the deque stays ordered by
+    /// age and the hold measures time since the most recent close.
+    fn note_closed(&mut self, client_id: i64) {
+        let at = self.traffic.elapsed();
+        self.expire_closed(at);
+        self.recently_closed.retain(|closed| closed.id != client_id);
+        while self.recently_closed.len() >= RECENTLY_CLOSED_IDS {
+            self.recently_closed.pop_front();
+        }
+        self.recently_closed
+            .push_back(ClosedClient { id: client_id, at });
+    }
+
+    /// Whether `client_id` is still held closed, so that data for it
+    /// is discarded rather than taken for a new client. See
+    /// [`CLOSED_ID_HOLD`].
+    fn is_closed(&mut self, client_id: i64) -> bool {
+        let now = self.traffic.elapsed();
+        self.expire_closed(now);
+        self.recently_closed
+            .iter()
+            .any(|closed| closed.id == client_id)
+    }
+
+    /// Drop the ids held longer than [`CLOSED_ID_HOLD`]. The deque is
+    /// ordered by close time, so the expired ones are a prefix.
+    fn expire_closed(&mut self, now: Duration) {
+        while let Some(oldest) = self.recently_closed.front() {
+            if now.saturating_sub(oldest.at) < self.closed_id_hold {
+                break;
+            }
+            self.recently_closed.pop_front();
+        }
+    }
+
+    /// Release an id ryll had closed, so a later connection may use
+    /// it.
+    fn forget_closed(&mut self, client_id: i64) {
+        self.recently_closed.retain(|closed| closed.id != client_id);
+    }
+
+    /// Abort all client tasks and clear the client map. Reached when
+    /// the channel's own socket closes and when the app stops sharing.
+    ///
+    /// No close frames: the socket-close path has nowhere to send
+    /// them, and on `StopSharing` the guest learns from the no-share
+    /// path the moment it sends anything for one of these clients.
+    ///
+    /// The closed-id window goes with them. It exists only to protect
+    /// a client that is being torn down from its own request's tail,
+    /// and after this there is no client left to protect: every id is
+    /// unknown, the no-share path closes whatever the guest keeps
+    /// sending, and holding the ids on would only discard the first
+    /// frame of each connection a later share serves.
     fn shutdown_all_clients(&mut self) {
         for (cid, client) in self.clients.drain() {
             debug!("webdav: shutting down client {}", cid);
-            client.server_handle.abort();
-            client.reader_handle.abort();
+            client.abort();
         }
+        self.recently_closed.clear();
     }
 
     // ── Send helpers ───────────────────────────────────
@@ -763,6 +1062,8 @@ impl WebdavChannel {
             snap.last_response_ts_secs = self.last_response_ts_secs;
             snap.decompressed_size_limit_exceeded_count =
                 self.decompressed_size_limit_exceeded_count;
+            snap.mux_clients_dropped_backpressure = self.mux_clients_dropped_backpressure;
+            snap.mux_frames_discarded_after_close = self.mux_frames_discarded_after_close;
         }
     }
 }
@@ -1514,6 +1815,806 @@ mod tests {
         assert!(
             http_response(&frames, 14).ends_with("later"),
             "the newly shared directory should serve its files"
+        );
+    }
+}
+
+#[cfg(test)]
+/// Tests of the per-client writer task, which keeps a client whose stream nobody reads
+/// from stopping the channel.
+mod client_writer_tests {
+    use std::future::pending;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use tokio::io::AsyncWriteExt;
+    use tokio::sync::mpsc;
+
+    use super::{
+        mux, spawn_client_writer, MuxClient, MuxResponse, WebdavChannel, WebdavServer,
+        CLIENT_WRITE_QUEUE_DEPTH, CLOSED_ID_HOLD, DUPLEX_BUFFER_BYTES, MAX_CONCURRENT_CLIENTS,
+    };
+    use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
+    use crate::channels::WebdavCommand;
+    use crate::snapshots::WebdavSnapshot;
+    use crate::{ByteCounter, LogConfig};
+    use shakenfist_spice_protocol::logging;
+    use shakenfist_spice_protocol::messages::{MessageHeader, Ping, Pong, WireType};
+    use shakenfist_spice_protocol::{spicevmc_client, spicevmc_server};
+
+    /// Anything that may have to wait for a task to be scheduled, so a
+    /// test that would otherwise hang fails with its own message
+    /// instead. Only ever reached on failure, so the length costs
+    /// nothing in the passing case.
+    const TEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+    /// A channel sharing an empty temporary directory, its snapshot,
+    /// the directory, and the peers that keep it alive.
+    async fn channel_with_empty_share() -> (
+        WebdavChannel,
+        Arc<Mutex<WebdavSnapshot>>,
+        tempfile::TempDir,
+        TestChannelPeers,
+    ) {
+        let dir = tempfile::tempdir().expect("a temporary directory to share");
+        let (stream, events, peers) = loopback().await;
+        let (_webdav_tx, webdav_rx) = mpsc::channel(8);
+        let snapshot = Arc::new(Mutex::new(WebdavSnapshot::default()));
+        let mut channel = WebdavChannel::new(
+            stream,
+            events,
+            webdav_rx,
+            None,
+            None,
+            Arc::new(ByteCounter::new()),
+            Arc::new(NullTraffic::new()),
+            Arc::clone(&snapshot),
+            LogConfig::default(),
+        );
+        channel.server =
+            Some(WebdavServer::new(dir.path().to_path_buf(), false).expect("serve the directory"));
+        (channel, snapshot, dir, peers)
+    }
+
+    /// Set when the task holding it is dropped, which is what
+    /// `JoinHandle::abort` does to a task parked on `pending()`.
+    struct DropFlag(Arc<AtomicBool>);
+
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// One installed client's three tasks, each as a flag that becomes
+    /// true once that task has been dropped.
+    struct ClientTaskFlags {
+        server: Arc<AtomicBool>,
+        reader: Arc<AtomicBool>,
+        writer: Arc<AtomicBool>,
+    }
+
+    impl ClientTaskFlags {
+        fn all_aborted(&self) -> bool {
+            self.server.load(Ordering::SeqCst)
+                && self.reader.load(Ordering::SeqCst)
+                && self.writer.load(Ordering::SeqCst)
+        }
+
+        fn any_aborted(&self) -> bool {
+            self.server.load(Ordering::SeqCst)
+                || self.reader.load(Ordering::SeqCst)
+                || self.writer.load(Ordering::SeqCst)
+        }
+    }
+
+    /// A task that never finishes and sets `flag` when it is dropped.
+    fn parked_task(flag: &Arc<AtomicBool>) -> tokio::task::JoinHandle<()> {
+        let guard = DropFlag(Arc::clone(flag));
+        tokio::spawn(async move {
+            let _guard = guard;
+            pending::<()>().await
+        })
+    }
+
+    /// Install a client whose three tasks are parked forever, so that
+    /// what a teardown path aborts is observable. The writer stand-in
+    /// holds the queue's receiver without ever reading it, so the queue
+    /// fills after exactly `CLIENT_WRITE_QUEUE_DEPTH` chunks.
+    fn install_parked_client(channel: &mut WebdavChannel, client_id: i64) -> ClientTaskFlags {
+        let flags = ClientTaskFlags {
+            server: Arc::new(AtomicBool::new(false)),
+            reader: Arc::new(AtomicBool::new(false)),
+            writer: Arc::new(AtomicBool::new(false)),
+        };
+        let (write_tx, write_rx) = mpsc::channel(CLIENT_WRITE_QUEUE_DEPTH);
+        let writer_guard = DropFlag(Arc::clone(&flags.writer));
+        let writer_handle = tokio::spawn(async move {
+            let _guard = writer_guard;
+            let _queue = write_rx;
+            pending::<()>().await
+        });
+        channel.clients.insert(
+            client_id,
+            MuxClient {
+                bytes_received: 0,
+                write_tx,
+                server_handle: parked_task(&flags.server),
+                reader_handle: parked_task(&flags.reader),
+                writer_handle,
+            },
+        );
+        flags
+    }
+
+    /// Install a client whose request queue is already closed, which
+    /// is what a writer task that has exited leaves behind: the
+    /// receiver is dropped here rather than held by a parked stand-in,
+    /// so the next `try_send` fails with `Closed` rather than `Full`.
+    fn install_client_with_a_gone_writer(
+        channel: &mut WebdavChannel,
+        client_id: i64,
+    ) -> ClientTaskFlags {
+        let flags = ClientTaskFlags {
+            server: Arc::new(AtomicBool::new(false)),
+            reader: Arc::new(AtomicBool::new(false)),
+            writer: Arc::new(AtomicBool::new(false)),
+        };
+        let (write_tx, write_rx) = mpsc::channel(CLIENT_WRITE_QUEUE_DEPTH);
+        drop(write_rx);
+        channel.clients.insert(
+            client_id,
+            MuxClient {
+                bytes_received: 0,
+                write_tx,
+                server_handle: parked_task(&flags.server),
+                reader_handle: parked_task(&flags.reader),
+                writer_handle: parked_task(&flags.writer),
+            },
+        );
+        flags
+    }
+
+    /// Wait for every task a client owned to be dropped. A leaked task
+    /// is the failure mode the per-client writer invites, so each
+    /// teardown path asserts this rather than assuming it.
+    async fn assert_tasks_aborted(flags: &ClientTaskFlags) {
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            while !flags.all_aborted() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("every task the client owned is aborted");
+    }
+
+    /// Read one outbound mux close frame and return the client id it
+    /// names. The guest only stops writing into a connection ryll has
+    /// given up on if it is told the connection ended, so every path
+    /// where ryll closes a client asserts this.
+    async fn read_mux_close(peers: &mut TestChannelPeers) -> i64 {
+        // Timed out rather than simply read: a close that is never
+        // sent leaves `read_exact` waiting for ever, and a test whose
+        // whole point is that the frame goes out has to fail saying so
+        // rather than hang the suite.
+        let sent = tokio::time::timeout(
+            TEST_TIMEOUT,
+            peers.read_sent(MessageHeader::SIZE + mux::encode_mux_frame(0, &[]).len()),
+        )
+        .await
+        .expect("a client ryll closed must be closed towards the guest");
+        assert_eq!(
+            u16::from_le_bytes([sent[0], sent[1]]),
+            spicevmc_client::DATA,
+            "a close frame goes out as VMC data"
+        );
+        let body = &sent[MessageHeader::SIZE..];
+        assert_eq!(
+            u16::from_le_bytes([body[8], body[9]]),
+            0,
+            "a close frame carries no payload"
+        );
+        i64::from_le_bytes(body[..8].try_into().expect("eight bytes of client id"))
+    }
+
+    /// The body of a `PING` as the server sends it.
+    fn ping_message(id: u32) -> Vec<u8> {
+        let mut payload = Vec::new();
+        Ping {
+            id,
+            timestamp: 0x1234,
+            padding_len: 0,
+        }
+        .write(&mut payload);
+        payload
+    }
+
+    /// The deadlock the per-client writer task exists to prevent.
+    ///
+    /// A client whose stream nobody reads used to stop the channel
+    /// outright: the write into its duplex was awaited on the channel
+    /// task, and the channel task is the only drainer of the response
+    /// queue the client's own server task fills. The duplex here is
+    /// filled before the client is installed, so the first frame handed
+    /// over is one the old layout would have waited on for good. The
+    /// property is that the channel task stays able to answer the
+    /// server and to drain the response queue — the two bodies of its
+    /// `select!` — no matter how badly one client is stuck.
+    #[tokio::test]
+    async fn a_stalled_client_cannot_stop_the_channel() {
+        let (mut channel, _snapshot, _dir, mut peers) = channel_with_empty_share().await;
+
+        // A client with the real writer task behind it, whose duplex
+        // nobody reads. Holding the server end keeps the duplex open,
+        // so the writer stalls in `write_all` rather than failing, and
+        // filling the duplex before the writer task is handed its write
+        // half makes that stall a certainty rather than a race.
+        let (client_end, _server_end) = tokio::io::duplex(DUPLEX_BUFFER_BYTES);
+        let (_read_half, mut write_half) = tokio::io::split(client_end);
+        write_half
+            .write_all(&vec![0u8; DUPLEX_BUFFER_BYTES])
+            .await
+            .expect("the duplex takes exactly its buffer");
+        let (write_tx, write_rx) = mpsc::channel(CLIENT_WRITE_QUEUE_DEPTH);
+        channel.clients.insert(
+            7,
+            MuxClient {
+                bytes_received: 0,
+                write_tx,
+                server_handle: tokio::spawn(pending()),
+                reader_handle: tokio::spawn(pending()),
+                writer_handle: spawn_client_writer(7, write_half, write_rx),
+            },
+        );
+
+        // The assertion the old layout could not pass: a frame for a
+        // client whose duplex is already full is handed over, and the
+        // channel task carries on.
+        let frame = mux::encode_mux_frame(7, &vec![0u8; mux::MAX_MUX_SIZE]);
+        tokio::time::timeout(TEST_TIMEOUT, channel.handle_vmc_data(&frame))
+            .await
+            .expect("the channel task must not wait for a client whose duplex is full")
+            .expect("the frame is accepted");
+
+        // Back the queue up the rest of the way, so that what follows
+        // is asserted with the client as stuck as it can get. Never
+        // onto a full queue, so the client survives the setup.
+        for _ in 0..1000 {
+            tokio::task::yield_now().await;
+            if channel.clients[&7].write_tx.capacity() == 0 {
+                break;
+            }
+            tokio::time::timeout(TEST_TIMEOUT, channel.handle_vmc_data(&frame))
+                .await
+                .expect("the channel task never waits for a client")
+                .expect("the frame is accepted");
+        }
+        assert_eq!(
+            channel.clients[&7].write_tx.capacity(),
+            0,
+            "the setup has to leave the client's queue full"
+        );
+
+        // The channel still answers a PING.
+        tokio::time::timeout(
+            TEST_TIMEOUT,
+            channel.handle_message(spicevmc_server::PING, &ping_message(99)),
+        )
+        .await
+        .expect("a stalled client cannot stop the channel answering a PING")
+        .expect("the PING is answered");
+        let pong = peers.read_sent(MessageHeader::SIZE + Pong::SIZE).await;
+        assert_eq!(
+            u16::from_le_bytes([pong[0], pong[1]]),
+            spicevmc_client::PONG,
+            "the channel answered with something other than a PONG"
+        );
+
+        // And it still drains the response queue, which is the half of
+        // the cycle a blocked channel task used to starve.
+        let response = b"HTTP/1.1 200 OK\r\n\r\n";
+        channel
+            .response_tx
+            .clone()
+            .send(MuxResponse {
+                client_id: 7,
+                data: response.to_vec(),
+            })
+            .await
+            .expect("the response queue has room");
+        let resp = tokio::time::timeout(TEST_TIMEOUT, channel.response_rx.recv())
+            .await
+            .expect("a stalled client cannot stop the response queue draining")
+            .expect("a response is waiting");
+        channel
+            .handle_response(resp)
+            .await
+            .expect("the response is muxed back to the guest");
+        let framed = peers
+            .read_sent(MessageHeader::SIZE + mux::encode_mux_frame(7, response).len())
+            .await;
+        assert_eq!(
+            u16::from_le_bytes([framed[0], framed[1]]),
+            spicevmc_client::DATA,
+            "the response did not go out as VMC data"
+        );
+    }
+
+    /// A client that cannot keep up is dropped, not fed a stream with a
+    /// hole in it, and the drop is counted where a bug report will see
+    /// it.
+    #[tokio::test]
+    async fn a_full_request_queue_drops_the_client() {
+        let (mut channel, snapshot, _dir, mut peers) = channel_with_empty_share().await;
+        let flags = install_parked_client(&mut channel, 9);
+
+        let frame = mux::encode_mux_frame(9, b"GET / HTTP/1.1\r\n");
+        for _ in 0..CLIENT_WRITE_QUEUE_DEPTH {
+            channel
+                .handle_vmc_data(&frame)
+                .await
+                .expect("the queue has room");
+        }
+        assert!(
+            channel.clients.contains_key(&9),
+            "a queue that is merely full is not yet a failure"
+        );
+        assert_eq!(
+            snapshot
+                .lock()
+                .expect("snapshot lock")
+                .mux_clients_dropped_backpressure,
+            0
+        );
+
+        channel
+            .handle_vmc_data(&frame)
+            .await
+            .expect("the overflow is handled, not an error");
+        assert!(
+            !channel.clients.contains_key(&9),
+            "the client goes, not the bytes"
+        );
+        let (dropped, sessions) = {
+            let snap = snapshot.lock().expect("snapshot lock");
+            (
+                snap.mux_clients_dropped_backpressure,
+                snap.active_session_count,
+            )
+        };
+        assert_eq!(dropped, 1);
+        assert_eq!(sessions, 0);
+        assert_tasks_aborted(&flags).await;
+        assert_eq!(
+            read_mux_close(&mut peers).await,
+            9,
+            "the guest has to be told the client it is writing to has ended"
+        );
+        // A guest can drive this path as often as it likes, so the log
+        // line is bounded and the counter carries the repeats.
+        assert!(
+            logging::warn_once_keys().contains(&"webdav:mux:client_dropped"),
+            "a dropped client has to log once per session, not once per frame"
+        );
+    }
+
+    /// Frames the guest had already sent when the close went out must
+    /// not be taken for a new client: they are the middle of an HTTP
+    /// request, and a fresh dav-server fed them would error, fill its
+    /// queue and be dropped in turn. The guest's own disconnect frame
+    /// is what frees the id again.
+    #[tokio::test]
+    async fn an_in_flight_frame_does_not_resurrect_a_closed_client() {
+        let (mut channel, snapshot, _dir, mut peers) = channel_with_empty_share().await;
+        install_parked_client(&mut channel, 11);
+
+        let frame = mux::encode_mux_frame(11, b"GET / HTTP/1.1\r\n");
+        for _ in 0..=CLIENT_WRITE_QUEUE_DEPTH {
+            channel
+                .handle_vmc_data(&frame)
+                .await
+                .expect("the overflow is handled, not an error");
+        }
+        assert!(!channel.clients.contains_key(&11), "the client was dropped");
+        assert_eq!(read_mux_close(&mut peers).await, 11);
+
+        // The rest of that request, still in flight when the close
+        // went out.
+        channel
+            .handle_vmc_data(&frame)
+            .await
+            .expect("the stale frame is discarded, not an error");
+        assert!(
+            channel.clients.is_empty(),
+            "a stale frame must not start a new client mid-request"
+        );
+        assert_eq!(
+            snapshot
+                .lock()
+                .expect("snapshot lock")
+                .mux_frames_discarded_after_close,
+            1,
+            "the discard is counted where a bug report will see it"
+        );
+
+        // The guest acknowledging the close releases the id, so a
+        // genuinely new connection on it is served.
+        channel
+            .handle_vmc_data(&mux::encode_mux_frame(11, &[]))
+            .await
+            .expect("the guest's close is handled");
+        channel
+            .handle_vmc_data(&frame)
+            .await
+            .expect("a new client on a released id is served");
+        assert!(
+            channel.clients.contains_key(&11),
+            "an id the guest has closed is free to use again"
+        );
+    }
+
+    /// A `COMPRESSED_DATA` frame declaring `uncompressed_size` bytes,
+    /// stored rather than compressed so the payload itself is empty.
+    fn compressed_frame(uncompressed_size: u32) -> Vec<u8> {
+        let mut payload = vec![0u8]; // compression type 0: stored
+        payload.extend_from_slice(&uncompressed_size.to_le_bytes());
+        payload
+    }
+
+    /// The mirror of usbredir's
+    /// `an_oversized_declared_decompression_is_counted_in_the_snapshot`,
+    /// for the cap this channel has carried for longer: a frame
+    /// declaring more than the cap is dropped and counted, one under
+    /// it is not.
+    #[tokio::test]
+    async fn an_oversized_declared_decompression_is_counted_in_the_snapshot() {
+        let (mut channel, snapshot, _dir, _peers) = channel_with_empty_share().await;
+
+        channel
+            .handle_vmc_compressed_data(&compressed_frame(0))
+            .await
+            .expect("an empty frame under the cap is fine");
+        assert_eq!(
+            snapshot
+                .lock()
+                .expect("snapshot lock")
+                .decompressed_size_limit_exceeded_count,
+            0
+        );
+
+        channel
+            .handle_vmc_compressed_data(&compressed_frame(64 * 1024 * 1024 + 1))
+            .await
+            .expect("an oversized frame is dropped, not an error");
+        assert_eq!(
+            snapshot
+                .lock()
+                .expect("snapshot lock")
+                .decompressed_size_limit_exceeded_count,
+            1
+        );
+    }
+
+    /// The hold's boundary, in one place and without a clock: an id is
+    /// held for `closed_id_hold` from its close and released at the
+    /// end of it.
+    #[tokio::test]
+    async fn a_closed_id_is_held_for_the_hold_and_no_longer() {
+        let (mut channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+        channel.note_closed(21);
+        let at = channel.recently_closed.front().expect("the id is held").at;
+
+        channel.expire_closed(at + channel.closed_id_hold - Duration::from_nanos(1));
+        assert_eq!(
+            channel.recently_closed.len(),
+            1,
+            "a nanosecond inside the hold still holds the id"
+        );
+
+        channel.expire_closed(at + channel.closed_id_hold);
+        assert!(
+            channel.recently_closed.is_empty(),
+            "the hold has to end, or an id is held for the life of the channel"
+        );
+    }
+
+    /// What the hold is sized for, asserted as the property rather
+    /// than the number: long enough that the tail of a request cannot
+    /// outlast it (that tail is whatever the guest had already
+    /// written, bounded by the channel's own buffers, so milliseconds),
+    /// and short enough that a guest whose daemon restarted and began
+    /// numbering again recovers without anyone intervening.
+    #[tokio::test]
+    async fn the_closed_id_hold_outlasts_a_request_tail_but_not_an_operator() {
+        let (channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+        assert_eq!(
+            channel.closed_id_hold, CLOSED_ID_HOLD,
+            "the channel holds ids for the production window"
+        );
+        assert!(
+            CLOSED_ID_HOLD >= Duration::from_secs(1),
+            "a hold under a second could lapse while a request's tail is still arriving: {CLOSED_ID_HOLD:?}"
+        );
+        assert!(
+            CLOSED_ID_HOLD <= Duration::from_secs(30),
+            "a hold this long is a shared folder that stays broken after a daemon restart: {CLOSED_ID_HOLD:?}"
+        );
+    }
+
+    /// spice-webdavd numbers its clients from a per-process counter,
+    /// and the channel outlives the daemon: a restarted daemon asks
+    /// for ids ryll may still be holding closed. The hold covers the
+    /// tail of the request the previous daemon was sending and then
+    /// lapses, so the reused id is served rather than discarded for
+    /// the life of the channel.
+    #[tokio::test]
+    async fn a_reused_client_id_is_served_once_the_hold_has_lapsed() {
+        let (mut channel, snapshot, _dir, mut peers) = channel_with_empty_share().await;
+        install_parked_client(&mut channel, 13);
+
+        let frame = mux::encode_mux_frame(13, b"GET / HTTP/1.1\r\n");
+        for _ in 0..=CLIENT_WRITE_QUEUE_DEPTH {
+            channel
+                .handle_vmc_data(&frame)
+                .await
+                .expect("the overflow is handled, not an error");
+        }
+        assert!(!channel.clients.contains_key(&13), "the client was dropped");
+        assert_eq!(read_mux_close(&mut peers).await, 13);
+
+        // Inside the hold: still the tail of that request.
+        channel
+            .handle_vmc_data(&frame)
+            .await
+            .expect("the stale frame is discarded, not an error");
+        assert!(channel.clients.is_empty(), "the id is held while in hold");
+
+        // The hold lapsed, which a zero window states without the test
+        // measuring the machine it runs on. The guest has sent no
+        // disconnect frame, which is the whole point: the daemon that
+        // would have sent one is gone.
+        channel.closed_id_hold = Duration::ZERO;
+        channel
+            .handle_vmc_data(&frame)
+            .await
+            .expect("a new client on a lapsed id is served");
+        assert!(
+            channel.clients.contains_key(&13),
+            "a guest that restarted its daemon has to be served again"
+        );
+        assert_eq!(
+            snapshot
+                .lock()
+                .expect("snapshot lock")
+                .mux_frames_discarded_after_close,
+            1,
+            "only the in-hold frame is discarded"
+        );
+    }
+
+    /// Stopping the share takes the closed-id window with the clients
+    /// it belonged to. Nothing is in flight for a share that has gone,
+    /// and ids held across a re-share would discard the first frame of
+    /// each connection the new share is asked to serve.
+    #[tokio::test]
+    async fn stopping_the_share_frees_every_closed_id() {
+        let (mut channel, _snapshot, dir, mut peers) = channel_with_empty_share().await;
+        install_parked_client(&mut channel, 17);
+
+        let frame = mux::encode_mux_frame(17, b"GET / HTTP/1.1\r\n");
+        for _ in 0..=CLIENT_WRITE_QUEUE_DEPTH {
+            channel
+                .handle_vmc_data(&frame)
+                .await
+                .expect("the overflow is handled, not an error");
+        }
+        assert_eq!(read_mux_close(&mut peers).await, 17);
+        assert_eq!(
+            channel.recently_closed.len(),
+            1,
+            "test setup: id 17 is held"
+        );
+
+        channel
+            .handle_command(WebdavCommand::StopSharing)
+            .await
+            .expect("the share stops");
+        assert!(
+            channel.recently_closed.is_empty(),
+            "a share that has gone has nothing in flight to protect"
+        );
+
+        channel
+            .handle_command(WebdavCommand::ShareDirectory {
+                path: dir.path().to_path_buf(),
+                read_only: false,
+            })
+            .await
+            .expect("the directory is shared again");
+        channel
+            .handle_vmc_data(&frame)
+            .await
+            .expect("a client on the new share is served");
+        assert!(
+            channel.clients.contains_key(&17),
+            "the first connection a new share is asked for must not be discarded"
+        );
+    }
+
+    /// A writer task that has already exited is the ordinary end of a
+    /// request whose response closed early -- hyper drops the read end
+    /// of the duplex, the writer's next write fails, and the task
+    /// goes. The client is still closed, because the bytes still
+    /// cannot be delivered, but it is not backpressure and the counter
+    /// the troubleshooting guide reads as backpressure must not say it
+    /// was.
+    #[tokio::test]
+    async fn a_client_whose_writer_has_gone_is_dropped_without_counting_backpressure() {
+        let (mut channel, snapshot, _dir, mut peers) = channel_with_empty_share().await;
+        let flags = install_client_with_a_gone_writer(&mut channel, 19);
+
+        channel
+            .handle_vmc_data(&mux::encode_mux_frame(19, b"GET / HTTP/1.1\r\n"))
+            .await
+            .expect("a gone writer is handled, not an error");
+
+        assert!(
+            !channel.clients.contains_key(&19),
+            "a client whose writer has gone cannot be served and is closed"
+        );
+        assert_eq!(
+            snapshot
+                .lock()
+                .expect("snapshot lock")
+                .mux_clients_dropped_backpressure,
+            0,
+            "an early-closing response is not a client falling behind"
+        );
+        assert_tasks_aborted(&flags).await;
+        assert_eq!(
+            read_mux_close(&mut peers).await,
+            19,
+            "the guest is still told the connection ended"
+        );
+    }
+
+    /// The guest closing its end of a mux client.
+    #[tokio::test]
+    async fn a_guest_close_aborts_every_client_task() {
+        let (mut channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+        let flags = install_parked_client(&mut channel, 3);
+
+        channel
+            .handle_vmc_data(&mux::encode_mux_frame(3, &[]))
+            .await
+            .expect("the close frame is handled");
+
+        assert!(!channel.clients.contains_key(&3));
+        assert_tasks_aborted(&flags).await;
+    }
+
+    /// The client's own reader reporting that its connection finished.
+    #[tokio::test]
+    async fn a_finished_client_aborts_every_client_task() {
+        let (mut channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+        let flags = install_parked_client(&mut channel, 4);
+
+        channel
+            .handle_response(MuxResponse {
+                client_id: 4,
+                data: vec![],
+            })
+            .await
+            .expect("the close is forwarded to the guest");
+
+        assert!(!channel.clients.contains_key(&4));
+        assert_tasks_aborted(&flags).await;
+    }
+
+    /// Stopping the share, which is also the path the channel's own
+    /// socket closing takes — both go through `shutdown_all_clients`.
+    #[tokio::test]
+    async fn stopping_the_share_aborts_every_client_task() {
+        let (mut channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+        let flags = install_parked_client(&mut channel, 5);
+
+        channel
+            .handle_command(WebdavCommand::StopSharing)
+            .await
+            .expect("sharing stops");
+
+        assert!(channel.clients.is_empty());
+        assert_tasks_aborted(&flags).await;
+    }
+
+    /// The concurrent-client cap is checked before any task is
+    /// spawned, so the rejected client has nothing to tear down — and
+    /// the clients already open keep everything they own.
+    #[tokio::test]
+    async fn the_client_cap_rejects_without_disturbing_the_open_clients() {
+        let (mut channel, _snapshot, _dir, mut peers) = channel_with_empty_share().await;
+        let flags: Vec<_> = (0..MAX_CONCURRENT_CLIENTS as i64)
+            .map(|id| install_parked_client(&mut channel, id))
+            .collect();
+
+        channel
+            .handle_vmc_data(&mux::encode_mux_frame(999, b"GET / HTTP/1.1\r\n"))
+            .await
+            .expect("the rejection is not an error");
+
+        assert_eq!(channel.clients.len(), MAX_CONCURRENT_CLIENTS);
+        assert!(!channel.clients.contains_key(&999));
+        assert!(
+            flags.iter().all(|f| !f.any_aborted()),
+            "rejecting a new client must not disturb the open ones"
+        );
+        assert_eq!(
+            read_mux_close(&mut peers).await,
+            999,
+            "a client ryll will not serve is closed, not left waiting"
+        );
+    }
+
+    /// The happy path has to survive the restructure: a real request
+    /// reaches the dav server through the writer task, and its response
+    /// comes back through the response queue and out to the guest.
+    #[tokio::test]
+    async fn a_request_still_reaches_the_dav_server_and_its_response_the_guest() {
+        let (mut channel, snapshot, dir, _peers) = channel_with_empty_share().await;
+        std::fs::write(dir.path().join("hello.txt"), "world").expect("write the fixture");
+
+        let request = b"GET /hello.txt HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+        channel
+            .handle_vmc_data(&mux::encode_mux_frame(1, request))
+            .await
+            .expect("the client opens");
+        assert_eq!(
+            snapshot
+                .lock()
+                .expect("snapshot lock")
+                .http_requests_received,
+            1
+        );
+
+        // Collect the response the way the select! loop would, until
+        // the client's reader reports the connection finished.
+        let mut response = Vec::new();
+        loop {
+            let resp = tokio::time::timeout(TEST_TIMEOUT, channel.response_rx.recv())
+                .await
+                .expect("the dav server answers")
+                .expect("the response queue stays open");
+            if resp.data.is_empty() {
+                break;
+            }
+            response.extend_from_slice(&resp.data);
+            channel
+                .handle_response(resp)
+                .await
+                .expect("the frame reaches the guest");
+        }
+
+        let text = String::from_utf8_lossy(&response);
+        assert!(
+            text.starts_with("HTTP/1.1 200 OK"),
+            "unexpected response: {}",
+            text
+        );
+        assert!(text.ends_with("world"), "unexpected body: {}", text);
+        // Every byte muxed back to the guest, not merely some. How many
+        // chunks the dav server's response arrives in is a scheduling
+        // detail -- one read under load, two when the reader task is
+        // polled between hyper's head and body writes -- so a `> 0` here
+        // tracks the machine's load rather than the channel's
+        // behaviour.
+        assert_eq!(
+            snapshot
+                .lock()
+                .expect("snapshot lock")
+                .http_response_bytes_sent,
+            response.len() as u64,
+            "the snapshot undercounts the response bytes sent",
         );
     }
 }

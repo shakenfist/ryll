@@ -183,8 +183,10 @@ fn main() -> Result<()> {
     // info -- instead of debug for the whole dependency tree, which
     // is roughly 250x the log volume and enough to move a CPU
     // measurement a soak is trying to take. With `RUST_LOG` unset,
-    // `--verbose` keeps its old meaning: debug everywhere, info
-    // otherwise.
+    // `--verbose` means debug for ryll's own crates and info for
+    // everything else, which also keeps text ryll never held -- and
+    // so could not sanitise -- out of the log; see
+    // `RYLL_LOG_TARGETS`.
     //
     // Both the stderr layer and the /tmp/ryll.log layer take the same
     // directive. The file is where the volume goes, so narrowing only
@@ -1200,6 +1202,46 @@ struct LogDirective {
 /// value names no level of its own; see [`log_directive`].
 const RUST_LOG_BASE_LEVEL: &str = "info";
 
+/// ryll's own log targets -- the workspace crates -- which are the
+/// only ones `--verbose` turns up to debug.
+///
+/// A target is the crate's module path, so these carry underscores
+/// where the package names carry hyphens.
+///
+/// `--verbose` names these rather than raising every target, because
+/// a dependency's log record can carry bytes ryll never holds. ryll
+/// sanitises server- and guest-supplied text where it reads it, but a
+/// crate that logs such a string formats the line itself: the
+/// embedded WebDAV server logs the decoded request path, and a
+/// refused method's raw URI, at debug, and neither has passed through
+/// ryll. A directive that admits a foreign target at debug therefore
+/// puts text ryll cannot sanitise into ryll's own log, where an
+/// escape sequence drives the operator's terminal and a bidi override
+/// reorders the line. Holding dependencies at [`RUST_LOG_BASE_LEVEL`]
+/// is the only lever ryll has over that, so widening this back to a
+/// bare `debug` for convenience gives the protection away.
+const RYLL_LOG_TARGETS: &[&str] = &[
+    "ryll",
+    "shakenfist_spice_compression",
+    "shakenfist_spice_protocol",
+    "shakenfist_spice_rdp",
+    "shakenfist_spice_renderer",
+    "shakenfist_spice_usbredir",
+    "shakenfist_spice_webrtc",
+];
+
+/// The directive `--verbose` means: [`RUST_LOG_BASE_LEVEL`]
+/// everywhere, and debug for each of [`RYLL_LOG_TARGETS`].
+fn verbose_directive() -> String {
+    let mut directive = String::from(RUST_LOG_BASE_LEVEL);
+    for target in RYLL_LOG_TARGETS {
+        directive.push(',');
+        directive.push_str(target);
+        directive.push_str("=debug");
+    }
+    directive
+}
+
 /// Whether a `RUST_LOG` value sets a level for every target, rather
 /// than only for the targets (or spans) it names.
 ///
@@ -1217,7 +1259,9 @@ fn sets_a_global_level(rust_log: &str) -> bool {
 }
 
 /// Choose the tracing directive: `RUST_LOG` when it is set and
-/// parses, otherwise `--verbose`'s all-or-nothing meaning.
+/// parses, otherwise what `--verbose` means -- debug for ryll's own
+/// targets and [`RUST_LOG_BASE_LEVEL`] for everything else, as
+/// [`verbose_directive`] builds it.
 ///
 /// An empty or whitespace-only `RUST_LOG` is treated as unset, which
 /// is how the shell leaves it after `RUST_LOG= ryll ...`. A value
@@ -1235,8 +1279,17 @@ fn sets_a_global_level(rust_log: &str) -> bool {
 /// even under `--verbose`, because `RUST_LOG` is there to narrow:
 /// debug everywhere is what it replaces. A value that wants the rest
 /// quieter says so with a level of its own (`warn,ryll=debug`).
+///
+/// A `RUST_LOG` is used as given, so `RUST_LOG=debug` still turns on
+/// every target including dependencies. That is an operator asking
+/// for it on purpose and stays the escape hatch; what it admits is
+/// described with [`RYLL_LOG_TARGETS`].
 fn log_directive(verbose: bool, rust_log: Option<&str>) -> LogDirective {
-    let default_directive = if verbose { "debug" } else { "info" };
+    let default_directive = if verbose {
+        verbose_directive()
+    } else {
+        RUST_LOG_BASE_LEVEL.to_string()
+    };
     match rust_log.map(str::trim).filter(|v| !v.is_empty()) {
         Some(value) => match tracing_subscriber::EnvFilter::builder().parse(value) {
             Ok(_) => LogDirective {
@@ -1249,13 +1302,13 @@ fn log_directive(verbose: bool, rust_log: Option<&str>) -> LogDirective {
                 rejected: None,
             },
             Err(e) => LogDirective {
-                directive: default_directive.to_string(),
+                directive: default_directive,
                 from_rust_log: false,
                 rejected: Some((value.to_string(), e.to_string())),
             },
         },
         None => LogDirective {
-            directive: default_directive.to_string(),
+            directive: default_directive,
             from_rust_log: false,
             rejected: None,
         },
@@ -1267,13 +1320,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rust_log_unset_keeps_verbose_all_or_nothing() {
+    fn rust_log_unset_uses_the_verbose_directive() {
         let quiet = log_directive(false, None);
         assert_eq!(quiet.directive, "info");
         assert!(quiet.rejected.is_none());
 
+        // `--verbose` is still all of ryll at debug; what it no
+        // longer does is raise the dependency tree with it.
         let verbose = log_directive(true, None);
-        assert_eq!(verbose.directive, "debug");
+        assert_eq!(verbose.directive, verbose_directive());
+        // Pinned literally as well as against the helper, which an
+        // assertion comparing the two cannot do: the base level is
+        // what holds every unnamed target down.
+        assert!(
+            verbose.directive.starts_with("info,"),
+            "{}",
+            verbose.directive
+        );
         assert!(verbose.rejected.is_none());
 
         assert!(!quiet.from_rust_log);
@@ -1330,10 +1393,8 @@ mod tests {
 
     /// Whether an info event from ryll gets through `directive`.
     fn ryll_info_enabled(directive: &str) -> bool {
-        let subscriber =
-            tracing_subscriber::registry().with(tracing_subscriber::EnvFilter::new(directive));
-        tracing::subscriber::with_default(
-            subscriber,
+        enabled_under(
+            directive,
             || tracing::enabled!(target: "ryll", tracing::Level::INFO),
         )
     }
@@ -1363,11 +1424,167 @@ mod tests {
         ));
     }
 
+    /// Whether `probe` -- an `enabled!` for one target and level --
+    /// gets through `directive`.
+    fn enabled_under(directive: &str, probe: impl FnOnce() -> bool) -> bool {
+        let subscriber =
+            tracing_subscriber::registry().with(tracing_subscriber::EnvFilter::new(directive));
+        tracing::subscriber::with_default(subscriber, probe)
+    }
+
+    #[test]
+    fn verbose_keeps_dependencies_off_debug() {
+        // A dependency's log record is formatted by the dependency, so
+        // the bytes in it have never passed through ryll's
+        // sanitisation. `--verbose` must not raise a foreign target to
+        // debug: the embedded WebDAV server logs the decoded request
+        // path and a refused method's raw URI there.
+        let directive = log_directive(true, None).directive;
+        assert!(
+            !directive.contains("dav_server"),
+            "dav_server should not be named at all: {directive}"
+        );
+        assert!(
+            !enabled_under(&directive, || tracing::enabled!(
+                target: "dav_server",
+                tracing::Level::DEBUG
+            )),
+            "{directive}"
+        );
+        // The base level still applies to it, so a dependency's
+        // warnings and errors are not silenced.
+        assert!(
+            enabled_under(&directive, || tracing::enabled!(
+                target: "dav_server",
+                tracing::Level::INFO
+            )),
+            "{directive}"
+        );
+    }
+
+    /// The `members` of the root workspace manifest, as log targets:
+    /// package names with their hyphens turned into the underscores a
+    /// module path carries.
+    ///
+    /// Read at test time rather than written out a second time, so the
+    /// list cannot drift in either direction. The other test iterates
+    /// the constant, which cannot notice an entry *removed* -- dropping
+    /// an entry drops its assertion with it -- and a hand-written copy
+    /// here could not notice a crate *added* to the workspace and not
+    /// to the constant, which is the case that matters: a new crate
+    /// absent from `RYLL_LOG_TARGETS` silently stays at
+    /// `RUST_LOG_BASE_LEVEL` under `--verbose`, and nothing else would
+    /// say so.
+    ///
+    /// Parsed by hand: the manifest's `members` is a list of plain
+    /// strings, and a TOML dependency for one assertion is not worth
+    /// the supply-chain surface.
+    fn workspace_log_targets() -> Vec<String> {
+        let manifest =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../Cargo.toml"))
+                .expect("the workspace manifest is beside the ryll crate");
+        let members = manifest
+            .split_once("members = [")
+            .expect("[workspace] declares members")
+            .1
+            .split_once(']')
+            .expect("the members list is closed")
+            .0;
+        let targets: Vec<String> = members
+            .split('"')
+            // The quoted entries are the odd-indexed pieces: the even
+            // ones are the commas and whitespace between them.
+            .skip(1)
+            .step_by(2)
+            .map(|member| member.replace('-', "_"))
+            .collect();
+        assert!(
+            !targets.is_empty(),
+            "the manifest's members parsed to nothing: {members}"
+        );
+        targets
+    }
+
+    /// `--verbose` turns up exactly the workspace's own crates: no
+    /// fewer, which would leave one of ryll's crates quiet, and no
+    /// more, which would admit a dependency's unsanitised text into
+    /// ryll's log at debug. See [`RYLL_LOG_TARGETS`].
+    #[test]
+    fn ryll_log_targets_are_the_workspace_crates() {
+        // Sorted, so the order of neither list is load-bearing.
+        let mut want = workspace_log_targets();
+        want.sort_unstable();
+        let mut got: Vec<String> = RYLL_LOG_TARGETS.iter().map(|t| (*t).to_owned()).collect();
+        got.sort_unstable();
+        assert_eq!(got, want);
+    }
+
+    #[test]
+    fn verbose_puts_every_ryll_target_at_debug() {
+        let directive = log_directive(true, None).directive;
+        // Iterating the list rather than naming crates means adding a
+        // workspace member to it cannot silently skip the assertion.
+        for target in RYLL_LOG_TARGETS {
+            assert!(
+                directive.contains(&format!("{target}=debug")),
+                "{target} missing from {directive}"
+            );
+        }
+        // And spot-checked against the filter rather than the string,
+        // for the binary crate and the renderer.
+        assert!(
+            enabled_under(&directive, || tracing::enabled!(
+                target: "ryll",
+                tracing::Level::DEBUG
+            )),
+            "{directive}"
+        );
+        assert!(
+            enabled_under(&directive, || tracing::enabled!(
+                target: "shakenfist_spice_renderer",
+                tracing::Level::DEBUG
+            )),
+            "{directive}"
+        );
+    }
+
+    #[test]
+    fn the_verbose_directive_parses_as_a_filter() {
+        // A syntactically wrong directive would fail at startup
+        // rather than here, where `EnvFilter::new` is what runs.
+        let directive = verbose_directive();
+        assert!(
+            tracing_subscriber::EnvFilter::builder()
+                .parse(&directive)
+                .is_ok(),
+            "{directive}"
+        );
+    }
+
+    #[test]
+    fn rust_log_debug_still_admits_dependencies() {
+        // The escape hatch: an operator who asks for everything gets
+        // everything, dependencies included, and that is deliberate.
+        for verbose in [false, true] {
+            let chosen = log_directive(verbose, Some("debug"));
+            assert_eq!(chosen.directive, "debug", "verbose={verbose}");
+            assert!(chosen.from_rust_log, "verbose={verbose}");
+            assert!(chosen.rejected.is_none(), "verbose={verbose}");
+            assert!(
+                enabled_under(&chosen.directive, || tracing::enabled!(
+                    target: "dav_server",
+                    tracing::Level::DEBUG
+                )),
+                "verbose={verbose}"
+            );
+        }
+    }
+
     #[test]
     fn an_empty_rust_log_is_treated_as_unset() {
         for value in ["", "   "] {
             let chosen = log_directive(true, Some(value));
-            assert_eq!(chosen.directive, "debug", "{value:?}");
+            assert_eq!(chosen.directive, verbose_directive(), "{value:?}");
             assert!(chosen.rejected.is_none(), "{value:?}");
             assert!(!chosen.from_rust_log, "{value:?}");
         }

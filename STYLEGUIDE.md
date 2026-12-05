@@ -354,6 +354,20 @@ Count the refusal in the channel's snapshot and fire a `warn_once!`:
 refusing a message is dropping something the server sent, so the rule
 in "warn_once for protocol gaps" applies.
 
+There is one place the rule does not apply, and it is narrow. The
+`STREAM_ACTIVATE_REPORT` window is **clamped to a floor**
+(`STREAM_REPORT_MIN_WINDOW_SIZE`) and counted in
+`activate_reports_clamped`, not refused. That does not contradict the
+rule above, because the value is not a description of anything the
+server sent: it configures ryll's own reporting cadence, so raising it
+sets up no state for a stream, a buffer or a device the server never
+described. **The exception does not extend to any value that sizes,
+allocates, or describes anything**: a count, a length, a sample
+rate, a geometry, an id or a capacity is refused whatever the neighbouring
+code does, and a new value may be clamped only if it tunes how often or
+how hard ryll itself acts and nothing else is derived from it. If you
+are unsure which side a value falls on, refuse it.
+
 ### Server-supplied text
 
 Text a server chose is passed through
@@ -373,12 +387,38 @@ one of them will not. `Notify::message_text()` is the model — it
 sanitises, and the raw bytes stay on the struct for a caller that
 wants them verbatim.
 
-The one exception is a parsing crate that cannot depend on
+The one exception to that is a parsing crate that cannot depend on
 `shakenfist-spice-protocol`: `shakenfist-spice-usbredir` has no
 dependency on it, so the usbredir hello's version string is sanitised
 at its single consumer in the renderer instead. Keep such a consumer
 single, and say at it why it is not an accessor; do not add the
 dependency or copy the function to make the rule fit.
+
+Sanitising in the accessor cannot reach text a **dependency** logs,
+because ryll never holds the string: the crate formats the log line
+itself. The embedded WebDAV server is the worked example. It logs the
+decoded request path, and the raw URI of a refused method, at `debug`,
+and both are chosen by the guest and have passed through nothing of
+ryll's. The answer is to control which targets the subscriber admits at
+`debug`, since that is the only lever there is. `--verbose` therefore
+raises ryll's own targets (the workspace crates) to `debug` and leaves
+every other target at `info`. Do not widen it back to a bare `debug`
+for convenience, and do not add a dependency's target to the list
+without checking what it logs. `RUST_LOG=debug` is the deliberate
+escape hatch and is honoured as given: it admits every target at
+`debug`, so with it a guest's escape sequences and bidi overrides can
+reach the log and the terminal of whoever reads it.
+
+Target admission is a lever over `debug` and nothing above it. A
+dependency that logs guest- or server-chosen text at `info`, `warn` or
+`error` reaches the default log with no `--verbose` at all, and no
+directive ryll writes changes that. Nothing in the tree does today:
+hyper compiles its own logging out altogether unless its unstable
+`tracing` feature is enabled, which ryll does not do, and the embedded
+WebDAV server's lines above `debug` name no request path. That is the
+check to re-run when either is bumped -- what a dependency logs
+*above* `debug`, not only at it -- because the list of admitted
+targets cannot answer it.
 
 ### Message framing
 

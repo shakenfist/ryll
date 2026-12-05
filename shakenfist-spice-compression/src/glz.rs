@@ -8,6 +8,7 @@ use byteorder::{BigEndian, ReadBytesExt};
 use lru::LruCache;
 use std::io::{Cursor, Read};
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use crate::byte_bounded_lru::ByteBoundedLru;
@@ -59,6 +60,10 @@ pub struct GlzDictionary {
     /// info level this session.  Subsequent evictions log at debug
     /// to avoid spamming on high-rate workloads.
     first_eviction_logged: Mutex<bool>,
+    /// Cross-image references skipped without waiting because the
+    /// image that referenced them had already spent its wait budget;
+    /// see [`GlzDictionary::cross_refs_abandoned`].
+    cross_refs_abandoned: AtomicU64,
 }
 
 impl GlzDictionary {
@@ -95,6 +100,7 @@ impl GlzDictionary {
                 NonZeroUsize::new(EVICTED_ID_TOMBSTONES).expect("tombstone capacity is non-zero"),
             )),
             first_eviction_logged: Mutex::new(false),
+            cross_refs_abandoned: AtomicU64::new(0),
         }
     }
 
@@ -210,6 +216,32 @@ impl GlzDictionary {
     /// `clear` / `evict_older_than` calls are not counted.
     pub fn evictions_total(&self) -> u64 {
         self.images.lock().expect("lock poisoned").evictions_total()
+    }
+
+    /// Record a cross-image reference that was skipped without
+    /// waiting because the image being decoded had already spent its
+    /// cross-reference wait budget.
+    fn note_cross_ref_abandoned(&self) {
+        self.cross_refs_abandoned.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Cumulative count of cross-image references abandoned without
+    /// waiting, because the image that referenced them had already
+    /// spent its share of `CROSS_REF_TIMEOUT_MS`.
+    ///
+    /// Nothing is refused here: the reference is unsatisfied and is
+    /// skipped exactly as a reference to a cap-evicted id is, it
+    /// simply does not pay a second timeout to find that out.  A
+    /// non-zero count means some image's GLZ stream referenced ids
+    /// the dictionary did not have, which is either a server
+    /// encoding against a window ryll has already dropped or a
+    /// server trying to make one image hold a display channel's
+    /// task.  The counter lives on the dictionary because the
+    /// dictionary outlives any one decode and is shared by every
+    /// display channel, which is the scope an operator reading a bug
+    /// report cares about.
+    pub fn cross_refs_abandoned(&self) -> u64 {
+        self.cross_refs_abandoned.load(Ordering::Relaxed)
     }
 
     /// Cumulative bytes freed by cap-driven evictions since the
@@ -338,6 +370,30 @@ pub async fn decompress_glz(data: &[u8], dictionary: &GlzDictionary) -> Result<D
     // decompressor in testclient/ryll/decompressors.py.
     let mut data_offset = 33usize;
     let mut out_idx = 0usize;
+
+    // One cross-reference wait budget for this whole image, created
+    // when its first cross-image reference misses the dictionary and
+    // shared by every reference after that.
+    //
+    // The wait exists because another display channel may be about to
+    // insert the referenced image, so a miss cannot be read as a
+    // permanent one. But how many references an image carries is the
+    // sender's choice, and the decode is awaited inline on the display
+    // channel's own task: a timeout charged per reference lets one
+    // image hold that task for as many timeouts as it has references.
+    // Charging the image once bounds that at a single
+    // `CROSS_REF_TIMEOUT_MS` however many ids its stream names, while
+    // still giving a genuinely racing insert the window it needs.
+    //
+    // The deadline is not reset by a reference that resolves, so a
+    // peer channel that is honest but slow costs the rest of the
+    // image: every reference after the budget is spent is skipped
+    // without waiting, and the pixels it would have copied stay as
+    // they were. That is the deliberate trade -- a bounded hold on
+    // the display channel's task against some missing pixels in one
+    // image -- and `glz_dictionary_cross_refs_abandoned` is how a bug
+    // report tells the two causes apart.
+    let mut cross_ref_deadline: Option<tokio::time::Instant> = None;
 
     while out_idx < output_size && data_offset < data.len() {
         let ctrl = data[data_offset];
@@ -508,14 +564,35 @@ pub async fn decompress_glz(data: &[u8], dictionary: &GlzDictionary) -> Result<D
                     }
                     None => {
                         // Wait for the image to be inserted by another
-                        // channel, with a total timeout as a safety net.
+                        // channel, until this image's shared deadline.
+                        let deadline = *cross_ref_deadline.get_or_insert_with(|| {
+                            tokio::time::Instant::now()
+                                + tokio::time::Duration::from_millis(CROSS_REF_TIMEOUT_MS)
+                        });
+                        if deadline <= tokio::time::Instant::now() {
+                            // An earlier reference in this same image
+                            // already spent the budget, so this one is
+                            // skipped without waiting at all. Logged at
+                            // debug because one image can produce a
+                            // great many of these; the first reference
+                            // to miss has already warned.
+                            dictionary.note_cross_ref_abandoned();
+                            tracing::debug!(
+                                "glz: cross-image ref to id {} abandoned without waiting; this \
+                                 image has already spent its {}ms budget (current={}, dist={})",
+                                source_id,
+                                CROSS_REF_TIMEOUT_MS,
+                                image_id,
+                                image_dist
+                            );
+                            out_idx = skip_unsatisfied_reference(out_idx, length, output_size);
+                            continue;
+                        }
                         tracing::debug!(
                             "glz: cross-ref waiting: source_id={}, dict_size={}",
                             source_id,
                             dictionary.len()
                         );
-                        let deadline = tokio::time::Instant::now()
-                            + tokio::time::Duration::from_millis(CROSS_REF_TIMEOUT_MS);
                         let mut resolved = None;
                         loop {
                             let remaining =
@@ -1023,6 +1100,154 @@ mod tests {
             Duration::ZERO,
             "a reference to an evicted id must not wait"
         );
+        assert_eq!(
+            dict.cross_refs_abandoned(),
+            0,
+            "a tombstoned reference is not an abandoned one: the budget never came into it"
+        );
+    }
+
+    #[test]
+    fn many_cross_refs_to_an_unknown_id_cost_one_timeout_for_the_image() {
+        // The whole point of the per-image budget. Every one of these
+        // references names an id the dictionary has never held, so
+        // none of them can take the tombstone fast path; charged per
+        // reference they would cost `refs` timeouts on the display
+        // channel's own task.
+        let refs = 100usize;
+        let dict = GlzDictionary::with_cap(1024);
+        let payload = [0x40, 0x00, 0x01].repeat(refs);
+        let data = glz_rgb32_row(refs as u32 * 2, &payload);
+        let rt = paused_runtime();
+        let (image, elapsed) = rt.block_on(async {
+            let start = tokio::time::Instant::now();
+            let image = decompress_glz(&data, &dict).await.unwrap();
+            (image, start.elapsed())
+        });
+
+        assert_eq!(
+            elapsed,
+            Duration::from_millis(CROSS_REF_TIMEOUT_MS),
+            "{refs} unsatisfied references must cost one timeout between them, not one each"
+        );
+        assert_eq!(
+            dict.cross_refs_abandoned(),
+            refs as u64 - 1,
+            "the first reference waits out the budget; every later one is abandoned"
+        );
+        // Each skipped reference leaves its pixels as zeros and
+        // advances past them, so the decode still produces a
+        // full-sized image.
+        assert_eq!(image.pixels, vec![0u8; refs * 8]);
+    }
+
+    #[test]
+    fn repeated_self_reference_distance_never_reaches_the_cross_reference_wait() {
+        // An `image_dist` of zero is a back-reference into the image
+        // being decoded, not a cross-image reference, so it is served
+        // from the output buffer and never touches the dictionary or
+        // the budget however many times it appears. This pins that:
+        // the distance that would name the image itself cannot be
+        // used to buy a wait.
+        let refs = 100usize;
+        let dict = GlzDictionary::with_cap(1024);
+        let mut payload = vec![0x00, 10, 20, 30]; // One literal BGR pixel.
+        payload.extend_from_slice(&[0x40, 0x00, 0x00].repeat(refs));
+        let data = glz_rgb32_row(refs as u32 * 2 + 1, &payload);
+        let rt = paused_runtime();
+        let (image, elapsed) = rt.block_on(async {
+            let start = tokio::time::Instant::now();
+            let image = decompress_glz(&data, &dict).await.unwrap();
+            (image, start.elapsed())
+        });
+
+        assert_eq!(
+            elapsed,
+            Duration::ZERO,
+            "a zero distance is a back-reference and must await nothing"
+        );
+        assert_eq!(dict.cross_refs_abandoned(), 0);
+        assert_eq!(image.pixels, [30, 20, 10, 255].repeat(refs * 2 + 1));
+    }
+
+    #[test]
+    fn a_tombstoned_reference_does_not_spend_the_image_wait_budget() {
+        // The budget opens on the first reference that actually waits,
+        // not on the first one that misses: a tombstoned id is skipped
+        // for free, so an unknown id later in the same image still
+        // gets its window for a racing insert from another channel.
+        let dict = GlzDictionary::with_caps(200, 8);
+        dict.insert(0, vec![0u8; 100]);
+        dict.insert(1, vec![0u8; 100]);
+        dict.insert(2, vec![0u8; 100]);
+        assert!(dict.was_evicted(0), "test setup: id 0 must be tombstoned");
+
+        // Image id 1: distance 1 names tombstoned id 0, distance 5
+        // names an id the dictionary has never held.
+        let data = glz_rgb32_row(4, &[0x40, 0x00, 0x01, 0x40, 0x00, 0x05]);
+        let rt = paused_runtime();
+        let (image, elapsed) = rt.block_on(async {
+            let start = tokio::time::Instant::now();
+            let image = decompress_glz(&data, &dict).await.unwrap();
+            (image, start.elapsed())
+        });
+
+        assert_eq!(
+            elapsed,
+            Duration::from_millis(CROSS_REF_TIMEOUT_MS),
+            "the unknown id must still get the full window"
+        );
+        assert_eq!(dict.cross_refs_abandoned(), 0);
+        assert_eq!(image.pixels, vec![0u8; 16]);
+    }
+
+    #[test]
+    fn concurrent_insert_resolves_after_an_earlier_image_spent_its_budget() {
+        use std::sync::Arc;
+
+        // The property the wait exists for, and the one a budget held
+        // anywhere other than per decode would break: the first image
+        // spends the whole budget on an id nothing inserts, and the
+        // second image's reference is still satisfied by another
+        // task's insert part-way through its own window.
+        let dict = Arc::new(GlzDictionary::with_cap(1024));
+        let rt = paused_runtime();
+        rt.block_on(async {
+            let first = glz_rgb32_row(2, &[0x40, 0x00, 0x01]);
+            let start = tokio::time::Instant::now();
+            decompress_glz(&first, &dict).await.unwrap();
+            assert_eq!(
+                start.elapsed(),
+                Duration::from_millis(CROSS_REF_TIMEOUT_MS),
+                "test setup: the first image must spend a whole budget"
+            );
+
+            let source: Vec<u8> = (1..=8u8).collect();
+            let inserter = tokio::spawn({
+                let dict = Arc::clone(&dict);
+                let source = source.clone();
+                async move {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    dict.insert(0, source);
+                }
+            });
+
+            let second = glz_rgb32_row(2, &[0x40, 0x00, 0x01]);
+            let start = tokio::time::Instant::now();
+            let image = decompress_glz(&second, &dict).await.unwrap();
+            inserter.await.unwrap();
+
+            assert_eq!(
+                start.elapsed(),
+                Duration::from_millis(10),
+                "the second image must wait for the insert, not inherit a spent budget"
+            );
+            assert_eq!(
+                image.pixels, source,
+                "the racing insert must satisfy the reference"
+            );
+            assert_eq!(dict.cross_refs_abandoned(), 0);
+        });
     }
 
     #[test]
