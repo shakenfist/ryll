@@ -366,9 +366,9 @@ pre-commit run --all-files
 The hooks need `python3` with **PyYAML** on the host (Debian:
 `python3-yaml`). Two hooks are `language: system` and run the host's
 interpreter rather than an environment pre-commit builds:
-`check-fork-guards` reads `.github/workflows/` with it, and
-`source-size-ratchet` is stdlib only. Without PyYAML the fork-guard
-hook fails rather than passing quietly.
+`check-fork-guards` and `ci-gates` read `.github/workflows/` with it,
+and `source-size-ratchet` is stdlib only. Without PyYAML those two
+fail rather than passing quietly.
 
 The pre-commit hooks run, as `.pre-commit-config.yaml` defines them:
 
@@ -388,8 +388,12 @@ The pre-commit hooks run, as `.pre-commit-config.yaml` defines them:
 - **check-fork-guards** - that every self-hosted job reachable from a
   fork pull request keeps its guard, described with the threat model
   in [docs/ci.md](ci.md)
+- **ci-gates** - that every job in `ci.yml` is required by one of the
+  gates, described under [the three
+  gates](ci.md#the-three-gates)
 - Smoke tests for the scripts whose own failure mode is silence, each
   described where its subject is: `check-fork-guards-test`,
+  `ci-gates-test`,
   `wave0-scan-test`, `audit-range-test`, `wave1-style-test`,
   `fuzz-reporter-test`, `fuzz-run-report-test`, `fuzz-targets-test`,
   `proxmox-smoke-test` and `rdp-smoke-test`

@@ -39,7 +39,7 @@ enqueue` status check:
 | `cargo audit` | self-hosted `s` | RustSec advisory check with the `cargo audit` CLI: fails on a vulnerability, prints unmaintained and unsound warnings without failing. It does not use `rustsec/audit-check`, whose check-run update fails intermittently ([rustsec/audit-check#56](https://github.com/rustsec/audit-check/issues/56)) |
 | `cargo deny` | self-hosted `s` | Licence, ban, and advisory policy (`deny.toml`) |
 | `gitleaks` | self-hosted `s` | Secret scanning over full history |
-| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, `pre-commit run actionlint` and `tools/check-fork-guards.py`, then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh`, `tools/test-fuzz-targets.sh` and `tools/test-check-fork-guards.sh` |
+| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, `pre-commit run actionlint`, `tools/check-fork-guards.py` and `tools/check-ci-gates.py` (see ["The three gates"](#the-three-gates)), then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh`, `tools/test-fuzz-targets.sh`, `tools/test-check-fork-guards.sh` and `tools/test-check-ci-gates.py` |
 | `bidi and zero-width` | self-hosted `s` | `tools/check-bidi.sh` |
 | `source size ratchet` | self-hosted `s` | `tools/source-size-ratchet.py`, which fails when a source file over 1,500 lines grows past its entry in `tools/source-size-baseline`, or when a new file crosses that line with no entry |
 | `runner label contract` | self-hosted `s` | `tools/check-runner-labels.py`, which fails when a `runs-on` carrying a `bind-` token carries anything but `self-hosted` and `bound-*` labels, when a `bound-*` label appears with no token, when a `bind-` token is not per-run, or when it cannot read a `runs-on` at all (see ["The Proxmox lane"](#the-proxmox-lane)), then `tools/test-check-runner-labels.py` |
@@ -1004,11 +1004,23 @@ why `Can merge` being skipped does not block a pull request, and
     which is path-filtered and so cannot be required. See [the
     mermaid lint lane](#the-mermaid-lint-lane).
 
-    Nothing checks this: a job added to no gate's `needs` list
-    looks exactly like a job that passes. The `runner label
-    contract` job was added that way and caught in review, not by
-    CI. A lint over `ci.yml` would make it derivable; tracked as
-    [shakenfist/ryll#868](https://github.com/shakenfist/ryll/issues/868).
+    `tools/check-ci-gates.py` checks this, as a pre-commit hook
+    and as a step in the `shellcheck` job. A job added to no
+    gate's `needs` list used to look exactly like a job that
+    passes: the `runner label contract` job was added that way and
+    caught in review, not by CI. The script reads `ci.yml`, and
+    fails unless every job in it is a gate, is named in
+    `can_enqueue`'s or `can_merge`'s `needs` list, or is in the
+    allowlist in the script with the reason it gates nothing. The
+    allowlist holds one entry, `automated_reviewer`: the reviewer
+    waits on the smoke tier and gates nothing itself.
+
+    Two things it does not check, both deliberately. Whether a job
+    is in the *right* gate -- the tiers run on different events, so
+    a job in the wrong list is skipped rather than run, and reading
+    a job's tier means evaluating its `if:`. And whether a
+    smoke-tier job is also in `automated_reviewer`'s `needs:`,
+    which is the judgement above rather than a rule.
 
 ## The life of a pull request
 

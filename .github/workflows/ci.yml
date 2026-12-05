@@ -557,6 +557,22 @@ jobs:
       - name: Test the fork guard checker
         run: ./tools/test-check-fork-guards.sh
 
+      # The gates' own coverage, which actionlint does not know is a
+      # rule: a job in neither gate's `needs:` list goes red on a real
+      # violation and the pull request enqueues and merges anyway. In
+      # the checks list it is indistinguishable from a job that passed,
+      # which is why the `runner label contract` job spent a pull
+      # request in that state and was caught by an automated reviewer
+      # reading the diff rather than by CI.
+      - name: Check the gate coverage
+        run: python3 -I tools/check-ci-gates.py
+
+      # And the checker, whose own failure mode is that silence one
+      # step further out: one that reads no gate, resolves no needs
+      # list or exempts every job passes like a clean tree.
+      - name: Test the gate coverage checker
+        run: python3 -I tools/test-check-ci-gates.py
+
       # The audit range is the one part of the audit scripts whose
       # failure mode is silence, so its guards are pinned by a scratch-
       # repo smoke test. Pure git plumbing, about a second, no Docker.
