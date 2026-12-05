@@ -697,6 +697,40 @@ jobs:
       - name: Test the label checker
         run: python3 -I tools/test-check-runner-labels.py
 
+  # Re-measures the read-only offline build mount. Every target that
+  # compiles runs through DOCKER_RUN_OFFLINE, whose read-only checkout
+  # stops a dependency's build.rs poisoning the cargo cache CI carries
+  # forward or planting core.hooksPath in .git/config to run on the
+  # host; docs/ci.md has the threat model under "Build network
+  # isolation". That was measured by hand, once, when the mount was
+  # made read-only, and a later edit dropping WORKSPACE_MOUNT_RO would
+  # un-measure it silently -- the failure mode the mount itself exists
+  # to close.
+  #
+  # debian-13-docker because the check starts containers, and `s`
+  # because it starts two tiny ones: it pulls debian:13 and runs a few
+  # probes, in seconds, with no cargo and no devcontainer.
+  offline-mount:
+    name: offline mount contract
+    runs-on: [self-hosted, vm, debian-13-docker, s]
+    timeout-minutes: 15
+    needs: [check_paths]
+    # It runs the Makefile and a script from the checkout, which a fork
+    # can edit, so it is fork-guarded like the checks above.
+    if: >-
+      github.event_name != 'merge_group'
+      && needs.check_paths.outputs.code_changed != 'false'
+      && (github.event_name != 'pull_request'
+          || github.event.pull_request.head.repo.full_name == github.repository)
+    concurrency:
+      group: ${{ github.workflow }}-${{ github.ref }}-offline-mount
+      cancel-in-progress: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Check the offline build mount
+        run: make offline-mount-check
+
   # Lints the agent context (AGENTS.md and anything else an agent is
   # handed), by running the pre-commit hook rather than by invoking
   # skillsaw directly. Two reasons.
@@ -967,6 +1001,7 @@ jobs:
       - bidi-check
       - source-size-ratchet
       - runner-labels
+      - offline-mount
       - skillsaw
     # A cross-repository reusable workflow cannot grant itself more
     # token scope than its caller has, so the permissions go here.
@@ -1007,6 +1042,7 @@ jobs:
       - bidi-check
       - source-size-ratchet
       - runner-labels
+      - offline-mount
       - skillsaw
     if: always() && github.event_name != 'merge_group'
     permissions:

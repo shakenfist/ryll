@@ -42,6 +42,7 @@ enqueue` status check:
 | `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, `pre-commit run actionlint`, `tools/check-fork-guards.py` and `tools/check-ci-gates.py` (see ["The three gates"](#the-three-gates)), then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh`, `tools/test-fuzz-targets.sh`, `tools/test-check-fork-guards.sh` and `tools/test-check-ci-gates.py` |
 | `bidi and zero-width` | self-hosted `s` | `tools/check-bidi.sh` |
 | `source size ratchet` | self-hosted `s` | `tools/source-size-ratchet.py`, which fails when a source file over 1,500 lines grows past its entry in `tools/source-size-baseline`, or when a new file crosses that line with no entry |
+| `offline mount contract` | self-hosted `s`, docker | `tools/check-offline-mount.sh`, which starts a container with `DOCKER_RUN_OFFLINE`'s own mount flags and fails unless `.git/`, the in-checkout cargo cache, the cache cargo reads and a source file are all refused, `target/` is writable, and `make target-dir` still refuses a symlinked `target` (see ["Build network isolation"](#build-network-isolation)) |
 | `runner label contract` | self-hosted `s` | `tools/check-runner-labels.py`, which fails when a `runs-on` carrying a `bind-` token carries anything but `self-hosted` and `bound-*` labels, when a `bound-*` label appears with no token, when a `bind-` token is not per-run, or when it cannot read a `runs-on` at all (see ["The Proxmox lane"](#the-proxmox-lane)), then `tools/test-check-runner-labels.py` |
 | `skillsaw` | self-hosted `s` | `pre-commit run skillsaw` over the agent context, then `tools/test-wave0-scan.sh` |
 
@@ -59,7 +60,9 @@ Each of those jobs runs something a fork can edit — the Makefile and
 dependencies' `build.rs` for the three build lanes, `tools/*.sh` for
 `shellcheck` and `bidi and zero-width`, `tools/source-size-ratchet.py`
 for `source size ratchet`, `tools/check-runner-labels.py` for `runner
-label contract`, `.pre-commit-config.yaml` and
+label contract`, the Makefile and
+`tools/check-offline-mount.sh` for `offline mount contract`,
+`.pre-commit-config.yaml` and
 `.skillsaw.yaml` (whose `custom-rules` skillsaw imports as Python) for
 `skillsaw`, and `.cargo/config.toml`, whose `[alias]` and `[build]`
 keys cargo honours, for `cargo audit` and `cargo deny`. `gitleaks` is
@@ -1454,6 +1457,25 @@ there: pre-commit's own `git diff`, or a developer's `git status`.
 Measured on this tree: under the old mount a container could write
 `.git/config`, `.cargo-cache/` and `ryll/src/main.rs`; under the new
 one all three are refused and `target/` still is not.
+
+That measurement is re-taken on every pull request by the `offline
+mount contract` job, which runs `tools/check-offline-mount.sh`. The
+script takes the flags from the Makefile (`make
+print-DOCKER_RUN_OFFLINE`) rather than restating them, starts a
+`debian:13` container with them, and fails unless every path above
+gives the verdict stated here -- including that `target/` *is*
+writable, which is the positive control: without it a mount that
+refused everything would satisfy the rest and leave a build that
+simply does not work. A probe whose verdict is missing is a failure
+too, because a container that never started satisfies every "cannot
+write" vacuously. It also runs `make target-dir` against a symlinked
+`target` in a scratch directory, and against an ordinary one, so the
+refusal below is known not to be a target that always fails.
+
+What the job does not check is which targets use the mount: an edit
+moving a compile target from `DOCKER_RUN_OFFLINE` back to
+`DOCKER_RUN` leaves the mount flags correct and unused. The list of
+offline targets above is still only prose.
 
 What a build script can still write is `target/`, so treat `target/`
 as being exactly as trustworthy as the code compiled into it.

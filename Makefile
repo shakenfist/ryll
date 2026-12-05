@@ -159,6 +159,15 @@ DOCKER_RUN_OFFLINE := docker run --rm --network none \
 DOCKER_RUN_OFFLINE_RW := docker run --rm --network none \
 	$(DOCKER_BASE_ARGS) $(WORKSPACE_MOUNT_RW) $(CACHE_MOUNTS_RO)
 
+# Echo one variable's expansion, so a check can take a value from here
+# instead of restating it. tools/check-offline-mount.sh reads
+# DOCKER_RUN_OFFLINE and CARGO_CACHE_DIR this way: a check carrying its
+# own copy of the mount flags would keep passing while the real ones
+# changed, which is the silence it exists to close. Not in .PHONY,
+# because it is a pattern rule.
+print-%:
+	@echo '$($*)'
+
 .PHONY: all build release propose-release tag-release clean clean-testdata \
 	devcontainer fuzz-devcontainer ensure-cache fetch lock target-dir \
 	lint lint-fix test help \
@@ -166,7 +175,8 @@ DOCKER_RUN_OFFLINE_RW := docker run --rm --network none \
 	deb rpm kasm-image web-smoke web-smoke-tls fuzz-fmt-check fuzz-fmt package-check publish-crates \
 	test-qemu test-qemu-usb test-qemu-desktop test-qemu-stop test-k1-idle \
 	macos-prereqs macos-build macos-release \
-	build-tokio-console check-windows release-rdp rdp-smoke-image rdp-smoke
+	build-tokio-console check-windows release-rdp rdp-smoke-image rdp-smoke \
+	offline-mount-check
 
 all: build
 
@@ -198,6 +208,7 @@ help:
 	@echo "  make fuzz-fmt               - Reformat the detached fuzz workspace"
 	@echo "  make fuzz-build-TARGET      - Build one cargo-fuzz target"
 	@echo "  make fuzz-smoke-TARGET      - Smoke-run one cargo-fuzz target (~30s)"
+	@echo "  make offline-mount-check    - Re-measure the read-only offline build mount"
 	@echo "  make clean                  - Remove build artifacts"
 	@echo ""
 	@echo "macOS native (run on a Mac, not in the devcontainer):"
@@ -550,6 +561,19 @@ fuzz-smoke-%: ensure-cache fuzz-devcontainer
 		-w /workspace/shakenfist-spice-protocol \
 		$(RYLL_FUZZ_IMAGE) \
 		cargo +nightly fuzz run $* -- -max_total_time=30 -runs=100000
+
+# Assert that the offline build mount is still read-only where it has to
+# be: that a container started with DOCKER_RUN_OFFLINE's flags cannot
+# write .git/, the in-checkout cargo cache, the cache cargo reads or a
+# source file, that it *can* write target/, and that target-dir still
+# refuses a symlink. docs/ci.md's "Build network isolation" section
+# records the measurement that justified the mount; this re-takes it.
+#
+# Depends on target-dir and the cache directories rather than on
+# ensure-cache, which would build the devcontainer: the probe runs in a
+# plain debian:13 and needs the mountpoints to exist, nothing more.
+offline-mount-check: target-dir $(CARGO_CACHE)/registry $(CARGO_CACHE)/git
+	tools/check-offline-mount.sh
 
 # Package every workspace crate the way `cargo publish` would, and
 # build each one from its tarball, without uploading anything. A
