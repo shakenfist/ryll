@@ -3,6 +3,7 @@
 
 RYLL_IMAGE := ryll-dev
 RYLL_FUZZ_IMAGE := ryll-fuzz
+RYLL_DENY_IMAGE := ryll-deny
 # Kasm Workspaces image built by `make kasm-image`; see
 # docs/kasm-workspace.md.
 KASM_IMAGE ?= ryll-kasm:latest
@@ -37,6 +38,12 @@ QEMU_PID_FILE := /tmp/ryll-test-qemu.pid
 QEMU_QMP_SOCKET := /tmp/ryll-test-qemu-qmp.sock
 QEMU_TEST_IMAGE := testdata/uefi-latency-guest.qcow2
 QEMU_TEST_IMAGE_URL := https://images.shakenfist.com/testimages/uefi-latency-guest.qcow2
+# Pinned so a substituted or re-cut image is a plain checksum failure
+# rather than a guest that boots strangely. The image has been
+# byte-identical since 2025-05-27; when it is deliberately regenerated
+# this line moves with it, and until it does the rdp-smoke lane fails
+# with a mismatch.
+QEMU_TEST_IMAGE_SHA256 := 19303459a1dca66f880e26518155f842ff09b0a1a28f7bb9a73a5f2fef0c1c7e
 OVMF_CODE := /usr/share/OVMF/OVMF_CODE_4M.fd
 OVMF_VARS := /usr/share/OVMF/OVMF_VARS_4M.fd
 QEMU_VARS_COPY := /tmp/ryll-test-ovmf-vars.fd
@@ -102,6 +109,17 @@ WORKSPACE_MOUNT_RO := \
 	-v "$(CURDIR)":/workspace:ro \
 	-v "$(CURDIR)/target":/workspace/target
 
+# The detached fuzz workspace, and the two directories cargo-fuzz
+# writes inside it. They are mounted writable over the read-only
+# checkout exactly as target/ is, because `cargo fuzz run` saves its
+# corpus and any crash reproducer there -- and the nightly lane reads
+# the reproducers from these host paths, so they have to stay where
+# they are rather than move under target/.
+FUZZ_DIR := shakenfist-spice-protocol/fuzz
+FUZZ_MOUNTS := \
+	-v "$(CURDIR)/$(FUZZ_DIR)/corpus":/workspace/$(FUZZ_DIR)/corpus \
+	-v "$(CURDIR)/$(FUZZ_DIR)/artifacts":/workspace/$(FUZZ_DIR)/artifacts
+
 CACHE_MOUNTS := \
 	-v "$(CARGO_CACHE_DIR)/registry":/build/.cargo/registry \
 	-v "$(CARGO_CACHE_DIR)/git":/build/.cargo/git
@@ -114,12 +132,13 @@ CACHE_MOUNTS_RO := \
 # download only), `fuzz-fmt-check` and `fuzz-fmt` (`cargo fmt`, which
 # rewrites sources but compiles nothing), and the packaging and smoke
 # targets that run after a build (`deb`, `rpm`, `web-smoke`,
-# `web-smoke-tls`), which repackage or run an already-built binary. And
-# the three that do compile with the network up, and so execute build
-# scripts unisolated: `fuzz-build-%`,
-# `fuzz-smoke-%` and `publish-crates` -- see docs/ci.md for why those
-# cannot be isolated. `ensure-cache`'s permission fix is not one of
-# these: it needs a root container, so it writes its own docker run.
+# `web-smoke-tls`), which repackage or run an already-built binary,
+# and `fuzz-fetch`, which is `cargo fetch` against the detached fuzz
+# workspace. And the one that does compile with the network up, and so
+# executes build scripts unisolated: `publish-crates` -- see docs/ci.md
+# for why it cannot be isolated. `ensure-cache`'s permission fix is not
+# one of these: it needs a root container, so it writes its own docker
+# run.
 DOCKER_RUN := docker run --rm $(DOCKER_BASE_ARGS) $(WORKSPACE_MOUNT_RW) $(CACHE_MOUNTS)
 
 # Offline invocation for every target that compiles crates. A build
@@ -159,14 +178,25 @@ DOCKER_RUN_OFFLINE := docker run --rm --network none \
 DOCKER_RUN_OFFLINE_RW := docker run --rm --network none \
 	$(DOCKER_BASE_ARGS) $(WORKSPACE_MOUNT_RW) $(CACHE_MOUNTS_RO)
 
+# Echo one variable's expansion, so a check can take a value from here
+# instead of restating it. tools/check-offline-mount.sh reads
+# DOCKER_RUN_OFFLINE and CARGO_CACHE_DIR this way: a check carrying its
+# own copy of the mount flags would keep passing while the real ones
+# changed, which is the silence it exists to close. Not in .PHONY,
+# because it is a pattern rule.
+print-%:
+	@echo '$($*)'
+
 .PHONY: all build release propose-release tag-release clean clean-testdata \
 	devcontainer fuzz-devcontainer ensure-cache fetch lock target-dir \
 	lint lint-fix test help \
 	test-crates \
 	deb rpm kasm-image web-smoke web-smoke-tls fuzz-fmt-check fuzz-fmt package-check publish-crates \
+	fuzz-fetch fuzz-dirs \
 	test-qemu test-qemu-usb test-qemu-desktop test-qemu-stop test-k1-idle \
 	macos-prereqs macos-build macos-release \
-	build-tokio-console check-windows release-rdp rdp-smoke-image rdp-smoke
+	build-tokio-console check-windows release-rdp rdp-smoke-image rdp-smoke \
+	offline-mount-check deny deny-devcontainer
 
 all: build
 
@@ -194,10 +224,13 @@ help:
 	@echo "  make rdp-smoke              - Run the RDP smoke lane: FreeRDP against the UEFI guest"
 	@echo "  make devcontainer           - Build the development container"
 	@echo "  make fuzz-devcontainer      - Build the fuzzing container (nightly + cargo-fuzz)"
+	@echo "  make fuzz-fetch             - Pre-download the detached fuzz workspace's crates"
 	@echo "  make fuzz-fmt-check         - Format-check the detached fuzz workspace"
 	@echo "  make fuzz-fmt               - Reformat the detached fuzz workspace"
 	@echo "  make fuzz-build-TARGET      - Build one cargo-fuzz target"
 	@echo "  make fuzz-smoke-TARGET      - Smoke-run one cargo-fuzz target (~30s)"
+	@echo "  make deny                   - Run cargo-deny's licence, ban and advisory policy"
+	@echo "  make offline-mount-check    - Re-measure the read-only offline build mount"
 	@echo "  make clean                  - Remove build artifacts"
 	@echo ""
 	@echo "macOS native (run on a Mac, not in the devcontainer):"
@@ -274,6 +307,21 @@ target-dir:
 		exit 1; \
 	fi
 	mkdir -p target
+
+# Create the fuzz workspace's writable directories on the host, for the
+# same reason as target-dir: docker cannot create a mountpoint inside a
+# read-only mount. Symlinks are refused for the same reason too --
+# fuzz/.gitignore lists `corpus/` and `artifacts/` with trailing
+# slashes, so a branch can commit a `corpus` symlink, and mounting that
+# writable would hand a fuzz target whatever it points at.
+fuzz-dirs:
+	@for directory in corpus artifacts; do \
+		if [ -L "$(FUZZ_DIR)/$$directory" ]; then \
+			echo "$(FUZZ_DIR)/$$directory is a symlink; refusing to mount it writable" >&2; \
+			exit 1; \
+		fi; \
+	done
+	mkdir -p $(FUZZ_DIR)/corpus $(FUZZ_DIR)/artifacts
 
 # Build debug version
 build: fetch target-dir
@@ -535,21 +583,88 @@ fuzz-fmt: ensure-cache fuzz-devcontainer
 		$(RYLL_FUZZ_IMAGE) \
 		cargo +nightly fmt
 
-# Build one cargo-fuzz target, e.g. `make fuzz-build-fuzz_link_mess_parse`.
-fuzz-build-%: ensure-cache fuzz-devcontainer
+# Populate the cargo cache for the detached fuzz workspace. The main
+# `fetch` does not reach it -- see fuzz/Cargo.toml's `[workspace]`
+# table -- which is why the two targets below used to compile with the
+# network up, executing every build.rs in that tree unisolated on every
+# merge-group entry. Like `fetch`: network, writable cache, compiles
+# nothing, so no build script runs here.
+fuzz-fetch: ensure-cache fuzz-devcontainer
 	$(DOCKER_RUN) \
-		-w /workspace/shakenfist-spice-protocol \
+		-w /workspace/$(FUZZ_DIR) \
 		$(RYLL_FUZZ_IMAGE) \
-		cargo +nightly fuzz build $*
+		cargo +nightly fetch --locked
+
+# Build one cargo-fuzz target, e.g. `make fuzz-build-fuzz_link_mess_parse`.
+#
+# Offline, like every other target that compiles: --network none, the
+# cargo cache read-only, and the checkout read-only with only target/
+# and the fuzz workspace's corpus/ and artifacts/ writable. The build
+# output goes to target/fuzz, since the default (fuzz/target) is inside
+# the read-only mount.
+#
+# cargo-fuzz has no --frozen to pass on, so being frozen is split in
+# two: `fuzz-fetch` resolves with --locked, and CARGO_NET_OFFLINE makes
+# a build that wants to resolve anything more fail by name rather than
+# by timing out against a severed network.
+fuzz-build-%: fuzz-fetch target-dir fuzz-dirs
+	$(DOCKER_RUN_OFFLINE) $(FUZZ_MOUNTS) \
+		-e CARGO_NET_OFFLINE=true \
+		-w /workspace/$(FUZZ_DIR) \
+		$(RYLL_FUZZ_IMAGE) \
+		cargo +nightly fuzz build --target-dir /workspace/target/fuzz $*
 
 # Smoke-run one cargo-fuzz target for a bounded time. This is a
 # build-and-doesn't-panic gate, not a real fuzz campaign — long
 # coverage-guided fuzzing is tracked in shakenfist/ryll#135.
-fuzz-smoke-%: ensure-cache fuzz-devcontainer
-	$(DOCKER_RUN) \
-		-w /workspace/shakenfist-spice-protocol \
+fuzz-smoke-%: fuzz-fetch target-dir fuzz-dirs
+	$(DOCKER_RUN_OFFLINE) $(FUZZ_MOUNTS) \
+		-e CARGO_NET_OFFLINE=true \
+		-w /workspace/$(FUZZ_DIR) \
 		$(RYLL_FUZZ_IMAGE) \
-		cargo +nightly fuzz run $* -- -max_total_time=30 -runs=100000
+		cargo +nightly fuzz run --target-dir /workspace/target/fuzz $* \
+		-- -max_total_time=30 -runs=100000
+
+# Build the cargo-deny container: the base devcontainer plus
+# cargo-deny.
+deny-devcontainer: devcontainer
+	docker build -t $(RYLL_DENY_IMAGE) \
+		-f $(DEVCONTAINER_DIR)/deny/Dockerfile $(DEVCONTAINER_DIR)/deny
+
+# Run the licence, ban and advisory policy in deny.toml, as CI's
+# `cargo deny` job does, with the same --all-features. Without this a
+# dependency change could only be checked by pushing it: the policy
+# lives in this repository but the binary that reads it lived only in
+# a CI action.
+#
+# Networked, so DOCKER_RUN rather than DOCKER_RUN_OFFLINE: cargo-deny
+# clones the advisory database. It compiles nothing -- it reads
+# Cargo.lock and the manifests -- so no build script runs here, which
+# is why network access is not the exposure docs/ci.md's "Build
+# network isolation" section is about. The database is re-fetched each
+# run, as CI's action also does, which is most of the time the target
+# takes.
+#
+# `--all-features` goes before `check`: it is a global flag, and
+# cargo-deny reads it after the subcommand as a positional WHICH
+# value ("to pass '--all-features' as a value, use '-- --all-features'").
+# The CI action composes the same two parts from its `command` and
+# `arguments` inputs.
+deny: ensure-cache deny-devcontainer
+	$(DOCKER_RUN) $(RYLL_DENY_IMAGE) cargo deny --all-features check
+
+# Assert that the offline build mount is still read-only where it has to
+# be: that a container started with DOCKER_RUN_OFFLINE's flags cannot
+# write .git/, the in-checkout cargo cache, the cache cargo reads or a
+# source file, that it *can* write target/, and that target-dir still
+# refuses a symlink. docs/ci.md's "Build network isolation" section
+# records the measurement that justified the mount; this re-takes it.
+#
+# Depends on target-dir and the cache directories rather than on
+# ensure-cache, which would build the devcontainer: the probe runs in a
+# plain debian:13 and needs the mountpoints to exist, nothing more.
+offline-mount-check: target-dir $(CARGO_CACHE)/registry $(CARGO_CACHE)/git
+	tools/check-offline-mount.sh
 
 # Package every workspace crate the way `cargo publish` would, and
 # build each one from its tarball, without uploading anything. A
@@ -628,13 +743,17 @@ macos-release: macos-prereqs
 # no business deleting that. An empty CARGO_CACHE is rejected at parse
 # time, so this recipe only has to decide in-tree versus out-of-tree.
 #
-# The fuzz crate is its own workspace with its own target directory,
-# which `fuzz-build-%` and `fuzz-smoke-%` fill. Its corpus/ and
-# artifacts/ are kept: they are fuzzing results (an artifact is a
-# crash reproducer), not build output.
+# The fuzz crate is its own workspace. `fuzz-build-%` and
+# `fuzz-smoke-%` send its build output to target/fuzz, which the first
+# line removes, because cargo-fuzz's default (fuzz/target) is inside
+# the read-only mount they compile under; the second line removes that
+# default anyway, for a tree built before that change and for a
+# `cargo fuzz` run by hand from inside the workspace. The workspace's
+# corpus/ and artifacts/ are kept either way: they are fuzzing results
+# (an artifact is a crash reproducer), not build output.
 clean:
 	rm -rf target/
-	rm -rf shakenfist-spice-protocol/fuzz/target/
+	rm -rf $(FUZZ_DIR)/target/
 	@case "$(CARGO_CACHE_DIR)/" in \
 		"$(CURDIR)"/?*) rm -rf "$(CARGO_CACHE_DIR)/" ;; \
 		*) echo "Kept $(CARGO_CACHE_DIR) (not below $(CURDIR); delete by hand)" ;; \
@@ -643,6 +762,7 @@ clean:
 # Clean test data files
 clean-testdata:
 	rm -f testdata/usb-test.raw
+	rm -f $(QEMU_TEST_IMAGE) $(QEMU_TEST_IMAGE).tmp
 	rm -f $(DESKTOP_OVERLAY) $(DESKTOP_SEED)
 	rm -f $(DESKTOP_OVERLAY:.qcow2=-ovmf-vars.fd)
 	rm -f $(DESKTOP_BASE_IMAGE).tmp
@@ -652,10 +772,25 @@ clean-testdata:
 clean-devcontainer:
 	docker rmi -f $(RYLL_IMAGE) 2>/dev/null || true
 
-# Download the UEFI latency test image
+# Download the UEFI latency test image.
+#
+# Download to a temporary name, verify the digest, and rename on
+# success -- the same shape as the desktop image below, and for the
+# same two reasons. Without --fail, curl writes an HTTP error page to
+# the target and exits 0; without the rename, an interrupted transfer
+# leaves a truncated file that make then treats as up to date. Either
+# one boots as the guest, and the rdp-smoke lane boots this image
+# nightly and unattended, so either turns into a confusing lane
+# failure that persists until the file is deleted from the runner --
+# which `make clean-testdata` now does.
+#
+# A copy already on a runner is not re-verified: make runs this rule
+# only when the file is missing.
 $(QEMU_TEST_IMAGE):
 	mkdir -p testdata
-	curl -L -o $(QEMU_TEST_IMAGE) $(QEMU_TEST_IMAGE_URL)
+	curl -fL -o $(QEMU_TEST_IMAGE).tmp $(QEMU_TEST_IMAGE_URL)
+	echo "$(QEMU_TEST_IMAGE_SHA256)  $(QEMU_TEST_IMAGE).tmp" | sha256sum -c -
+	mv $(QEMU_TEST_IMAGE).tmp $(QEMU_TEST_IMAGE)
 
 # Start a test QEMU instance with SPICE enabled, booting the UEFI latency
 # guest. Keystrokes change the screen colour, useful for latency testing.

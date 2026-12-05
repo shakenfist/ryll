@@ -192,6 +192,32 @@ repos:
         pass_filenames: false
         files: ^tools/(test-)?check-runner-labels\.py$
 
+      # The gates' coverage of the jobs in ci.yml. A job in neither
+      # gate's `needs:` list can fail without blocking anything, and
+      # it reads exactly like a job that passed -- the `runner label
+      # contract` job landed that way and only a reviewer noticed.
+      # actionlint does not know this is a rule; docs/ci.md states it
+      # in prose, under "The three gates". CI runs this as a step too.
+      - id: ci-gates
+        name: every CI job is required by a gate
+        entry: python3 -I tools/check-ci-gates.py
+        language: system
+        # It reads ci.yml whole: the rule is a property of the set of
+        # jobs in it, not of the lines in a commit.
+        pass_filenames: false
+        files: ^(\.github/workflows/ci\.yml|tools/check-ci-gates\.py)$
+
+      # And the checker's own tests, whose failure mode is the same
+      # silence one step out: a check that reads no gate, resolves no
+      # needs list or exempts every job passes like a clean tree. CI
+      # runs these too.
+      - id: ci-gates-test
+        name: CI gate coverage unit tests
+        entry: python3 -I tools/test-check-ci-gates.py
+        language: system
+        pass_filenames: false
+        files: ^tools/(test-)?check-ci-gates\.py$
+
       # The feature parity matrix: one cell per mode in every row, and a
       # verdict the page defines at the start of every cell.
       - id: parity-matrix
