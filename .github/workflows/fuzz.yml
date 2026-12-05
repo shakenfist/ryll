@@ -135,21 +135,34 @@ jobs:
       # fuzz-logs/ neither runs checkout again nor touches that
       # directory.
       #
-      # Its own key prefix: the fuzz targets compile with the network up
-      # and the cache writable, so what this job saves must never become
-      # the read-only input to an isolated build.
+      # The shared key prefix, as the read-only-cache jobs use. The fuzz
+      # targets no longer compile with the network up: `make fuzz-fetch`
+      # downloads the detached workspace's crates and the build and
+      # smoke targets then run offline with the cache read-only, so what
+      # this job saves is as trustworthy as what `make fetch` saves on
+      # any other lane. Before that it had to have its own prefix, or a
+      # cache written by a networked compile would have become the
+      # read-only input an isolated build trusts.
+      #
+      # The key hashes the main Cargo.lock, not the fuzz workspace's, so
+      # a change to fuzz/Cargo.lock alone restores the previous entry
+      # and `fuzz-fetch` tops it up -- the same incremental behaviour
+      # `fetch` has for the main workspace.
       - uses: ./.github/actions/cargo-cache
-        with:
-          key-prefix: fuzz-cargo-cache
 
       # Fatal, and first, deliberately. Everything below needs this
-      # image, so a broken devcontainer build is not something to
-      # report per-target: it would fail every target and file an issue
-      # about each of them for one problem. Failing here leaves no
-      # markers, which the report job reads as "the run died before the
-      # targets" and files exactly one issue about.
-      - name: Build the fuzz devcontainer
-        run: make ensure-cache fuzz-devcontainer
+      # image and the fetched crates, so a broken devcontainer build or
+      # an unreachable registry is not something to report per-target:
+      # it would fail every target and file an issue about each of them
+      # for one problem. (`fuzz-fetch` is also a prerequisite of each
+      # build target, so it is idempotent here; doing it once makes a
+      # network failure one report rather than eleven.)
+      #
+      # Failing here leaves no markers, which the report job reads as
+      # "the run died before the targets" and files exactly one issue
+      # about.
+      - name: Build the fuzz devcontainer and fetch its crates
+        run: make ensure-cache fuzz-devcontainer fuzz-fetch
 
       # The fuzz crate is a detached workspace, so ci.yml's lint job
       # `cargo fmt --all --check` does not reach it and this is the only

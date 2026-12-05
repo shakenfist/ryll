@@ -109,6 +109,17 @@ WORKSPACE_MOUNT_RO := \
 	-v "$(CURDIR)":/workspace:ro \
 	-v "$(CURDIR)/target":/workspace/target
 
+# The detached fuzz workspace, and the two directories cargo-fuzz
+# writes inside it. They are mounted writable over the read-only
+# checkout exactly as target/ is, because `cargo fuzz run` saves its
+# corpus and any crash reproducer there -- and the nightly lane reads
+# the reproducers from these host paths, so they have to stay where
+# they are rather than move under target/.
+FUZZ_DIR := shakenfist-spice-protocol/fuzz
+FUZZ_MOUNTS := \
+	-v "$(CURDIR)/$(FUZZ_DIR)/corpus":/workspace/$(FUZZ_DIR)/corpus \
+	-v "$(CURDIR)/$(FUZZ_DIR)/artifacts":/workspace/$(FUZZ_DIR)/artifacts
+
 CACHE_MOUNTS := \
 	-v "$(CARGO_CACHE_DIR)/registry":/build/.cargo/registry \
 	-v "$(CARGO_CACHE_DIR)/git":/build/.cargo/git
@@ -121,12 +132,13 @@ CACHE_MOUNTS_RO := \
 # download only), `fuzz-fmt-check` and `fuzz-fmt` (`cargo fmt`, which
 # rewrites sources but compiles nothing), and the packaging and smoke
 # targets that run after a build (`deb`, `rpm`, `web-smoke`,
-# `web-smoke-tls`), which repackage or run an already-built binary. And
-# the three that do compile with the network up, and so execute build
-# scripts unisolated: `fuzz-build-%`,
-# `fuzz-smoke-%` and `publish-crates` -- see docs/ci.md for why those
-# cannot be isolated. `ensure-cache`'s permission fix is not one of
-# these: it needs a root container, so it writes its own docker run.
+# `web-smoke-tls`), which repackage or run an already-built binary,
+# and `fuzz-fetch`, which is `cargo fetch` against the detached fuzz
+# workspace. And the one that does compile with the network up, and so
+# executes build scripts unisolated: `publish-crates` -- see docs/ci.md
+# for why it cannot be isolated. `ensure-cache`'s permission fix is not
+# one of these: it needs a root container, so it writes its own docker
+# run.
 DOCKER_RUN := docker run --rm $(DOCKER_BASE_ARGS) $(WORKSPACE_MOUNT_RW) $(CACHE_MOUNTS)
 
 # Offline invocation for every target that compiles crates. A build
@@ -180,6 +192,7 @@ print-%:
 	lint lint-fix test help \
 	test-crates \
 	deb rpm kasm-image web-smoke web-smoke-tls fuzz-fmt-check fuzz-fmt package-check publish-crates \
+	fuzz-fetch fuzz-dirs \
 	test-qemu test-qemu-usb test-qemu-desktop test-qemu-stop test-k1-idle \
 	macos-prereqs macos-build macos-release \
 	build-tokio-console check-windows release-rdp rdp-smoke-image rdp-smoke \
@@ -211,6 +224,7 @@ help:
 	@echo "  make rdp-smoke              - Run the RDP smoke lane: FreeRDP against the UEFI guest"
 	@echo "  make devcontainer           - Build the development container"
 	@echo "  make fuzz-devcontainer      - Build the fuzzing container (nightly + cargo-fuzz)"
+	@echo "  make fuzz-fetch             - Pre-download the detached fuzz workspace's crates"
 	@echo "  make fuzz-fmt-check         - Format-check the detached fuzz workspace"
 	@echo "  make fuzz-fmt               - Reformat the detached fuzz workspace"
 	@echo "  make fuzz-build-TARGET      - Build one cargo-fuzz target"
@@ -293,6 +307,21 @@ target-dir:
 		exit 1; \
 	fi
 	mkdir -p target
+
+# Create the fuzz workspace's writable directories on the host, for the
+# same reason as target-dir: docker cannot create a mountpoint inside a
+# read-only mount. Symlinks are refused for the same reason too --
+# fuzz/.gitignore lists `corpus/` and `artifacts/` with trailing
+# slashes, so a branch can commit a `corpus` symlink, and mounting that
+# writable would hand a fuzz target whatever it points at.
+fuzz-dirs:
+	@for directory in corpus artifacts; do \
+		if [ -L "$(FUZZ_DIR)/$$directory" ]; then \
+			echo "$(FUZZ_DIR)/$$directory is a symlink; refusing to mount it writable" >&2; \
+			exit 1; \
+		fi; \
+	done
+	mkdir -p $(FUZZ_DIR)/corpus $(FUZZ_DIR)/artifacts
 
 # Build debug version
 build: fetch target-dir
@@ -554,21 +583,47 @@ fuzz-fmt: ensure-cache fuzz-devcontainer
 		$(RYLL_FUZZ_IMAGE) \
 		cargo +nightly fmt
 
-# Build one cargo-fuzz target, e.g. `make fuzz-build-fuzz_link_mess_parse`.
-fuzz-build-%: ensure-cache fuzz-devcontainer
+# Populate the cargo cache for the detached fuzz workspace. The main
+# `fetch` does not reach it -- see fuzz/Cargo.toml's `[workspace]`
+# table -- which is why the two targets below used to compile with the
+# network up, executing every build.rs in that tree unisolated on every
+# merge-group entry. Like `fetch`: network, writable cache, compiles
+# nothing, so no build script runs here.
+fuzz-fetch: ensure-cache fuzz-devcontainer
 	$(DOCKER_RUN) \
-		-w /workspace/shakenfist-spice-protocol \
+		-w /workspace/$(FUZZ_DIR) \
 		$(RYLL_FUZZ_IMAGE) \
-		cargo +nightly fuzz build $*
+		cargo +nightly fetch --locked
+
+# Build one cargo-fuzz target, e.g. `make fuzz-build-fuzz_link_mess_parse`.
+#
+# Offline, like every other target that compiles: --network none, the
+# cargo cache read-only, and the checkout read-only with only target/
+# and the fuzz workspace's corpus/ and artifacts/ writable. The build
+# output goes to target/fuzz, since the default (fuzz/target) is inside
+# the read-only mount.
+#
+# cargo-fuzz has no --frozen to pass on, so being frozen is split in
+# two: `fuzz-fetch` resolves with --locked, and CARGO_NET_OFFLINE makes
+# a build that wants to resolve anything more fail by name rather than
+# by timing out against a severed network.
+fuzz-build-%: fuzz-fetch target-dir fuzz-dirs
+	$(DOCKER_RUN_OFFLINE) $(FUZZ_MOUNTS) \
+		-e CARGO_NET_OFFLINE=true \
+		-w /workspace/$(FUZZ_DIR) \
+		$(RYLL_FUZZ_IMAGE) \
+		cargo +nightly fuzz build --target-dir /workspace/target/fuzz $*
 
 # Smoke-run one cargo-fuzz target for a bounded time. This is a
 # build-and-doesn't-panic gate, not a real fuzz campaign — long
 # coverage-guided fuzzing is tracked in shakenfist/ryll#135.
-fuzz-smoke-%: ensure-cache fuzz-devcontainer
-	$(DOCKER_RUN) \
-		-w /workspace/shakenfist-spice-protocol \
+fuzz-smoke-%: fuzz-fetch target-dir fuzz-dirs
+	$(DOCKER_RUN_OFFLINE) $(FUZZ_MOUNTS) \
+		-e CARGO_NET_OFFLINE=true \
+		-w /workspace/$(FUZZ_DIR) \
 		$(RYLL_FUZZ_IMAGE) \
-		cargo +nightly fuzz run $* -- -max_total_time=30 -runs=100000
+		cargo +nightly fuzz run --target-dir /workspace/target/fuzz $* \
+		-- -max_total_time=30 -runs=100000
 
 # Build the cargo-deny container: the base devcontainer plus
 # cargo-deny.
@@ -688,13 +743,17 @@ macos-release: macos-prereqs
 # no business deleting that. An empty CARGO_CACHE is rejected at parse
 # time, so this recipe only has to decide in-tree versus out-of-tree.
 #
-# The fuzz crate is its own workspace with its own target directory,
-# which `fuzz-build-%` and `fuzz-smoke-%` fill. Its corpus/ and
-# artifacts/ are kept: they are fuzzing results (an artifact is a
-# crash reproducer), not build output.
+# The fuzz crate is its own workspace. `fuzz-build-%` and
+# `fuzz-smoke-%` send its build output to target/fuzz, which the first
+# line removes, because cargo-fuzz's default (fuzz/target) is inside
+# the read-only mount they compile under; the second line removes that
+# default anyway, for a tree built before that change and for a
+# `cargo fuzz` run by hand from inside the workspace. The workspace's
+# corpus/ and artifacts/ are kept either way: they are fuzzing results
+# (an artifact is a crash reproducer), not build output.
 clean:
 	rm -rf target/
-	rm -rf shakenfist-spice-protocol/fuzz/target/
+	rm -rf $(FUZZ_DIR)/target/
 	@case "$(CARGO_CACHE_DIR)/" in \
 		"$(CURDIR)"/?*) rm -rf "$(CARGO_CACHE_DIR)/" ;; \
 		*) echo "Kept $(CARGO_CACHE_DIR) (not below $(CURDIR); delete by hand)" ;; \

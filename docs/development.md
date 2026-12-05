@@ -57,16 +57,23 @@ comment saying why. `make lint-fix` is the documented exception, and
 is for trusted code only. Run `make fetch` on its own to pre-download
 without building. After
 adding or bumping a dependency in a `Cargo.toml`, run `make lock`
-first: `fetch` is `--locked` and every compile is `--frozen`, so
-`make lock` is the only target that will write `Cargo.lock`, and
-without it the next build stops with "the lock file needs to be
-updated". The cache lives in `.cargo-cache`;
+first: `fetch` is `--locked` and every compile of this workspace is
+`--frozen`, so `make lock` is the only target that will write
+`Cargo.lock`, and without it the next build stops with "the lock
+file needs to be updated". The detached fuzz workspace has its own
+lockfile and its own `make fuzz-fetch`, which is `--locked` too;
+cargo-fuzz takes no `--frozen`, so its builds are held offline by
+`CARGO_NET_OFFLINE` and the severed network instead. The cache lives in `.cargo-cache`;
 override `CARGO_CACHE` to move it (for example to a location a CI
 runner keeps between jobs). `make clean` removes the build output,
-including the fuzz crate's separate `target/`, and removes the
-cache only when it sits inside the checkout, so a shared
-out-of-tree cache survives. Fuzzing corpora and crash artifacts
-are kept.
+including `target/fuzz`, where the fuzz targets build (their
+default, `fuzz/target`, is inside the read-only mount they now
+compile under), and removes the cache only when it sits inside the
+checkout, so a shared out-of-tree cache survives. Fuzzing corpora
+and crash artifacts are kept: `cargo fuzz run` writes them to
+`fuzz/corpus` and `fuzz/artifacts`, which are mounted writable over
+the read-only checkout and which the nightly lane reads
+reproducers from.
 
 ## Building with a local Rust installation
 

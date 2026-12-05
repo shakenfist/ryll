@@ -1458,10 +1458,12 @@ compiles. To contain that, the Makefile splits the build in two:
 
 - `make fetch` (`cargo fetch`) downloads every crate named in
   `Cargo.lock` but compiles nothing, so no build script runs. It
-  is the only build step allowed network access.
-- the targets that compile the workspace — `build`,
-  `build-tokio-console`, `release`, `release-rdp`, `check-windows`,
-  `test`, `test-crates`, `lint` and `package-check` — then run in
+  and `make fuzz-fetch`, which does the same for the detached fuzz
+  workspace, are the only build steps allowed network access.
+- the targets that compile — `build`, `build-tokio-console`,
+  `release`, `release-rdp`, `check-windows`, `test`, `test-crates`,
+  `lint`, `package-check`, and `fuzz-build-%` and `fuzz-smoke-%`
+  for the detached fuzz workspace — then run in
   the devcontainer with `--network none`, the cargo cache mounted
   read-only, and the checkout mounted read-only with only `target/`
   writable. A malicious build script cannot reach a C2 or exfiltrate
@@ -1523,19 +1525,37 @@ build-script dropper (RUSTSEC-2026-0260 and RUSTSEC-2026-0265;
 compromised account, as RUSTSEC-2026-0262 and RUSTSEC-2026-0266)
 into a loud build failure rather than a silent compromise.
 
-Three targets still compile with the network up, and both of the
-lanes they serve are real: `fuzz` runs nightly and
-`publish-crates` on every release.
+One target still compiles with the network up, and the lane it
+serves is real: `publish-crates` runs on every release. It runs
+`cargo publish`, which builds each crate as part of its verify step
+and genuinely needs the network to upload, so it cannot be
+isolated.
 
-- `fuzz-build-%` and `fuzz-smoke-%` build the detached fuzz
-  workspace (see `shakenfist-spice-protocol/fuzz/Cargo.toml`'s
-  `[workspace]` table), which `make fetch` does not populate, so
-  they must still resolve and download at compile time. Isolating
-  them needs a second `cargo fetch` against that workspace first,
-  tracked in shakenfist/ryll#306.
-- `publish-crates` runs `cargo publish`, which builds each crate as
-  part of its verify step and genuinely needs the network to
-  upload. This one cannot be isolated.
+The detached fuzz workspace (see
+`shakenfist-spice-protocol/fuzz/Cargo.toml`'s `[workspace]` table)
+used to be a second exception, because `make fetch` does not
+populate it and the fuzz targets therefore resolved and downloaded
+at compile time -- executing every `build.rs` in that tree
+unisolated, on every merge-group entry. `make fuzz-fetch` now
+populates it, and `fuzz-build-%` and `fuzz-smoke-%` run under
+`DOCKER_RUN_OFFLINE` like everything else that compiles.
+
+Two details that isolation needs, both in the Makefile:
+
+- cargo-fuzz writes its build output to `fuzz/target` and its
+  corpus and crash reproducers to `fuzz/corpus` and
+  `fuzz/artifacts`, all inside the read-only mount. The build
+  output is redirected to `target/fuzz` with `--target-dir`; the
+  other two are mounted writable over the checkout the way
+  `target/` is, by `FUZZ_MOUNTS`, because the nightly lane reads
+  reproducers from those host paths and they cannot move. A
+  `fuzz-dirs` prerequisite creates them and refuses a symlink, for
+  the reason `target-dir` does.
+- cargo-fuzz has no `--frozen` to pass through, so frozen is split
+  in two: `fuzz-fetch` resolves with `--locked`, and
+  `CARGO_NET_OFFLINE=true` makes a build that wants to resolve
+  anything further fail by name rather than time out against a
+  severed network.
 
 `package-check` builds what `publish-crates` would, offline, so a
 crate that cannot publish fails in pull request CI rather than
@@ -1548,10 +1568,10 @@ against a throwaway `CARGO_HOME` inside the container, with the
 shared registry linked in read-only and only `registry/src` itself
 writable.
 
-(`fuzz-fmt-check` and `fuzz-fmt` also run networked, but they
-only run `cargo fmt` and compile nothing. So do `deb`, `rpm` and
-the `web-smoke` targets, which repackage or run the binary
-`release` already produced. `rdp-smoke-image` builds the RDP smoke
+(`fuzz-fetch`, `fuzz-fmt-check` and `fuzz-fmt` also run networked,
+but they fetch or run `cargo fmt` and compile nothing. So do
+`deb`, `rpm` and the `web-smoke` targets, which repackage or run
+the binary `release` already produced. `rdp-smoke-image` builds the RDP smoke
 lane's image from Debian packages with the network up, and
 `rdp-smoke` then runs the binary `release-rdp` produced in it with
 `--network none`.)
@@ -1571,12 +1591,15 @@ on a tag, and manual-build.yml's opt-in `wheel-x86_64` and
 `wheel-aarch64` platforms build it the same way on any branch, so
 a change to the wheel build can be exercised before a release.
 
-Because those jobs write the cargo cache with the network up,
-they save it under their own `actions/cache` key prefix
-(`fuzz-cargo-cache`, `publish-cargo-cache`) rather than the shared
-one. Otherwise a networked, writable-cache job could hand the next
-run's isolated build the very cache the read-only mount exists to
+Because that job writes the cargo cache with the network up while
+compiling, it saves it under its own `actions/cache` key prefix
+(`publish-cargo-cache`) rather than the shared one. Otherwise a
+networked, writable-cache compile could hand the next run's
+isolated build the very cache the read-only mount exists to
 protect — the mount stops poisoning within a job, not across them.
+The fuzz lane shared that treatment (`fuzz-cargo-cache`) until its
+targets were isolated; now that it only fetches with the network
+up, as every lane does, it uses the shared prefix.
 
 What the isolation does not buy: the checkout stays mounted
 read-write, because the build has to write `target/`. A build
