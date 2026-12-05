@@ -37,7 +37,7 @@ enqueue` status check:
 | `Cross-check Windows` | self-hosted `l` | `make check-windows` |
 | `Build (Linux x86_64)` | self-hosted `l` | `make release`, both `--web` smoke tests, `make test`, `make test-crates` (each published crate's tests in its own cargo resolution), `.deb` and `.rpm` |
 | `cargo audit` | self-hosted `s` | RustSec advisory check with the `cargo audit` CLI: fails on a vulnerability, prints unmaintained and unsound warnings without failing. It does not use `rustsec/audit-check`, whose check-run update fails intermittently ([rustsec/audit-check#56](https://github.com/rustsec/audit-check/issues/56)) |
-| `cargo deny` | self-hosted `s` | Licence, ban, and advisory policy (`deny.toml`) |
+| `cargo deny` | self-hosted `s` | Licence, ban, and advisory policy (`deny.toml`); `make deny` runs the same policy locally |
 | `gitleaks` | self-hosted `s` | Secret scanning over full history |
 | `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, `pre-commit run actionlint`, `tools/check-fork-guards.py` and `tools/check-ci-gates.py` (see ["The three gates"](#the-three-gates)), then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh`, `tools/test-fuzz-targets.sh`, `tools/test-check-fork-guards.sh` and `tools/test-check-ci-gates.py` |
 | `bidi and zero-width` | self-hosted `s` | `tools/check-bidi.sh` |
@@ -1244,7 +1244,18 @@ make test-crates     # each published crate in its own resolution (slower: rebui
 make web-smoke       # --web startup and shutdown
 make web-smoke-tls   # the same, with TLS
 make rdp-smoke       # the RDP smoke lane (rdp-smoke.yml)
+make deny            # deny.toml's licence, ban and advisory policy, as the cargo deny job
+make offline-mount-check  # the offline build mount, as the offline mount contract job
 ```
+
+`make deny` builds a container of its own
+(`.devcontainer/deny/Dockerfile`: the devcontainer plus
+cargo-deny) the first time, for the reason the fuzz container
+exists separately -- every build job builds the base image, and
+nothing else needs that binary. It is the one local check that
+needs network while it runs, because cargo-deny clones the
+advisory database; it compiles nothing, so no build script runs
+in it.
 
 The merge tier cannot be reproduced locally — we own no macOS,
 Windows, or aarch64 Linux hardware, which is also why those jobs

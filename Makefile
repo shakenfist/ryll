@@ -3,6 +3,7 @@
 
 RYLL_IMAGE := ryll-dev
 RYLL_FUZZ_IMAGE := ryll-fuzz
+RYLL_DENY_IMAGE := ryll-deny
 # Kasm Workspaces image built by `make kasm-image`; see
 # docs/kasm-workspace.md.
 KASM_IMAGE ?= ryll-kasm:latest
@@ -182,7 +183,7 @@ print-%:
 	test-qemu test-qemu-usb test-qemu-desktop test-qemu-stop test-k1-idle \
 	macos-prereqs macos-build macos-release \
 	build-tokio-console check-windows release-rdp rdp-smoke-image rdp-smoke \
-	offline-mount-check
+	offline-mount-check deny deny-devcontainer
 
 all: build
 
@@ -214,6 +215,7 @@ help:
 	@echo "  make fuzz-fmt               - Reformat the detached fuzz workspace"
 	@echo "  make fuzz-build-TARGET      - Build one cargo-fuzz target"
 	@echo "  make fuzz-smoke-TARGET      - Smoke-run one cargo-fuzz target (~30s)"
+	@echo "  make deny                   - Run cargo-deny's licence, ban and advisory policy"
 	@echo "  make offline-mount-check    - Re-measure the read-only offline build mount"
 	@echo "  make clean                  - Remove build artifacts"
 	@echo ""
@@ -567,6 +569,34 @@ fuzz-smoke-%: ensure-cache fuzz-devcontainer
 		-w /workspace/shakenfist-spice-protocol \
 		$(RYLL_FUZZ_IMAGE) \
 		cargo +nightly fuzz run $* -- -max_total_time=30 -runs=100000
+
+# Build the cargo-deny container: the base devcontainer plus
+# cargo-deny.
+deny-devcontainer: devcontainer
+	docker build -t $(RYLL_DENY_IMAGE) \
+		-f $(DEVCONTAINER_DIR)/deny/Dockerfile $(DEVCONTAINER_DIR)/deny
+
+# Run the licence, ban and advisory policy in deny.toml, as CI's
+# `cargo deny` job does, with the same --all-features. Without this a
+# dependency change could only be checked by pushing it: the policy
+# lives in this repository but the binary that reads it lived only in
+# a CI action.
+#
+# Networked, so DOCKER_RUN rather than DOCKER_RUN_OFFLINE: cargo-deny
+# clones the advisory database. It compiles nothing -- it reads
+# Cargo.lock and the manifests -- so no build script runs here, which
+# is why network access is not the exposure docs/ci.md's "Build
+# network isolation" section is about. The database is re-fetched each
+# run, as CI's action also does, which is most of the time the target
+# takes.
+#
+# `--all-features` goes before `check`: it is a global flag, and
+# cargo-deny reads it after the subcommand as a positional WHICH
+# value ("to pass '--all-features' as a value, use '-- --all-features'").
+# The CI action composes the same two parts from its `command` and
+# `arguments` inputs.
+deny: ensure-cache deny-devcontainer
+	$(DOCKER_RUN) $(RYLL_DENY_IMAGE) cargo deny --all-features check
 
 # Assert that the offline build mount is still read-only where it has to
 # be: that a container started with DOCKER_RUN_OFFLINE's flags cannot
