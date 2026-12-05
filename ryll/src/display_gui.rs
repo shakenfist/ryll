@@ -130,7 +130,7 @@ mod tests {
         let mut surface = DisplaySurface::new(0, 64, 48);
 
         let tex = cache.texture(&ctx, KEY, &mut surface);
-        assert_eq!(tex.size(), [64, 48]);
+        assert_eq!(tex.resolution(), [64, 48]);
         let id = tex.id();
         assert_eq!(uploads(&ctx), vec![id]);
         assert!(!surface.is_dirty(), "texture() must consume the dirty bit");
@@ -180,7 +180,7 @@ mod tests {
         let mut replaced = DisplaySurface::new(0, 32, 16);
         let tex = cache.texture(&ctx, KEY, &mut replaced);
         assert_ne!(tex.id(), old);
-        assert_eq!(tex.size(), [32, 16]);
+        assert_eq!(tex.resolution(), [32, 16]);
     }
 
     #[test]
@@ -208,6 +208,6 @@ mod tests {
             a_id,
             "same surface id on another channel needs its own texture"
         );
-        assert_eq!(tex.size(), [16, 16]);
+        assert_eq!(tex.resolution(), [16, 16]);
     }
 }

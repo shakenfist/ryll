@@ -39,7 +39,7 @@ fn encode_window_shot(
     let spawned = std::thread::Builder::new()
         .name("ryll-bugreport-window-png".to_string())
         .spawn(move || {
-            let [width, height] = image.size;
+            let [width, height] = image.resolution();
             let result = encode_png(image.as_raw(), width as u32, height as u32);
             if let Ok(mut guard) = slot.lock() {
                 *guard = Some(result);
