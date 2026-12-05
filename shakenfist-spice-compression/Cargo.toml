@@ -162,7 +162,7 @@ objc2-core-foundation = { version = "=0.3.2", optional = true, default-features 
 # only the listed feature modules' bindings are compiled. Optional,
 # with `jpeg`.
 [target.'cfg(target_os = "windows")'.dependencies]
-windows = { version = "0.62", optional = true, features = [
+windows = { version = "0.101", optional = true, features = [
     "Win32_Graphics_Imaging",
     "Win32_System_Com",
 ] }
