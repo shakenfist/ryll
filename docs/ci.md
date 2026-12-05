@@ -939,6 +939,19 @@ it does not disturb a `make test-qemu` guest or anything listening
 on this host. Logs land in `target/rdp-smoke/logs/` (set
 `RDP_SMOKE_LOGS` to move them).
 
+The guest image it boots is downloaded by the `$(QEMU_TEST_IMAGE)`
+rule in the Makefile, which verifies it against a pinned SHA-256
+(`QEMU_TEST_IMAGE_SHA256`) and only then moves it into place. Two
+consequences worth knowing when this lane fails on the image rather
+than on ryll. A download that fails or returns an error page now
+fails the rule instead of being saved as the guest, and leaves
+nothing behind for make to treat as up to date. And a deliberately
+regenerated image fails every run until that digest is updated in
+the same commit that publishes it -- which is the trade for a
+substituted image being a checksum failure rather than a guest that
+boots strangely. `make clean-testdata` removes the downloaded copy
+(it is 640 KB, so re-fetching costs nothing).
+
 It is advisory, for the same reason as [the mermaid lint
 lane](#it-is-deliberately-not-a-gate): its `pull_request` trigger is
 filtered to `.github/workflows/rdp-smoke.yml` alone, so it would

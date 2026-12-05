@@ -37,6 +37,12 @@ QEMU_PID_FILE := /tmp/ryll-test-qemu.pid
 QEMU_QMP_SOCKET := /tmp/ryll-test-qemu-qmp.sock
 QEMU_TEST_IMAGE := testdata/uefi-latency-guest.qcow2
 QEMU_TEST_IMAGE_URL := https://images.shakenfist.com/testimages/uefi-latency-guest.qcow2
+# Pinned so a substituted or re-cut image is a plain checksum failure
+# rather than a guest that boots strangely. The image has been
+# byte-identical since 2025-05-27; when it is deliberately regenerated
+# this line moves with it, and until it does the rdp-smoke lane fails
+# with a mismatch.
+QEMU_TEST_IMAGE_SHA256 := 19303459a1dca66f880e26518155f842ff09b0a1a28f7bb9a73a5f2fef0c1c7e
 OVMF_CODE := /usr/share/OVMF/OVMF_CODE_4M.fd
 OVMF_VARS := /usr/share/OVMF/OVMF_VARS_4M.fd
 QEMU_VARS_COPY := /tmp/ryll-test-ovmf-vars.fd
@@ -667,6 +673,7 @@ clean:
 # Clean test data files
 clean-testdata:
 	rm -f testdata/usb-test.raw
+	rm -f $(QEMU_TEST_IMAGE) $(QEMU_TEST_IMAGE).tmp
 	rm -f $(DESKTOP_OVERLAY) $(DESKTOP_SEED)
 	rm -f $(DESKTOP_OVERLAY:.qcow2=-ovmf-vars.fd)
 	rm -f $(DESKTOP_BASE_IMAGE).tmp
@@ -676,10 +683,25 @@ clean-testdata:
 clean-devcontainer:
 	docker rmi -f $(RYLL_IMAGE) 2>/dev/null || true
 
-# Download the UEFI latency test image
+# Download the UEFI latency test image.
+#
+# Download to a temporary name, verify the digest, and rename on
+# success -- the same shape as the desktop image below, and for the
+# same two reasons. Without --fail, curl writes an HTTP error page to
+# the target and exits 0; without the rename, an interrupted transfer
+# leaves a truncated file that make then treats as up to date. Either
+# one boots as the guest, and the rdp-smoke lane boots this image
+# nightly and unattended, so either turns into a confusing lane
+# failure that persists until the file is deleted from the runner --
+# which `make clean-testdata` now does.
+#
+# A copy already on a runner is not re-verified: make runs this rule
+# only when the file is missing.
 $(QEMU_TEST_IMAGE):
 	mkdir -p testdata
-	curl -L -o $(QEMU_TEST_IMAGE) $(QEMU_TEST_IMAGE_URL)
+	curl -fL -o $(QEMU_TEST_IMAGE).tmp $(QEMU_TEST_IMAGE_URL)
+	echo "$(QEMU_TEST_IMAGE_SHA256)  $(QEMU_TEST_IMAGE).tmp" | sha256sum -c -
+	mv $(QEMU_TEST_IMAGE).tmp $(QEMU_TEST_IMAGE)
 
 # Start a test QEMU instance with SPICE enabled, booting the UEFI latency
 # guest. Keystrokes change the screen colour, useful for latency testing.
