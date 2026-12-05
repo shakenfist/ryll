@@ -53,14 +53,6 @@
       "sha": "aae995e6645b33813fb2570d0e0819a5be05c9e3",
       "date": "2026-11-23"
     },
-    "docs/channel-diagnostics-audit.md": {
-      "sha": "e8c4593128727350081deba6ac4d473121caad4c",
-      "date": "2026-11-29"
-    },
-    "docs/configuration.md": {
-      "sha": "4e00e47e5e71a2eebe9cd31e289a30714ad4c8dc",
-      "date": "2026-11-29"
-    },
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
@@ -365,10 +357,6 @@
       "sha": "746c744b03500278b1af4425e2fbfb9c1dd3ffaa",
       "date": "2026-10-20"
     },
-    "shakenfist-spice-protocol/src/messages/main.rs": {
-      "sha": "e386521e432f93f8d651c2aaabdb8b5cf28eb815",
-      "date": "2026-10-20"
-    },
     "shakenfist-spice-protocol/src/messages/mod.rs": {
       "sha": "21434becb900bd6cc3e51f4a8dc84d58bba9273e",
       "date": "2026-10-20"
@@ -435,10 +423,6 @@
     },
     "shakenfist-spice-renderer/src/channels/inputs.rs": {
       "sha": "c04dec6af016ebf70ab1fed067fa2c4cbde511b9",
-      "date": "2026-11-23"
-    },
-    "shakenfist-spice-renderer/src/channels/main_channel.rs": {
-      "sha": "fade00f437c7cf09cd8061f6639cbc5816ddf42e",
       "date": "2026-11-23"
     },
     "shakenfist-spice-renderer/src/channels/test_support.rs": {
@@ -535,10 +519,6 @@
     },
     "shakenfist-spice-renderer/src/usb/real.rs": {
       "sha": "560381d9c53fa63b95c2d3cfef6ed2cce75d6012",
-      "date": "2026-07-09"
-    },
-    "shakenfist-spice-renderer/src/usb/virtual_msc.rs": {
-      "sha": "5818f326e3b839325e43aeff70c77fc1ac5e0393",
       "date": "2026-07-09"
     },
     "shakenfist-spice-renderer/src/webdav/mod.rs": {

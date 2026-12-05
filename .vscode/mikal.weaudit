@@ -32,10 +32,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/usb/virtual_msc.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_decrypt_password.rs",
       "author": "mikal"
     },
@@ -444,10 +440,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-protocol/src/messages/main.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/messages/mod.rs",
       "author": "mikal"
     },
@@ -720,10 +712,6 @@
       "author": "mikal"
     },
     {
-      "path": ".devcontainer",
-      "author": "mikal"
-    },
-    {
       "path": "docs/releasing.md",
       "author": "mikal"
     },
@@ -820,10 +808,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/channels/main_channel.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-usbredir/src/messages.rs",
       "author": "mikal"
     },
@@ -873,14 +857,6 @@
     },
     {
       "path": "docs/installation.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/channel-diagnostics-audit.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/configuration.md",
       "author": "mikal"
     },
     {
