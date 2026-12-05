@@ -90,6 +90,12 @@ SELF_HOSTED_LABELS = frozenset({
     'm',
     'l',
     'xl',
+    # The bound-job labels. A bound lane carries no plain vm, image or
+    # size label on purpose -- see "The Proxmox lane" in docs/ci.md --
+    # so these are the only labels standing between such a job and
+    # reading as GitHub-hosted.
+    'bound-debian-13-docker',
+    'bound-l',
 })
 
 # Jobs that run on a self-hosted runner on a pull request and carry no
@@ -191,6 +197,7 @@ def runner_labels(job):
     pending = list(spec) if isinstance(spec, list) else [spec]
     labels = []
     resolved_keys = set()
+    unresolvable = False
     while pending:
         item = pending.pop(0)
         if isinstance(item, list):
@@ -217,9 +224,35 @@ def runner_labels(job):
             pending.extend(resolved)
             continue
         if '${{' in item:
-            return None
+            # An expression this cannot evaluate, which is not the
+            # matrix reference handled above. A bound lane's per-job
+            # binding token is the live example:
+            # `bind-${{ github.run_id }}-${{ github.run_attempt }}-x`.
+            #
+            # GitHub ANDs the labels in `runs-on` -- a runner matches
+            # only if it carries all of them -- so an extra label can
+            # only narrow the set of runners that match. It can never
+            # move a job from a self-hosted runner to a GitHub-hosted
+            # one. So an unresolvable label beside a label this script
+            # does recognise as self-hosted changes nothing it decides,
+            # and bailing on the whole list there would read a guarded
+            # self-hosted job as unresolvable.
+            #
+            # It is only unresolvable when nothing else in the list
+            # settles the question, which is what the check below the
+            # loop decides. Dropping it here rather than keeping it is
+            # deliberate: a label nobody can resolve must not be the
+            # thing that makes a job read as self-hosted either.
+            unresolvable = True
+            continue
         labels.extend(item.split(','))
     labels = [label.strip() for label in labels if label.strip()]
+    if unresolvable and not any(label in SELF_HOSTED_LABELS for label in labels):
+        # Either nothing resolved, or what resolved is GitHub-hosted as
+        # far as this script knows -- and an expression it cannot read
+        # may name a self-hosted label. Permissive is the direction
+        # this never takes.
+        return None
     if not labels:
         # `runs-on: []`, or one that resolves only to empty strings.
         # GitHub matches no runner for it, so the job is broken rather

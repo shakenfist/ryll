@@ -327,6 +327,79 @@ run_checker
 assert_status 1 "an unresolvable runs-on fails"
 assert_mentions "cannot resolve" "the finding says it could not resolve it"
 
+# A bound lane's `runs-on` carries a per-job binding token built from
+# ${{ github.run_id }} beside the labels that pick the pool. GitHub ANDs
+# the labels in `runs-on`, so a token nothing here can resolve only
+# narrows which runners match -- it cannot move the job off the
+# self-hosted pool its other labels name. Reading the whole list as
+# unresolvable would hide a missing guard behind a "cannot resolve"
+# finding, which the exit code cannot tell apart, so this asserts the
+# missing-guard finding by name.
+new_tree bound_token
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  bound:
+    runs-on:
+      - self-hosted
+      - bound-debian-13-docker
+      - bound-l
+      - "bind-${{ github.run_id }}-${{ github.run_attempt }}-bound"
+    steps:
+      - run: make build
+EOF
+run_checker
+assert_status 1 "an unresolvable token beside a self-hosted label still needs the guard"
+assert_unguarded bound "the finding names the bound job"
+
+# And the other direction, which is the one that must stay strict: when
+# nothing in the list resolves to a label this script knows as
+# self-hosted, an expression it cannot read may be naming one. The
+# narrowing argument above says nothing about that case, so it is
+# unresolvable exactly as before.
+new_tree bound_token_hosted
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on:
+      - ubuntu-latest
+      - "pool-${{ github.run_id }}"
+    steps:
+      - run: make build
+EOF
+run_checker
+assert_status 1 "an unresolvable token beside no self-hosted label is still unresolvable"
+assert_mentions "cannot resolve" "the finding says it could not resolve it"
+
+# One self-hosted label among labels this script does not know is enough:
+# a runner carrying all of them is a self-hosted runner, whatever the
+# rest of the list says. Written because asking that *every* resolved
+# label be self-hosted passes both cases above and still exempts this
+# one, and because a self-hosted pool gaining a label nobody has added
+# to SELF_HOSTED_LABELS yet is the realistic way to arrive here.
+new_tree bound_token_mixed
+cat > "$TREE/.github/workflows/w.yml" <<'EOF'
+name: W
+on:
+  pull_request:
+jobs:
+  build:
+    runs-on:
+      - self-hosted
+      - gpu-a100
+      - "bind-${{ github.run_id }}-build"
+    steps:
+      - run: make build
+EOF
+run_checker
+assert_status 1 "one self-hosted label among unknown ones still needs the guard"
+assert_unguarded build "the finding names the mixed-label job"
+
 # pull_request_target runs with the base branch's secrets against the
 # fork's code, and the guard's own `event_name != 'pull_request'` arm
 # would permit it. Refused outright, guard or no guard.
