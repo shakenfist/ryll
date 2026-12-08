@@ -1,9 +1,17 @@
 {
   "version": 1,
   "files": {
+    ".cargo/audit.toml": {
+      "sha": "9cfe108b3c232174ef0895574dbef4c03dbfb58e",
+      "date": "2026-12-09"
+    },
     ".devcontainer/Dockerfile": {
       "sha": "6c9fd633d49a305acf0f3d108692db3484b46e2e",
       "date": "2026-11-08"
+    },
+    ".devcontainer/deny/Dockerfile": {
+      "sha": "2eadd789344d4b96da6d40b1a0fe1ce592e49731",
+      "date": "2026-12-09"
     },
     ".devcontainer/devcontainer.json": {
       "sha": "49f7a86770a92824fecdde678d773bb02971deb7",
@@ -17,17 +25,57 @@
       "sha": "93f4cbb152c8c9e1822d48d4fa45eabef5602ba3",
       "date": "2026-10-14"
     },
+    ".github/actionlint.yaml": {
+      "sha": "5489bea23182820199e5304793ee457093fe506d",
+      "date": "2026-12-09"
+    },
+    ".github/actions/cargo-cache/action.yml": {
+      "sha": "55c965c127be1f6fb342d431401c90f799ae0ddc",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/ci.yml": {
+      "sha": "41dc3467cf2cf14cb506695f0927422b97daf108",
+      "date": "2026-12-09"
+    },
     ".github/workflows/export-repo-config.yml": {
       "sha": "b9b3936053b8685ef0ae47f656b2f35aa62ba637",
       "date": "2026-10-05"
+    },
+    ".github/workflows/fuzz.yml": {
+      "sha": "7172846eb80e4becae3ac4ff087f35c26ec57783",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/manual-build.yml": {
+      "sha": "2140c87622ed3f29a943753d7e8bcdaf65f4537f",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/pr-re-review.yml": {
+      "sha": "b199ca07d11e89f270d28103c9c4f6ede9ee1e0e",
+      "date": "2026-12-09"
     },
     ".github/workflows/pr-retest.yml": {
       "sha": "dab99349ea1867e984ae0e5fc73f70ec00cb519b",
       "date": "2026-10-05"
     },
+    ".github/workflows/proxmox-functional.yml": {
+      "sha": "c7ac61b779da82debd9d273544fece1e194d64e1",
+      "date": "2026-12-09"
+    },
     ".github/workflows/prune-reviews.yml": {
       "sha": "e26503ce741b47a1e1fa6edceae8ab710619ac54",
       "date": "2026-11-24"
+    },
+    ".github/workflows/rdp-smoke.yml": {
+      "sha": "d0a064b6d111dce34ae10bcaf637e2a855084d01",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/release.yml": {
+      "sha": "768911b1056aefac8c885f61ac57dde14bd9b7d3",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/supply-chain.yml": {
+      "sha": "938ce783e9fb88fa78c9f7f77d60258dbac0002e",
+      "date": "2026-12-09"
     },
     ".gitignore": {
       "sha": "699123a656b8063ccbc2898ade84ad60c8050f3d",
@@ -53,9 +101,53 @@
       "sha": "aae995e6645b33813fb2570d0e0819a5be05c9e3",
       "date": "2026-11-23"
     },
+    "docs/channel-diagnostics-audit.md": {
+      "sha": "9fbe81d852d711ce8db5b538b4d072571fb4f8a5",
+      "date": "2026-12-09"
+    },
+    "docs/ci.md": {
+      "sha": "1eb9f8d9e395d0770d14e17b0d1c1dd389a1c6ba",
+      "date": "2026-12-09"
+    },
+    "docs/configuration.md": {
+      "sha": "c1caa5fc22c27ecee1c059eedfd09633c59ab857",
+      "date": "2026-12-09"
+    },
+    "docs/control-socket-protocol.md": {
+      "sha": "bda778ff3b2485d20c8a34e9caacf57d67c4cc52",
+      "date": "2026-12-09"
+    },
+    "docs/design-decisions.md": {
+      "sha": "8faa2be1d9e2713dfcd969c6311cff7d905563b4",
+      "date": "2026-12-09"
+    },
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
+    },
+    "docs/development.md": {
+      "sha": "fbe11a9d086b2bb5ad38e91236e6345cb58e4a7a",
+      "date": "2026-12-09"
+    },
+    "docs/device-redirection.md": {
+      "sha": "906e6967a4c4d28a3be713968fbecd7038670d02",
+      "date": "2026-12-09"
+    },
+    "docs/diagnostics.md": {
+      "sha": "7cf61c427a19087ece004ce7bcac436d2bb2612d",
+      "date": "2026-12-09"
+    },
+    "docs/extending.md": {
+      "sha": "2849a4473e119cc48e987ae2f5a3133cdd3ecb27",
+      "date": "2026-12-09"
+    },
+    "docs/features.md": {
+      "sha": "b3186aff08d5eebad17de6374917a7f6c8887363",
+      "date": "2026-12-09"
+    },
+    "docs/index.md": {
+      "sha": "9bdff52ca680138f7d69702a18567bda29b4a911",
+      "date": "2026-12-09"
     },
     "docs/installation.md": {
       "sha": "7ffe87a5ee1d274c1e3dfe535dcdacbfcf2b0d37",
@@ -73,6 +165,10 @@
       "sha": "518de92ccf3999ad33e5104a4a519d0d1fb24b51",
       "date": "2026-08-18"
     },
+    "docs/multi-mode-parity.md": {
+      "sha": "7554ddbb6fdc61a7ac785cd4bec72decff0d46ad",
+      "date": "2026-12-09"
+    },
     "docs/portability.md": {
       "sha": "dc06c44e9d9a0e7fe4888d35adb50908ab37fc7d",
       "date": "2026-10-16"
@@ -89,9 +185,29 @@
       "sha": "06471f1a44d3558d41afe8bcd1965d2ce30174ad",
       "date": "2026-11-20"
     },
+    "docs/rendering-pipeline.md": {
+      "sha": "816f2518904484d08f74a5d9d8916db083c0accd",
+      "date": "2026-12-09"
+    },
+    "docs/session-lifecycle.md": {
+      "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
+      "date": "2026-12-09"
+    },
+    "docs/spice-protocol.md": {
+      "sha": "5d235040af85aa197bd155ce00960f8fd393b14b",
+      "date": "2026-12-09"
+    },
+    "docs/troubleshooting.md": {
+      "sha": "005318c0e0f1996f827811bd399420648456a78b",
+      "date": "2026-12-09"
+    },
     "docs/web-frontend.md": {
       "sha": "80dad03e781c51dd81ec8ba1b6bc73f2af4a1a58",
       "date": "2026-11-29"
+    },
+    "docs/web-mode-internals.md": {
+      "sha": "b85ca0a50e1bd58c956acc4adab06e2a9d4eef77",
+      "date": "2026-12-09"
     },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
@@ -193,6 +309,10 @@
       "sha": "870a8185150d6e98e73ba93e2f4c0129f4e90aaf",
       "date": "2026-11-22"
     },
+    "ryll/src/testsupport.rs": {
+      "sha": "55474189f3b06db6258f57424ae630689b5da1ba",
+      "date": "2026-11-30"
+    },
     "ryll/src/web/assets.rs": {
       "sha": "14bf58b6af695a60888196dc18be4d8f69c2ed8c",
       "date": "2026-09-18"
@@ -220,6 +340,14 @@
     "ryll/src/web/cursor.rs": {
       "sha": "d90e2349477fd7aabd3e8f299acb6b09821fb867",
       "date": "2026-08-18"
+    },
+    "ryll/src/web/lifecycle.rs": {
+      "sha": "967ab380e98263eb90f84ca1310741b13a9d5c7b",
+      "date": "2026-11-30"
+    },
+    "ryll/src/web/notifications.rs": {
+      "sha": "ad37da6b6ee2c4107a1c14039dff3b8c72869965",
+      "date": "2026-11-30"
     },
     "scripts/check-rust.sh": {
       "sha": "6b134226743b654c751c04352cc9072f20476bb9",
