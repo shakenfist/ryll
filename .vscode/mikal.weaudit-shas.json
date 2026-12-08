@@ -1,9 +1,17 @@
 {
   "version": 1,
   "files": {
+    ".cargo/audit.toml": {
+      "sha": "9cfe108b3c232174ef0895574dbef4c03dbfb58e",
+      "date": "2026-12-09"
+    },
     ".devcontainer/Dockerfile": {
       "sha": "6c9fd633d49a305acf0f3d108692db3484b46e2e",
       "date": "2026-11-08"
+    },
+    ".devcontainer/deny/Dockerfile": {
+      "sha": "2eadd789344d4b96da6d40b1a0fe1ce592e49731",
+      "date": "2026-12-09"
     },
     ".devcontainer/devcontainer.json": {
       "sha": "49f7a86770a92824fecdde678d773bb02971deb7",
@@ -17,17 +25,57 @@
       "sha": "93f4cbb152c8c9e1822d48d4fa45eabef5602ba3",
       "date": "2026-10-14"
     },
+    ".github/actionlint.yaml": {
+      "sha": "5489bea23182820199e5304793ee457093fe506d",
+      "date": "2026-12-09"
+    },
+    ".github/actions/cargo-cache/action.yml": {
+      "sha": "55c965c127be1f6fb342d431401c90f799ae0ddc",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/ci.yml": {
+      "sha": "41dc3467cf2cf14cb506695f0927422b97daf108",
+      "date": "2026-12-09"
+    },
     ".github/workflows/export-repo-config.yml": {
       "sha": "b9b3936053b8685ef0ae47f656b2f35aa62ba637",
       "date": "2026-10-05"
+    },
+    ".github/workflows/fuzz.yml": {
+      "sha": "7172846eb80e4becae3ac4ff087f35c26ec57783",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/manual-build.yml": {
+      "sha": "2140c87622ed3f29a943753d7e8bcdaf65f4537f",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/pr-re-review.yml": {
+      "sha": "b199ca07d11e89f270d28103c9c4f6ede9ee1e0e",
+      "date": "2026-12-09"
     },
     ".github/workflows/pr-retest.yml": {
       "sha": "dab99349ea1867e984ae0e5fc73f70ec00cb519b",
       "date": "2026-10-05"
     },
+    ".github/workflows/proxmox-functional.yml": {
+      "sha": "c7ac61b779da82debd9d273544fece1e194d64e1",
+      "date": "2026-12-09"
+    },
     ".github/workflows/prune-reviews.yml": {
       "sha": "e26503ce741b47a1e1fa6edceae8ab710619ac54",
       "date": "2026-11-24"
+    },
+    ".github/workflows/rdp-smoke.yml": {
+      "sha": "d0a064b6d111dce34ae10bcaf637e2a855084d01",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/release.yml": {
+      "sha": "768911b1056aefac8c885f61ac57dde14bd9b7d3",
+      "date": "2026-12-09"
+    },
+    ".github/workflows/supply-chain.yml": {
+      "sha": "938ce783e9fb88fa78c9f7f77d60258dbac0002e",
+      "date": "2026-12-09"
     },
     ".gitignore": {
       "sha": "699123a656b8063ccbc2898ade84ad60c8050f3d",

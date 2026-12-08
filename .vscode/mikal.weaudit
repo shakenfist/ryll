@@ -870,6 +870,74 @@
     {
       "path": "ryll/src/testsupport.rs",
       "author": "mikal"
+    },
+    {
+      "path": ".cargo/audit.toml",
+      "author": "mikal"
+    },
+    {
+      "path": ".cargo",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/deny/Dockerfile",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer/deny",
+      "author": "mikal"
+    },
+    {
+      "path": ".devcontainer",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/rdp-smoke.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/supply-chain.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/release.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/proxmox-functional.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/fuzz.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/actions/cargo-cache/action.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/actions/cargo-cache",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/actions",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/actionlint.yaml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/manual-build.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/ci.yml",
+      "author": "mikal"
+    },
+    {
+      "path": ".github/workflows/pr-re-review.yml",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],
