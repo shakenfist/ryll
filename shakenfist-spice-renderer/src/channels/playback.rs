@@ -313,65 +313,6 @@ fn pcm_bytes_to_i16(bytes: &[u8], out: &mut Vec<i16>) {
     }
 }
 
-/// Compute the number of 48 kHz samples represented by one
-/// Opus packet by inspecting its TOC byte and frame count.
-///
-/// This is a tiny port of `opus_packet_get_nb_samples()`
-/// specialised to Fs=48000 (which is what RFC 7587 §4.1
-/// pins for RTP). The TOC byte's bottom two bits give the
-/// "code" (frame-count format); for code 3, the frame
-/// count is encoded in the next byte's low 6 bits. Frame
-/// duration comes from the upper bits of the TOC.
-///
-/// Returns 960 (the WebRTC default of 20 ms at 48 kHz) for
-/// empty or malformed packets so the caller always has a
-/// usable timestamp delta. The decoder downstream still
-/// validates the packet on its own; this helper is only
-/// used for RTP timestamp arithmetic.
-fn opus_packet_samples_48k(packet: &[u8]) -> u32 {
-    if packet.is_empty() {
-        return 960;
-    }
-    let toc = packet[0];
-    let samples_per_frame = samples_per_frame_48k(toc);
-    let frame_count = match toc & 0x03 {
-        0 => 1,
-        1 | 2 => 2,
-        3 => {
-            // Code 3: the next byte's low 6 bits hold M.
-            if packet.len() < 2 {
-                return 960;
-            }
-            (packet[1] & 0x3F) as usize
-        }
-        _ => 1,
-    };
-    (samples_per_frame.saturating_mul(frame_count)).min(u32::MAX as usize) as u32
-}
-
-/// Mirror of `opus_packet_get_samples_per_frame()` from libopus,
-/// specialised to Fs=48000. See RFC 6716 §3.1 for the TOC byte
-/// layout.
-fn samples_per_frame_48k(toc: u8) -> usize {
-    if (toc & 0x80) != 0 {
-        let audiosize = ((toc >> 3) & 0x03) as usize;
-        (48_000usize << audiosize) / 400
-    } else if (toc & 0x60) == 0x60 {
-        if (toc & 0x08) != 0 {
-            48_000usize / 50
-        } else {
-            48_000usize / 100
-        }
-    } else {
-        let audiosize = ((toc >> 3) & 0x03) as usize;
-        if audiosize == 3 {
-            (48_000usize * 60) / 1000
-        } else {
-            (48_000usize << audiosize) / 100
-        }
-    }
-}
-
 /// Consumer-side state that has to outlive any one cpal stream,
 /// so a stream rebuilt after a failure carries on from the same
 /// ring buffer.
@@ -1286,12 +1227,6 @@ impl PlaybackChannel {
                             }
                             self.raw_samples = samples;
                         } else if self.audio_mode == audio_data_mode::OPUS {
-                            // Pre-decode tap: the sink gets the packet
-                            // as it arrived, then what it decodes to.
-                            if let Some(sink) = self.sink() {
-                                let samples = opus_packet_samples_48k(audio_data);
-                                sink.on_opus_packet(audio_data, samples);
-                            }
                             let start = Instant::now();
                             let decoded = self.decode_opus(audio_data);
                             if let Some(ref pcm) = decoded {
@@ -1303,12 +1238,30 @@ impl PlaybackChannel {
                                     // Each i16 sample is 2 bytes of PCM.
                                     let bytes = (pcm.len() as u64).saturating_mul(2);
                                     self.record_decode_success(dur_us, bytes);
+                                    // The packet goes on only now, once
+                                    // our own decoder has accepted it: a
+                                    // sink hands it to a decoder we do
+                                    // not control, and that decoder is
+                                    // not our validator. A packet we
+                                    // could not decode reaches no third
+                                    // party; the None arm counts it.
+                                    //
+                                    // The frame count comes from the
+                                    // decoded PCM, so no guest-chosen
+                                    // number reaches a sink's timestamp
+                                    // arithmetic. The divisor cannot be
+                                    // zero: a decode needs a decoder,
+                                    // and a decoder exists only for a
+                                    // START whose channel count passed
+                                    // PlaybackStart::playable().
                                     if let Some(sink) = self.sink() {
-                                        sink.on_decoded_pcm(
-                                            &pcm,
-                                            OPUS_DECODE_RATE_HZ,
-                                            self.channels_u8(),
+                                        let channels = self.channels_u8();
+                                        let frames = pcm.len() / usize::from(channels);
+                                        sink.on_opus_packet(
+                                            audio_data,
+                                            u32::try_from(frames).unwrap_or(u32::MAX),
                                         );
+                                        sink.on_decoded_pcm(&pcm, OPUS_DECODE_RATE_HZ, channels);
                                     }
                                 }
                                 None => {
@@ -1692,8 +1645,7 @@ mod tests {
         backoff_after_stream, AudioCounters, AudioThread, CallbackState, OUTPUT_RETRY_INITIAL,
     };
     use super::{
-        opus_packet_samples_48k, pcm_bytes_to_i16, samples_per_frame_48k, AudioOutputEvent,
-        OutputStatus, PlaybackChannel, Resampler, UnlinkOnDrop,
+        pcm_bytes_to_i16, AudioOutputEvent, OutputStatus, PlaybackChannel, Resampler, UnlinkOnDrop,
     };
     use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
     use crate::channels::VolumeControl;
@@ -1795,6 +1747,22 @@ mod tests {
     /// silence flag as set when no bits remain, and libopus conceals
     /// it as a lost frame. Either way that is 960 samples per channel.
     const SILENT_STEREO_OPUS: [u8; 1] = [0xFC];
+
+    /// The same trick one configuration lower: TOC byte 0xF4 is
+    /// configuration 30 (CELT-only, fullband, 10 ms), stereo,
+    /// frame-count code 0, so this decodes to 480 samples per
+    /// channel rather than 960. It is here so a test can tell a
+    /// frame count measured from the decoded samples apart from the
+    /// 20 ms value a packet-framing estimate defaults to.
+    const SHORT_STEREO_OPUS: [u8; 1] = [0xF4];
+
+    /// A packet no decoder will accept. TOC byte 0xFF is
+    /// configuration 31, stereo, frame-count code 3, so the next
+    /// byte's low six bits hold the frame count M; RFC 6716 §3.2.5
+    /// requires 1 <= M <= 48 and this says zero. It is still a
+    /// well-formed `PLAYBACK_DATA` payload, so it reaches the Opus
+    /// arm and fails in the decoder, which is the path under test.
+    const UNDECODABLE_OPUS: [u8; 2] = [0xFF, 0x00];
 
     async fn channel_with(output: PlaybackOutput) -> (PlaybackChannel, TestChannelPeers) {
         let (stream, events, peers) = loopback().await;
@@ -1919,6 +1887,76 @@ mod tests {
         assert_eq!(channel.data_packets_decoded, 1);
         assert_eq!(channel.pcm_bytes_produced, 960 * 2 * 2);
         assert_no_audio_thread(&channel);
+    }
+
+    #[tokio::test]
+    async fn an_undecodable_opus_packet_reaches_no_sink() {
+        // A sink hands the packet to a decoder ryll does not control,
+        // so a packet ryll itself cannot decode is not forwarded at
+        // all. The drop is not silent: it is counted, which is what a
+        // bug report about missing audio has to go on.
+        let (mut channel, sink, _peers) = sink_channel().await;
+        feed(
+            &mut channel,
+            &[
+                mode(audio_data_mode::OPUS),
+                start(2, 48_000),
+                data(&UNDECODABLE_OPUS),
+            ],
+        )
+        .await;
+
+        let opus_format = PlaybackFormat {
+            mode: audio_data_mode::OPUS,
+            sample_rate_hz: 48_000,
+            channels: 2,
+        };
+        assert_eq!(sink.calls(), vec![SinkCall::Start(opus_format)]);
+        assert_eq!(channel.data_packets_received, 1);
+        assert_eq!(channel.data_packets_decode_failed, 1);
+        assert_eq!(channel.data_packets_decoded, 0);
+        assert_eq!(channel.pcm_bytes_produced, 0);
+    }
+
+    #[tokio::test]
+    async fn a_sinks_frame_count_comes_from_the_decoded_samples() {
+        // 10 ms of fullband stereo decodes to 480 samples per
+        // channel, where a count read out of the packet's own framing
+        // falls back to the 20 ms value of 960. The guest picks the
+        // packet, so it must not get to pick the number a sink
+        // advances its timestamps by: the 480 below is measured from
+        // the PCM, and the interleaved PCM is twice it because the
+        // stream is stereo.
+        let (mut channel, sink, _peers) = sink_channel().await;
+        feed(
+            &mut channel,
+            &[
+                mode(audio_data_mode::OPUS),
+                start(2, 48_000),
+                data(&SHORT_STEREO_OPUS),
+            ],
+        )
+        .await;
+
+        assert_eq!(
+            sink.calls(),
+            vec![
+                SinkCall::Start(PlaybackFormat {
+                    mode: audio_data_mode::OPUS,
+                    sample_rate_hz: 48_000,
+                    channels: 2,
+                }),
+                SinkCall::Opus {
+                    packet: SHORT_STEREO_OPUS.to_vec(),
+                    samples_in_packet: 480,
+                },
+                SinkCall::Decoded {
+                    len: 480 * 2,
+                    sample_rate_hz: 48_000,
+                    channels: 2,
+                },
+            ]
+        );
     }
 
     #[tokio::test]
@@ -2377,44 +2415,6 @@ mod tests {
         let mut samples = Vec::new();
         pcm_bytes_to_i16(&bytes, &mut samples);
         assert_eq!(samples, vec![1i16]);
-    }
-
-    #[test]
-    fn samples_per_frame_48k_celt_only_20ms_is_960() {
-        // CELT-only config 19 (0b10011, top 5 bits) is 20 ms at
-        // 48 kHz = 960 samples. TOC layout: config<<3 | s<<2 | code.
-        let toc = 19u8 << 3;
-        assert_eq!(samples_per_frame_48k(toc), 960);
-    }
-
-    #[test]
-    fn opus_packet_samples_48k_code0_returns_one_frame_worth() {
-        // Code 0 = one frame in the packet. CELT-only 20 ms.
-        let toc = 19u8 << 3; // code = 0
-        let pkt = [toc, 0xaa, 0xbb];
-        assert_eq!(opus_packet_samples_48k(&pkt), 960);
-    }
-
-    #[test]
-    fn opus_packet_samples_48k_code1_doubles_frame_count() {
-        // Code 1 = two frames CBR. 20 ms × 2 = 40 ms = 1920.
-        let toc = (19u8 << 3) | 1;
-        let pkt = [toc, 0x11, 0x22, 0x33, 0x44];
-        assert_eq!(opus_packet_samples_48k(&pkt), 1920);
-    }
-
-    #[test]
-    fn opus_packet_samples_48k_empty_falls_back_to_960() {
-        assert_eq!(opus_packet_samples_48k(&[]), 960);
-    }
-
-    #[test]
-    fn opus_packet_samples_48k_code3_reads_frame_count_byte() {
-        // Code 3 = M frames; the next byte's low 6 bits are M.
-        // 20 ms config × 3 frames = 2880 samples.
-        let toc = (19u8 << 3) | 3;
-        let pkt = [toc, 0x03, 0x00, 0x00];
-        assert_eq!(opus_packet_samples_48k(&pkt), 2880);
     }
 
     #[test]

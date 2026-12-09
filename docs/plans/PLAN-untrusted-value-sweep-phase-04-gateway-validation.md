@@ -347,7 +347,7 @@ and was left alone because this plan owns it.
 | 4a | high | opus | none | **Gate the Opus forward on ryll's own decode (#692).** Read decisions 1, 2 and 3 of this plan first; the ordering is the whole point and a reviewer will check it. In `shakenfist-spice-renderer/src/channels/playback.rs`, the `audio_mode == audio_data_mode::OPUS` arm of `playback_server::DATA` (opens `:1288`) currently calls the sink at `:1291-1294` *before* `decode_opus` at `:1296`. Move that sink call into the `Some(pcm)` arm of the `match decoded` at `:1301-1318`, beside the existing `on_decoded_pcm` call at `:1305-1309`, so `on_opus_packet` runs only for a packet ryll decoded. Pass the frame count as `pcm.len() / usize::from(self.channels_u8())` (guard a zero channel count, which `PlaybackStart::playable()` at `:1195` should already preclude — if it does, say so in the commit message rather than adding a branch the tests cannot reach) and **not** `opus_packet_samples_48k`. Keep the call after `dur_us` is computed at `:1299` so the sink stays outside the timed span, which the comment at `:1276-1277` requires. The `None` arm keeps its `data_packets_decode_failed` increment at `:1313-1316` and gains nothing: decision 3 says no new counter. Then delete `opus_packet_samples_48k` (`:331-350`) and `samples_per_frame_48k` (`:355`) along with their four unit tests at `:2383-2418` and the import at `:1695`, since `:1292` was the only production call site — confirm that with a `git grep` before deleting rather than trusting this brief. Tests: a new negative test that an undecodable Opus packet reaches no sink but does increment `data_packets_decode_failed`, modelled on `a_sink_session_sees_start_packets_decoded_pcm_and_stop` (`:1884`) which uses the real `SILENT_STEREO_OPUS` fixture and must keep passing unchanged; and a test that the frames value a sink receives equals the decoded sample count per channel rather than a TOC estimate. Do **not** touch `shakenfist-spice-rdp/src/audio.rs`, `shakenfist-spice-webrtc/` or `ryll/src/web/audio.rs` — the gate is in the caller and every sink-side test fixture stays valid, which the survey verified. Do not touch `docs/` or `STYLEGUIDE.md`; step 4d owns both |
 | 4b | medium | opus | none | **Bound the clipboard's guest-to-client direction.** Read decisions 4 and 5. In `shakenfist-spice-rdp/src/clipboard.rs`, `on_format_data_request` (`:365-391`) sends `channel.clipboard().text()` through `lf_to_crlf` into `OwnedFormatDataResponse::new_unicode_string` with no size check. Add the check *after* `lf_to_crlf` at `:383`, so it measures the bytes that will actually be sent, against `MAX_CLIPBOARD_DATA_SIZE` — the same constant `MAX_CLIENT_TEXT_BYTES` aliases at `:61` for the opposite direction; reuse it rather than introducing a number. Over the cap: answer `OwnedFormatDataResponse::new_error()`, which the `None` arm at `:388` already does for an unoffered format, and fire `warn_once!` with a fixed key such as `"rdp-clipboard:guest_text:too_large"` — fixed, not per-size, for the reason the comment at `shakenfist-spice-renderer/src/channels/playback.rs:1327-1329` gives. Add the counter to `MemoryClipboard` in `shakenfist-spice-renderer/src/clipboard.rs:73` (the bridge holds a `&MemoryClipboard` at `clipboard.rs:148`, so the refusal site can reach it; an interior-mutability counter is acceptable here since `text()` takes `&self`), and publish it following `starts_refused`'s shape — field, init, `saturating_add`, and the publish into the snapshot as `playback.rs:870`, `:962`, `:1196` and `:1613` do. The control-socket view is serde-defaulted (`shakenfist-spice-renderer/src/control/protocol.rs:711-726`) so **do not** bump `PROTOCOL_VERSION`. Tests: a text one byte over the cap answers an error response and increments the counter; one at the cap sends normally; and the counter survives into the published snapshot. Note that format narrowness is already correct — `offer_guest_copies` at `:283-310` offers `CF_UNICODETEXT` only and the file-contents and lock handlers at `:428-442` are no-ops — so do not add format handling, and do not touch the client-to-guest path at `:465-481`, which is already bounded. Leave `shakenfist-spice-renderer/src/channels/main_channel.rs` alone entirely: the guest-to-*host* clipboard is the master plan's open question 4 and is explicitly out of scope |
 | 4c | medium | opus | none | **Clamp the web frontend's cursor geometry.** Read decision 6, including why the constant is not shared. In `ryll/src/web/cursor.rs`, `encode_png` (`:147-156`) passes `image.width` and `image.height` straight into `png::Encoder::new`. Add a `MAX_POINTER_SIDE`-equivalent constant local to this file — pick the same value as the RDP side's 96 (`shakenfist-spice-rdp/src/cursor.rs:28`) — and scale any shape whose longest side exceeds it down to fit before encoding, mirroring the scaling arithmetic at `shakenfist-spice-rdp/src/cursor.rs:146-160`, including its `.max(1)` so a side never scales to zero. Scale the hot spot by the same proportion, as the RDP code does, or the pointer's click point drifts. The doc comment on the new constant must say which question it answers — bounding PNG and base64 volume on the control data channel — and point at the RDP constant as the one that answers the different question, so the next reader does not "unify" them. Do **not** move either scaler into a shared crate and do not change `shakenfist-spice-rdp/src/cursor.rs`. Add a counter for shapes scaled, in the shape of 4b's, published wherever the web cursor path can reach a snapshot; if there is no reachable snapshot home, use a `warn_once!` with a fixed key alone and say so in the hand-back rather than inventing a snapshot — that is a real finding and the management session wants to hear it. Tests: a 200x120 shape encodes at 96x58 or thereabouts with a proportionally scaled hot spot; a 64x64 shape is untouched; a 1x4000 shape keeps a side of at least 1. Note that `MAX_CURSOR_CACHE_BYTES` (`shakenfist-spice-renderer/src/channels/cursor.rs:41`) bounds the cache and not a single emission, so it is not the bound being added and should not be changed |
-| 4d | medium | sonnet | none | **Documentation.** Five files, and no new facts: every gate and bound exists in the tree by the time this step runs, so read the code for the specifics rather than this plan. (1) `STYLEGUIDE.md`: add a third convention beside "Server-chosen values" (`:334`) and "Server-supplied text", named for the gateway rule — when ryll re-emits guest-origin bytes to a third party, the third party's decoder is not ryll's validator, so the re-emission is gated on ryll's own acceptance of the bytes or on a bound ryll applies itself. State the Opus gate as the worked example and the clipboard direction as the bounded case. Say explicitly that the rule covers verbatim forwarding and not re-encoding, since both frontends re-encode video and that is deliberately not in scope. (2) `docs/spice-protocol.md`, *Values a server chooses* (opens `:887`): add the clipboard size bound and the cursor geometry clamp in the voice the existing audio-geometry bullet uses — what the value does downstream, and what happens when it fails. (3) `docs/rdp-mode-internals.md` (the relay section is around `:348`): correct the claim that an Opus packet is forwarded "unchanged" as it arrives, which this phase makes false in its ordering, and say the forward now follows ryll's decode. (4) `docs/channel-diagnostics-audit.md` (playback section around `:236`, `starts_refused` at `:242`) and `docs/troubleshooting.md` (`:823` onward): document the new counters the way `starts_refused` is documented — what non-zero means and what to do — **and** amend the existing `data_packets_decode_failed` entry, whose meaning decision 3 changes: it now counts packets that were neither played nor forwarded. (5) `docs/web-frontend.md` or `docs/web-mode-internals.md`, wherever the cursor path is described: note the clamp. **Constraint:** the `docs-line-references` pre-commit hook forbids `path.rs:123`-style references in every markdown file outside `docs/plans/`, so cite names, not lines. Do not update `ARCHITECTURE.md` — the shape of the system has not changed — and do not add bullets to `README.md` |
+| 4d | medium | sonnet | none | **Documentation.** Five files, and no new facts: every gate and bound exists in the tree by the time this step runs, so read the code for the specifics rather than this plan. (1) `STYLEGUIDE.md`: add a third convention beside "Server-chosen values" (`:334`) and "Server-supplied text", named for the gateway rule — when ryll re-emits guest-origin bytes to a third party, the third party's decoder is not ryll's validator, so the re-emission is gated on ryll's own acceptance of the bytes or on a bound ryll applies itself. State the Opus gate as the worked example and the clipboard direction as the bounded case. Say explicitly that the rule covers verbatim forwarding and not re-encoding, since both frontends re-encode video and that is deliberately not in scope. (2) `docs/spice-protocol.md`, *Values a server chooses* (opens `:887`): add the clipboard size bound and the cursor geometry clamp in the voice the existing audio-geometry bullet uses — what the value does downstream, and what happens when it fails. (3) `docs/rdp-mode-internals.md` (the relay section is around `:348`): correct the claim that an Opus packet is forwarded "unchanged" as it arrives, which this phase makes false in its ordering, and say the forward now follows ryll's decode. (4) `docs/channel-diagnostics-audit.md` (playback section around `:236`, `starts_refused` at `:242`) and `docs/troubleshooting.md` (`:823` onward): document the new counters the way `starts_refused` is documented — what non-zero means and what to do — **and** amend the existing `data_packets_decode_failed` entry, whose meaning decision 3 changes: it now counts packets that were neither played nor forwarded. (5) `docs/web-frontend.md` or `docs/web-mode-internals.md`, wherever the cursor path is described: note the clamp. `docs/web-mode-internals.md` **also** describes the audio tap as carrying the "packet before decode", which step 4a made false; correct it there the same way as in `docs/rdp-mode-internals.md`. **Constraint:** the `docs-line-references` pre-commit hook forbids `path.rs:123`-style references in every markdown file outside `docs/plans/`, so cite names, not lines. Do not update `ARCHITECTURE.md` — the shape of the system has not changed — and do not add bullets to `README.md` |
 | 4e | medium | opus | none | **Mutation check.** Follow the `mutation-check` skill, as steps 1d and 3h did. Break, one at a time and restoring between each: the gate's position in 4a (move the `on_opus_packet` call back above `decode_opus` — a test must fail, and it must be the new negative test, not an unrelated one); 4a's frame-count expression (substitute the deleted TOC estimate's constant 960); 4b's comparison operator and its `new_error()` branch; 4b's counter `saturating_add`; 4c's `longest > MAX_POINTER_SIDE` comparison, its scaling arithmetic and its `.max(1)`; and 4c's hot-spot scaling. Each must make a test fail and the hand-back must name **which** test — a mutant killed by an unrelated test is a gap, not a pass. Run each mutant under `timeout` (see the user's process guidance) and count a timed-out mutant as killed. Write the result into this plan's *Execution notes* as the previous phases did: mutants, killed, and the test that killed each |
 
 Isolation is `none` throughout: each step touches files no other
@@ -375,11 +375,14 @@ publishing but in different structs.
 * The frames value a sink receives for a decodable packet equals
   the decoded sample count per channel, asserted against a real
   packet rather than against a constant.
-* This command prints nothing — the estimating helper is gone, not
-  merely unused:
+* This command prints nothing — the estimating helper is gone from
+  the code, not merely unused. The pathspec is required because
+  three plan files name the helper in prose and always will, which
+  the criterion missed as first written:
 
   ```
-  git grep -n 'opus_packet_samples_48k\|samples_per_frame_48k'
+  git grep -n 'opus_packet_samples_48k\|samples_per_frame_48k' \
+      -- ':!docs/plans/*'
   ```
 
 * A guest clipboard text one byte over `MAX_CLIPBOARD_DATA_SIZE`
@@ -445,3 +448,74 @@ for symmetry rather than picking a smaller number for the RDP
 direction) does not gate a step, but it is the second most likely
 thing a reviewer will want revisited, so raise it at the back brief
 rather than at the pull request.
+
+## Execution notes
+
+**2026-12-10 (+1100).** Back brief answered before any step ran. All
+four questions came back as planned, so no decision changed: decision
+1 (gate the Opus forward on ryll's own decode rather than on a
+structural packet check), decision 6 (a second clamp constant for the
+web cursor path, documented as to why it is not shared with the RDP
+one) and decision 4's cap (reuse the existing clipboard constant for
+both directions rather than pick a smaller number for the RDP
+direction). The operator also granted this session permission to push
+the branch and open the pull request once the definition of done has
+been run, which the plan did not assume.
+
+Steps run sequentially in the one worktree rather than in parallel:
+every step writes to it and each runs `make test` and `pre-commit`,
+which would trip over another step's half-finished work. 4d follows
+the code steps because it documents what is in the tree rather than
+what the plan predicted, and 4e is last because it mutates what the
+others add.
+
+**Step 4a.** Two corrections to this plan, both found by the step
+rather than by planning.
+
+The definition of done's `git grep` for the retired helper could
+never have printed nothing: phase 2's inventory, the master plan and
+this plan all name `opus_packet_samples_48k` in prose, and always
+will. The criterion needed the same `':!docs/plans/*'` pathspec its
+sibling line-reference grep already carried, and now has it. The
+code-level deletion is complete.
+
+The row said four unit tests covered the retired helpers; there are
+five, because `samples_per_frame_48k_celt_only_20ms_is_960` covers
+the sibling helper. All five tested only the deleted functions and
+all five went, which is why the renderer's lib test count falls from
+616 to 613 while this step adds two tests.
+
+Two things the row did not ask for were kept deliberately. The step
+rewrote `playback_sink.rs`'s module doc and the `on_opus_packet`
+rustdoc, which said the sink sees each packet "before decode" and
+described `samples_in_packet` as read out of the packet: both became
+false, and leaving a trait's documented contract contradicting its
+only caller is worse than a slightly wider diff. It is source
+rustdoc rather than `docs/`, so step 4d does not own it. The
+management session made the same correction in
+`shakenfist-spice-webrtc/src/bridge.rs`'s `run_audio_pump` rustdoc,
+which the step was told not to touch and which still called the tap
+a pre-decode one.
+
+Both of those rustdocs also carried a claim that shorter Opus frames
+from spice-server run to "256 samples" (5.33 ms). That is not a legal
+Opus frame size at 48 kHz — RFC 6716 allows 120, 240, 480, 960, 1920
+and 2880 — so the claim was wrong before this phase and is now also
+unreachable, because the count is measured from decoded PCM rather
+than guessed. Removed in both places rather than carried forward.
+
+No zero-channel guard was added on the new divisor. `Some(pcm)`
+requires a decoder, a decoder exists only for a START that
+`PlaybackStart::playable()` accepted, and that predicate's
+`MIN_CHANNELS` is 1; `self.channels` changes nowhere else. The row
+anticipated this and asked for it to be said rather than branched on,
+and the invariant is stated in the comment at the call site.
+
+The source-size ratchet bit at first, and the step answered it by
+condensing its own comment and rewriting both new tests in the file's
+existing full-call-sequence assertion style rather than by raising
+the baseline. `tools/source-size-baseline` is unchanged, and the
+rewritten tests additionally assert that the packet callback fires
+before the decoded-PCM one. `make test` 613 renderer lib tests, 0
+failed across the workspace; `make lint` and `pre-commit run
+--all-files` both clean, reproduced in the management session.

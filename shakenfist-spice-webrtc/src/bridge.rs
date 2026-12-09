@@ -2022,15 +2022,15 @@ async fn run_synthetic_audio_pump(
 }
 
 /// Spawned by [`WebrtcBridge::spawn_audio_pump`]. Owns the
-/// receiver side of the SPICE playback channel's pre-decode
-/// tap and a clone of the bridge's audio track. Iterates
-/// incoming `(opus_packet, samples_in_packet)` tuples,
-/// payloads via [`OpusPayloader`] (a passthrough), and writes
-/// RTP packets to the track. The RTP timestamp advances by
-/// `samples_in_packet` per packet to match RFC 7587 §4.1's
-/// 48 kHz audio clock — even when the SPICE server sends
-/// shorter Opus frames (5.33 ms / 256 samples), the
-/// timestamp delta tracks the actual content duration.
+/// receiver side of the SPICE playback channel's sink tap and
+/// a clone of the bridge's audio track. Iterates incoming
+/// `(opus_packet, samples_in_packet)` tuples, payloads via
+/// [`OpusPayloader`] (a passthrough), and writes RTP packets to
+/// the track. Packets arriving here were already accepted by
+/// ryll's own decoder, so one it could not decode never reaches
+/// the browser's. The RTP timestamp advances by
+/// `samples_in_packet` to match RFC 7587 §4.1's 48 kHz clock;
+/// the count is measured from the decoded samples.
 ///
 /// `ssrc` and `payload_type` must match what the track advertised and
 /// what negotiation settled on; see [`run_video_pump`].
