@@ -1086,6 +1086,34 @@
     {
       "path": "shakenfist-spice-protocol/src",
       "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp/src/tls.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp/Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp/tests/loopback.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp/tests",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp/src/server.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp/src",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

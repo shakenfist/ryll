@@ -565,6 +565,10 @@
       "sha": "2630f5755c836d7e69755c31afadb7f04c387354",
       "date": "2026-12-10"
     },
+    "shakenfist-spice-rdp/Cargo.toml": {
+      "sha": "2688fe3beb701ac5195d54a0bf4d826a1f29b543",
+      "date": "2026-12-10"
+    },
     "shakenfist-spice-rdp/README.md": {
       "sha": "dbfa2b0205b4e24ea601b92e6e326076ae1067ed",
       "date": "2026-11-07"
@@ -596,6 +600,18 @@
     "shakenfist-spice-rdp/src/lib.rs": {
       "sha": "d88abd5fde3216c3af7c5fa336853720c6e1bfd8",
       "date": "2026-11-07"
+    },
+    "shakenfist-spice-rdp/src/server.rs": {
+      "sha": "a14dcdf276b54d3064af6cc71484cd0f890f253b",
+      "date": "2026-12-10"
+    },
+    "shakenfist-spice-rdp/src/tls.rs": {
+      "sha": "e7082f924802698b1c71f3f1f45aa79d5780ac88",
+      "date": "2026-12-10"
+    },
+    "shakenfist-spice-rdp/tests/loopback.rs": {
+      "sha": "5dfecc4689d67dc108648492379333e1982e6a40",
+      "date": "2026-12-10"
     },
     "shakenfist-spice-renderer/README.md": {
       "sha": "e85ae5e7398447de9a1833174114082bcd150647",
