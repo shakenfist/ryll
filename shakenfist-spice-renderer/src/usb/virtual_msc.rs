@@ -694,6 +694,20 @@ impl VirtualMsc {
 
         let byte_count = (transfer_blocks * BLOCK_SIZE as u64) as usize;
 
+        // SBC allows a zero-block WRITE(10): it transfers nothing and
+        // ends with GOOD status. Completing it here rather than through
+        // a data-out phase is not an optimisation but the only way it
+        // can complete at all -- `handle_cbw` builds no CSW for a
+        // `DataOut` state, on the understanding that `handle_data_out`
+        // will once the data arrives, and for a zero-length transfer no
+        // data ever arrives. The command would stay outstanding until a
+        // BOT reset, and since #843's overshoot check refuses any data
+        // packet beyond `remaining`, not even sending bytes could end
+        // it.
+        if byte_count == 0 {
+            return ScsiResult::good_empty();
+        }
+
         // Set up data-out phase: the host will send data on bulk OUT
         self.bot_state = BotState::DataOut {
             tag: cbw.tag,
@@ -1141,6 +1155,45 @@ mod tests {
         let mut expected = vec![0x5Au8; 512 * 4];
         expected[..512].fill(0xBB);
         assert_eq!(std::fs::read(img.path()).unwrap(), expected);
+    }
+
+    #[tokio::test]
+    async fn zero_block_write_10_completes_and_leaves_the_device_ready() {
+        let img = create_test_image(512 * 4);
+        let mut dev = VirtualMsc::open(img.path().to_path_buf(), false)
+            .await
+            .unwrap();
+
+        // WRITE(10) declaring zero blocks at LBA 1. SBC allows it: it
+        // transfers nothing and ends with GOOD status.
+        let write_cdb = [SCSI_WRITE_10, 0, 0, 0, 0, 1, 0, 0, 0, 0];
+        let cbw = make_cbw(70, 0, false, &write_cdb);
+        dev.handle_bulk_out(&cbw).await.unwrap();
+
+        // The CSW has to be there on the first bulk IN. Before this was
+        // fixed the command set up a data-out phase for zero bytes,
+        // nothing built a CSW, and the bulk IN fell into
+        // `handle_bulk_in`'s catch-all arm and returned an empty packet.
+        let csw = dev.handle_bulk_in(CSW_SIZE);
+        assert_eq!(csw.data.len(), CSW_SIZE, "no CSW: {:?}", dev.bot_state);
+        assert_eq!(csw.data[12], CSW_STATUS_PASSED);
+        assert_eq!(&csw.data[4..8], &70u32.to_le_bytes(), "wrong tag");
+        assert_eq!(&csw.data[8..12], &0u32.to_le_bytes(), "residue not zero");
+
+        // And the next command is answered, rather than the device
+        // sitting in a data-out phase until a BOT reset.
+        let ready = make_cbw(71, 0, false, &[SCSI_TEST_UNIT_READY, 0, 0, 0, 0, 0]);
+        dev.handle_bulk_out(&ready).await.unwrap();
+        let csw = dev.handle_bulk_in(CSW_SIZE);
+        assert_eq!(
+            csw.data.len(),
+            CSW_SIZE,
+            "device not ready for the next command"
+        );
+        assert_eq!(csw.data[12], CSW_STATUS_PASSED);
+
+        // Nothing was written.
+        assert_eq!(std::fs::read(img.path()).unwrap(), vec![0u8; 512 * 4]);
     }
 
     #[tokio::test]

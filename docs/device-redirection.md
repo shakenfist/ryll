@@ -151,6 +151,10 @@ HID device would implement them in its own backend.
   READ CAPACITY(10), READ(10) and WRITE(10); any other opcode gets CHECK
   CONDITION with ILLEGAL REQUEST. READ/WRITE(16) and SYNCHRONIZE CACHE are
   absent; add them only if a guest turns out to need them.
+- A zero-block READ(10) or WRITE(10) is answered immediately with GOOD
+  status and no data phase, as SBC requires. A zero-length transfer has no
+  data to wait for, so a zero-block WRITE that opened a data-out phase
+  could never close it.
 - There is no caching layer; the host page cache does that work.
 - Read-write is the default; `--usb-disk-ro` makes WRITE(10) fail with a
   WRITE PROTECTED sense and sets the write-protect bit in MODE SENSE.
