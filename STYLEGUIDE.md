@@ -368,6 +368,51 @@ code does, and a new value may be clamped only if it tunes how often or
 how hard ryll itself acts and nothing else is derived from it. If you
 are unsure which side a value falls on, refuse it.
 
+### Re-emitting guest bytes to a third party
+
+When ryll passes bytes the guest chose on to someone else -- an RDP
+client, a browser -- that party's decoder is not ryll's validator. It
+runs on a machine that trusts ryll and has never heard of the guest, and
+what it does with a malformed packet is its own business, not something
+ryll can see or refuse. So a re-emission is gated, before the bytes
+leave, on one of two things: ryll's own acceptance of them, or a bound
+ryll applies itself.
+
+**Gated on acceptance.** The Opus forward is the worked example. The
+playback channel decodes every Opus packet for its own counters whether
+or not a sink exists, and hands the packet to the sink only in the arm
+where that decode succeeded. A packet ryll cannot decode reaches no RDP
+client and no browser, and is counted in `data_packets_decode_failed`,
+which therefore means "neither played nor forwarded". Keep the gate at
+the one call that forwards, after the work ryll was doing anyway, so it
+costs nothing extra. A number that travels with the bytes comes from what
+ryll measured, not from what the packet claims: the frame count a sink
+receives is the length of the decoded PCM, so no guest-chosen figure
+reaches an RDP wave timestamp or an RTP one.
+
+**Gated on a bound.** The clipboard direction toward an RDP client is the
+bounded case, for bytes ryll has no validator for. The guest's text is
+measured against the same constant the opposite direction uses, after any
+conversion that grows it, because the converted size is what reaches the
+client. Over the limit it is refused whole with an error response, not
+truncated: a short paste a client reports as a complete one is worse than
+none. Count the refusal on whichever object makes it, which may not be a
+channel. Use one number for what a clipboard carries, so neither direction
+can offer what the other could not have carried.
+
+A bound that exists for a different reason is a different constant, even
+when the numbers match. The web frontend's `MAX_CURSOR_SIDE` limits how
+many bytes a cursor shape can put on a data channel, and the RDP
+frontend's `MAX_POINTER_SIDE` is what the RDP pointer format can encode;
+they hold the same value and are named differently so that neither a
+grep nor a reviewer unifies them and invents a coupling. Presentation
+such as a cursor is scaled down to fit; anything that describes or sizes
+something is refused, as in "Server-chosen values".
+
+This covers verbatim forwarding and not re-encoding. Both frontends
+re-encode video, so what the third party receives is ryll's own output,
+produced from pixels ryll decoded; that is deliberately out of scope here.
+
 ### Server-supplied text
 
 Text a server chose is passed through

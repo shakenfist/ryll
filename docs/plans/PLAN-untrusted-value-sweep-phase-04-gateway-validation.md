@@ -645,3 +645,43 @@ session; ryll bin 545 to 550. `make lint` clean and it covers the
 no-default-features lane for `ryll`, which matters because
 `ryll/src/web/` is where an ungated import would break the slim
 build. `pre-commit run --all-files` clean, with no baseline change.
+
+**Step 4d.** The gateway rule is now a `STYLEGUIDE.md` section of its
+own, between the two conventions phases 1 and 3 added. It states both
+gating modes -- on ryll's own acceptance, as the Opus forward does, and
+on a bound ryll applies itself, as the clipboard direction does -- says
+that a bound existing for a different reason is a different constant
+even when the numbers match, and says the rule covers verbatim
+forwarding rather than re-encoding, since both frontends re-encode
+video and that is out of scope. That section, not this plan, is what
+makes the convention portable to the ecosystem's other repositories.
+
+Two facts the row predicted did not survive contact with the tree, and
+the step reported both rather than writing them anyway. The row asked
+for "the new counters" in the diagnostics documentation: 4a added
+none, by decision 3, and 4c found no published home for one, so the
+only new counter documented is the clipboard's, and it is documented
+on the control socket rather than under a channel because that is
+where it is published. The cursor clamp is documented as logged once
+and not counted, which is what the code does.
+
+`data_packets_decode_failed` changed meaning rather than gaining a
+sibling, so it is amended in three places that now agree word for
+word: it counts packets neither played nor forwarded. The management
+session also corrected its field comment in
+`shakenfist-spice-renderer/src/snapshots.rs`, which the step flagged
+as incomplete but left alone as code.
+
+Two extras kept. The step added a sentence on the guest-to-client
+clipboard bound to `docs/rdp-mode-internals.md`'s clipboard section,
+which the row did not list but which documents the bridge the bound
+now governs. And in bumping `docs/control-socket-protocol.md` to 1.9
+it also advanced the illustrative version numbers in the
+minor-mismatch examples and the transcript; those exist to show what
+a current server does, so they follow the current version. Every
+other `1.8` in the tree is historical -- when `channel_id` arrived,
+what a pre-1.8 server could not say -- and was correctly left.
+
+`pre-commit run --all-files`, `make test` (23 suites, 0 failed) and
+`make lint` including the slim-renderer lane all clean, reproduced in
+the management session.
