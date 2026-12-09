@@ -989,24 +989,16 @@ impl WebdavChannel {
         self.send_mux_frame(client_id, &[]).await
     }
 
-    /// Send data with LZ4 compression if it saves space, otherwise send uncompressed.
-    #[allow(dead_code)]
-    async fn send_compressed_data(&mut self, data: &[u8]) -> Result<()> {
-        let compressed = lz4_flex::compress_prepend_size(data);
-
-        // Only use compression if it actually saves space (compressed + 5-byte header < original)
-        if compressed.len() + 5 < data.len() {
-            let mut payload = Vec::with_capacity(5 + compressed.len());
-            payload.push(1u8); // compression type: LZ4
-            payload.extend_from_slice(&(data.len() as u32).to_le_bytes());
-            payload.extend_from_slice(&compressed);
-            let msg = make_message(spicevmc_client::COMPRESSED_DATA, &payload);
-            self.send_with_log(spicevmc_client::COMPRESSED_DATA, &msg)
-                .await
-        } else {
-            self.send_data(data).await
-        }
-    }
+    // Everything this channel sends goes out through `send_data`
+    // uncompressed. There was a `send_compressed_data` here, dead since
+    // it was written and wrong if it had ever been called: it framed the
+    // payload as `[1][u32 uncompressed_len][compress_prepend_size(data)]`,
+    // and `compress_prepend_size` writes a length of its own, so the
+    // length went out twice and `handle_vmc_compressed_data` -- which
+    // decompresses from byte 5 -- could not read ryll's own output.
+    // Removed rather than fixed: it only pays on large GET responses, and
+    // only if the server handles `COMPRESSED_DATA` from a client at all,
+    // neither of which has been measured. See design decision 11.
 
     async fn send_ack(&mut self) -> Result<()> {
         let msg = make_message(spicevmc_client::ACK, &[]);

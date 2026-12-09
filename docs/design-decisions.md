@@ -142,6 +142,16 @@ produced.
     the same pattern used by usbredir's interrupt polling tasks. The Folders
     UI panel mirrors the USB panel structure.
 
+    Responses go out uncompressed. Both SPICEVMC channels decompress
+    `COMPRESSED_DATA` from the server, but neither sends it: the WebDAV
+    plan asked for send-side LZ4 "from the start" and what was written
+    was never called, and was wrong anyway (it wrote the uncompressed
+    length twice, so ryll's own receiver could not read it). It was
+    removed in preference to fixing it, because the only payloads big
+    enough to pay for compression are large GET responses, spice-server
+    is not known to accept `COMPRESSED_DATA` from a client, and neither
+    has been measured. Measure both before writing it again.
+
 12. **QUIC decoder is a bespoke pure-Rust port** - SPICE QUIC is a
     proprietary image codec (not the IETF QUIC network protocol). No
     pre-existing Rust crate provides SPICE QUIC decoding, so the

@@ -498,9 +498,11 @@ the [plan that built it](https://github.com/shakenfist/ryll/blob/8634fe4e378c7b2
 - **The kerbside proxy** needed changes to pass the port and WebDAV
   channels through; those live in the kerbside repository (its issue 570,
   closed).
-- **Known gaps.** `send_compressed_data` in the WebDAV channel is dead
-  code and, if called, would build a payload the receiver could not read
-  ([#777](https://github.com/shakenfist/ryll/issues/777)). The channel's own
+- **Nothing ryll sends on this channel is compressed.** It decompresses
+  `SPICEVMC_COMPRESSED_DATA` from the server but never sends it; see
+  design decision 11 for why send-side LZ4 was dropped rather than
+  fixed.
+- **Known gaps.** The channel's own
   tests now drive mux frames through to a served file, cover the teardown
   paths and the 64 MiB decompression cap, which closed
   [#776](https://github.com/shakenfist/ryll/issues/776).
