@@ -111,9 +111,10 @@ impl RyllApp {
     /// inside `reconnect`, parallel to the 100 fields `RyllApp::new`
     /// initialises with nothing tying the two together. A field added
     /// to `new` and forgotten there kept the previous session's value,
-    /// in silence (#834). Phase 5 of the `app-split` plan had already
-    /// taken the panels this way: `usb` and `webdav` know how to reset
-    /// themselves, and this delegates to them.
+    /// in silence (#834). The panel sub-structs are already built
+    /// this way: `usb` and `webdav` know how to reset themselves, so
+    /// this delegates to them rather than naming their fields here,
+    /// and a field added to a panel is that panel's to classify.
     ///
     /// Some fields are neither reset nor carried but *replaced
     /// elsewhere in `reconnect`*: the cancel flag, the failure
