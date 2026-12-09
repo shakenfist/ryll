@@ -133,7 +133,7 @@ fn main() -> Result<()> {
     // own (see docs/web-mode-internals.md), so this call is
     // now the only thing installing a provider for the SPICE TLS and
     // axum-server paths.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     // Optional tokio-console initialisation for the K1 hang
     // investigation. Requires `--features tokio-console` AND
@@ -663,7 +663,7 @@ fn run_web(
         // of its own (see docs/web-mode-internals.md), so this
         // call is what installs a provider for the SPICE TLS and axum-server
         // paths in the `--web` entry point.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         // Build the host-side scaffolding the renderer expects.
         // Same shape as `run_headless` so any future trait or

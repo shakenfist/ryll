@@ -56,7 +56,7 @@
 //! rustls [`CryptoProvider`](tokio_rustls::rustls::crypto::CryptoProvider).
 //! An embedding process that opens TLS SPICE connections must
 //! install a default provider before connecting, e.g.
-//! `rustls::crypto::ring::default_provider().install_default()`.
+//! `rustls::crypto::aws_lc_rs::default_provider().install_default()`.
 //! This crate does not pick a provider on the embedder's behalf.
 
 pub mod client;

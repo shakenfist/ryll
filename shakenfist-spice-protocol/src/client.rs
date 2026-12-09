@@ -426,7 +426,7 @@ impl SpiceClient {
                 .ok_or_else(|| {
                     anyhow!(
                         "no rustls CryptoProvider installed; the embedding process must call \
-                         install_default() (e.g. rustls::crypto::ring::default_provider()) \
+                         install_default() (e.g. rustls::crypto::aws_lc_rs::default_provider()) \
                          before establishing a SPICE TLS connection"
                     )
                 })?
@@ -725,7 +725,7 @@ mod tests {
     /// the global default, see `install_crypto_provider`), so a fresh
     /// instance per test avoids any cross-test install race entirely.
     fn crypto_provider() -> Arc<CryptoProvider> {
-        Arc::new(tokio_rustls::rustls::crypto::ring::default_provider())
+        Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider())
     }
 
     /// Install a process-wide default CryptoProvider, for the tests that
@@ -734,8 +734,7 @@ mod tests {
     /// Losing an install race to another test is fine: all that matters
     /// is that some provider is installed afterwards.
     fn install_crypto_provider() {
-        let _ =
-            CryptoProvider::install_default(tokio_rustls::rustls::crypto::ring::default_provider());
+        let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     }
 
     fn utf8(s: &str) -> DnValue {

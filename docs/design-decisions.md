@@ -508,3 +508,29 @@ produced.
     inside a single dial or handshake still costs that one link, which
     is as tight as checkpoints can get without a cancellation point
     inside the protocol crate.
+
+30. **The embedder chooses the rustls crypto provider; ryll chooses
+    aws-lc-rs** - `shakenfist-spice-protocol` and `shakenfist-spice-rdp`
+    enable no rustls provider feature and never construct a provider
+    outside their tests: TLS reads the process-wide default
+    (`CryptoProvider::get_default`) and fails with a message naming
+    the remedy if there is none. A provider feature in a library
+    decides which crypto library every consumer builds, and these
+    crates sit under every consumer of the renderer, including
+    server-role ones that want display decode and nothing else. The
+    aws-lc-rs provider brings aws-lc-sys, a C library built with
+    cmake, so `tools/check-slim-renderer.sh` bans it from the slim
+    renderer's dependency tree (#593). The libraries' tests take
+    aws-lc-rs through a dev-dependency, which never reaches a
+    consumer.
+
+    ryll itself installs `rustls::crypto::aws_lc_rs::default_provider()`
+    in `main()`. It used to install ring's, matching what the libraries
+    then enabled, until rustls 0.23.48 deprecated
+    `ring::default_provider()` because ring has no post-quantum key
+    exchange; aws-lc-rs offers `X25519MLKEM768` first. That costs ryll
+    nothing in build terms, because reqwest and the webrtc stack
+    already link aws-lc-sys into it. An embedder of the library crates
+    must now enable a rustls provider feature itself rather than
+    relying on these crates' `ring` feature; kerbside's proxy already
+    declares its own.

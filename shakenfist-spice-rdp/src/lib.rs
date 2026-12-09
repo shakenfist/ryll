@@ -35,7 +35,7 @@
 //! [`TlsIdentity::acceptor`] uses the process-wide rustls
 //! `CryptoProvider`. An embedding process must install a default
 //! provider before calling [`serve`], e.g.
-//! `rustls::crypto::ring::default_provider().install_default()`.
+//! `rustls::crypto::aws_lc_rs::default_provider().install_default()`.
 //! This crate does not pick a provider on the embedder's behalf.
 //!
 //! This is a reachability fallback, not a better path: a transcoded
