@@ -392,6 +392,49 @@ mod tests {
     }
 
     #[test]
+    fn shape_at_the_bound_is_borrowed_not_scaled() {
+        // Exactly MAX_CURSOR_SIDE a side is inside the bound, so the
+        // pixels are passed through rather than resampled. Scaling
+        // here would produce the same pixels, so what the borrow
+        // proves is that the shape took the untouched path at all:
+        // resampling it would also log a shape as scaled that never
+        // was. (The warn_once registry is process-wide and never
+        // cleared, so a sibling test firing the key makes its absence
+        // untestable here; the borrow is the observable that is not
+        // order-dependent.)
+        let img = dummy_cursor(MAX_CURSOR_SIDE, MAX_CURSOR_SIDE);
+        let fitted = fit_shape(&img).expect("fit_shape");
+        assert_eq!((fitted.width, fitted.height), (96, 96));
+        assert_eq!((fitted.hot_spot_x, fitted.hot_spot_y), (3, 4));
+        assert!(
+            matches!(fitted.pixels, Cow::Borrowed(_)),
+            "a shape at the bound should borrow its pixels, not resample them"
+        );
+    }
+
+    #[test]
+    fn zero_sized_shape_is_refused() {
+        assert!(
+            fit_shape(&dummy_cursor(0, 0)).is_err(),
+            "a shape with no pixels should be refused"
+        );
+    }
+
+    #[test]
+    fn zero_width_shape_over_the_bound_is_refused() {
+        // This is what the zero-side refusal is really protecting. A
+        // zero width makes the pixel buffer empty, but the oversized
+        // height still puts the shape on the scaling path, where the
+        // width floors to 1 and the resampling loop indexes four
+        // bytes out of an empty slice — a panic in the relay rather
+        // than a dropped shape.
+        assert!(
+            fit_shape(&dummy_cursor(0, MAX_CURSOR_SIDE + 1)).is_err(),
+            "a zero-width shape past the bound should be refused"
+        );
+    }
+
+    #[test]
     fn long_thin_shape_keeps_a_side_of_at_least_one() {
         // 1 * 96 / 4000 rounds to zero, which would make a cursor
         // with no pixels at all and a PNG that will not encode.
