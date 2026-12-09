@@ -18,8 +18,8 @@
 1588 ryll/src/web/signalling.rs
 2319 shakenfist-spice-compression/src/jpeg.rs
 1918 shakenfist-spice-compression/src/quic.rs
-1961 shakenfist-spice-protocol/src/client.rs
-2044 shakenfist-spice-protocol/src/link.rs
+2013 shakenfist-spice-protocol/src/client.rs
+2140 shakenfist-spice-protocol/src/link.rs
 3153 shakenfist-spice-protocol/src/messages/display.rs
 2011 shakenfist-spice-rdp/src/display.rs
 1661 shakenfist-spice-rdp/tests/loopback.rs

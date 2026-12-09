@@ -311,6 +311,57 @@ impl SpiceLinkMess {
     }
 }
 
+/// Why a SPICE server refused a link, typed so that a caller can act
+/// on the reason.
+///
+/// The reply's `error` field is a [`SpiceError`] code, and a refusal
+/// used to reach the caller as an `anyhow!` string built from it.
+/// kerbside's proxy has to tell `NeedSecured` -- "this port is
+/// plaintext, come back over TLS", which it answers by retrying the
+/// backend leg with TLS -- from every other refusal, which it must
+/// not retry, and with only a message to go on it matched substrings
+/// of that message (the function marked `FRAGILE` in
+/// `rust/kerbside-proxy/src/backend.rs`). A reworded message would
+/// have broken that retry silently, which is what #671 filed.
+///
+/// `NeedSecured` is its own variant for that reason; every other code
+/// is [`LinkRefusal::Other`]. Build one with
+/// [`LinkRefusal::from_reply_error`] rather than by hand, so the
+/// split between the two is made in one place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum LinkRefusal {
+    /// `SpiceError::NeedSecured`: the server will only link over TLS.
+    ///
+    /// The message still says "secured" and names TLS, because
+    /// kerbside matches those words today and will go on doing so
+    /// until it adopts this type.
+    #[error(
+        "the server refused the link because it requires a secured (TLS) connection \
+         (NeedSecured): connect to its TLS port instead"
+    )]
+    NeedSecured,
+
+    /// Any other non-`Ok` code in the reply.
+    #[error("the server refused the link: {0:?}")]
+    Other(SpiceError),
+}
+
+impl LinkRefusal {
+    /// The refusal a reply's `error` field carries, or `None` when the
+    /// reply is [`SpiceError::Ok`] and so not a refusal at all.
+    ///
+    /// The only place `NeedSecured` is separated from the rest, so a
+    /// second call site cannot classify it differently.
+    #[must_use]
+    pub fn from_reply_error(error: SpiceError) -> Option<Self> {
+        match error {
+            SpiceError::Ok => None,
+            SpiceError::NeedSecured => Some(Self::NeedSecured),
+            other => Some(Self::Other(other)),
+        }
+    }
+}
+
 /// SpiceLinkReply - server response
 #[derive(Debug)]
 pub struct SpiceLinkReply {
@@ -2011,6 +2062,51 @@ mod tests {
             assert_eq!(default_channel_caps(other), capabilities::DEFAULT_OTHER);
         }
         assert_eq!(capabilities::DEFAULT_OTHER, 0b1001);
+    }
+
+    /// `Ok` is not a refusal; `NeedSecured` is its own variant; every
+    /// other code lands in `Other` carrying the code it came from.
+    #[test]
+    fn link_refusal_classifies_every_reply_error() {
+        assert_eq!(LinkRefusal::from_reply_error(SpiceError::Ok), None);
+        assert_eq!(
+            LinkRefusal::from_reply_error(SpiceError::NeedSecured),
+            Some(LinkRefusal::NeedSecured)
+        );
+        for other in [
+            SpiceError::Error,
+            SpiceError::InvalidMagic,
+            SpiceError::InvalidData,
+            SpiceError::VersionMismatch,
+            SpiceError::NeedUnsecured,
+            SpiceError::PermissionDenied,
+            SpiceError::BadConnectionId,
+            SpiceError::ChannelUnavailable,
+        ] {
+            assert_eq!(
+                LinkRefusal::from_reply_error(other),
+                Some(LinkRefusal::Other(other)),
+                "{other:?} should be an Other refusal carrying its own code"
+            );
+        }
+        // Until kerbside adopts this type it still reads the message,
+        // with `msg.contains("requires tls") || msg.contains("secured")`
+        // over the lowercased error chain (`is_need_secured` in
+        // `rust/kerbside-proxy/src/backend.rs`). That predicate, not a
+        // paraphrase of it, is what this asserts, so a rewording that
+        // would break the proxy's insecure-then-secure retry fails here
+        // (#671).
+        let msg = LinkRefusal::NeedSecured.to_string().to_lowercase();
+        assert!(
+            msg.contains("requires tls") || msg.contains("secured"),
+            "kerbside's is_need_secured would not match {msg:?}"
+        );
+        // It is the code name in the message that carries that match,
+        // and naming the wire code is worth keeping for its own sake.
+        assert!(
+            LinkRefusal::NeedSecured.to_string().contains("NeedSecured"),
+            "the message should name the SPICE error code"
+        );
     }
 
     /// By default the display channel advertises exactly the defaults,

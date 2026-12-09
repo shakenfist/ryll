@@ -51,15 +51,18 @@ Error: connecting to <host>:<port>: Connection refused (os error 111)
 2. Check firewall rules on server
 3. Verify the .vv file has correct host/port
 
-### "Server requires TLS connection"
+### "The server requires a secured (TLS) connection"
 
 **Symptom:**
 ```
-Error: Link error: NeedSecured
+Error: the server refused the link because it requires a secured (TLS)
+connection (NeedSecured): connect to its TLS port instead
 ```
 
 **Cause:** Server only accepts TLS connections, but you connected to the
-insecure port.
+insecure port. `NeedSecured` is the SPICE error code the server sent in
+its link reply; ryll reports it as a typed `LinkRefusal::NeedSecured`, so
+a library consumer can match it rather than reading the message.
 
 **Solution:** Use `tls-port` in your .vv file, or specify both ports with
 `--direct`:

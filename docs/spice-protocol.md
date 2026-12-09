@@ -100,6 +100,15 @@ fails `SpiceLinkReply::check_client_requirements`, which
 authenticating. Both refusals are a typed
 `LinkError::MissingRequiredCaps` naming what is missing.
 
+A server that refuses the link outright answers with a non-`Ok` error
+code in its reply instead, and that reaches the caller as a typed
+`LinkRefusal`: `NeedSecured` -- the server will only link over TLS --
+has its own variant, and every other code is `LinkRefusal::Other`
+carrying the code. The distinction is there for a caller that acts on
+it: kerbside's proxy retries the backend leg over TLS for
+`NeedSecured` and must not retry any other refusal, and before the
+type existed it had only the message text to tell them apart.
+
 ### Message Format
 
 All SPICE messages use a 6-byte mini-header, immediately followed

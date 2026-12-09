@@ -20,11 +20,11 @@ use tracing::{debug, info, warn};
 use crate::constants::capabilities;
 use crate::host_subject::{parse_host_subject, ExpectedSubject};
 use crate::link::{
-    check_advertised_caps, default_channel_caps, perform_auth, perform_link_with_caps,
+    check_advertised_caps, default_channel_caps, perform_auth, perform_link_with_caps, LinkRefusal,
     SpiceLinkReply, SpiceStream,
 };
 use crate::proxy::{establish_tunnel, CONNECT_EXCHANGE_TIMEOUT};
-use crate::{ChannelType, ConnectionConfig, SpiceError};
+use crate::{ChannelType, ConnectionConfig};
 
 /// TLS certificate verifier that trusts a caller-supplied CA and, for
 /// that CA alone, tolerates a hostname mismatch. SPICE self-signed
@@ -533,17 +533,13 @@ impl SpiceClient {
             )
         })??;
 
-        // Check for errors
-        match reply.error {
-            SpiceError::Ok => {}
-            SpiceError::NeedSecured => {
-                return Err(anyhow!(
-                    "Server requires TLS connection. Use tls-port in config."
-                ));
-            }
-            err => {
-                return Err(anyhow!("Link error: {:?}", err));
-            }
+        // A refusal reaches the caller as a typed `LinkRefusal` rather
+        // than as a message: kerbside retries the backend leg over TLS
+        // for `NeedSecured` and must not retry any other refusal, and
+        // it had nothing but the message text to tell them apart
+        // (#671).
+        if let Some(refusal) = LinkRefusal::from_reply_error(reply.error) {
+            return Err(refusal.into());
         }
 
         // perform_auth assumes the server offers auth selection and SPICE
@@ -701,6 +697,10 @@ impl SpiceClient {
 mod tests {
     use super::*;
 
+    // Not imported above: the client's own code path reaches the
+    // reply's error code only through `LinkRefusal::from_reply_error`,
+    // so only the fake servers here name `SpiceError` now.
+    use crate::SpiceError;
     use rcgen::{
         BasicConstraints, CertificateParams, DistinguishedName, DnType, DnValue, IsCa, Issuer,
         KeyPair,
@@ -1713,6 +1713,58 @@ mod tests {
             Err(_) => false,
         };
         (link_mess, authed)
+    }
+
+    /// A plaintext SPICE server on `listener` that reads one link
+    /// message and refuses it with `error`, offering no capabilities.
+    ///
+    /// The key is still a real one: the reply's key field is fixed
+    /// width on the wire, so `send_link_reply` refuses to serialise a
+    /// reply without one whatever the error code says.
+    async fn refusing_server(listener: TcpListener, error: SpiceError) {
+        use crate::link::{generate_ticket_keypair, read_link_mess, send_link_reply};
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut stream = SpiceStream::Plain(tcp);
+        let (_key, der) = generate_ticket_keypair().unwrap();
+        read_link_mess(&mut stream).await.unwrap();
+        let reply = SpiceLinkReply {
+            error,
+            pub_key: der,
+            common_caps: Vec::new(),
+            channel_caps: Vec::new(),
+        };
+        send_link_reply(&mut stream, &reply).await.unwrap();
+    }
+
+    /// A refused link reaches the caller as a `LinkRefusal` it can
+    /// downcast to, not as a message it has to match on, and the
+    /// refusal that kerbside retries over TLS is its own variant
+    /// (#671).
+    #[tokio::test]
+    async fn refused_link_is_a_typed_refusal() {
+        for (code, want) in [
+            (SpiceError::NeedSecured, LinkRefusal::NeedSecured),
+            (
+                SpiceError::PermissionDenied,
+                LinkRefusal::Other(SpiceError::PermissionDenied),
+            ),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(refusing_server(listener, code));
+
+            let client = SpiceClient::new(plain_config(port)).unwrap();
+            let err = match client.connect_channel(1, ChannelType::Main, 0).await {
+                Err(e) => e,
+                Ok(_) => panic!("a link refused with {code:?} must fail"),
+            };
+            assert_eq!(
+                err.downcast_ref::<LinkRefusal>(),
+                Some(&want),
+                "{code:?} should arrive as {want:?}, got {err:?}"
+            );
+            server.await.unwrap();
+        }
     }
 
     fn plain_config(port: u16) -> ConnectionConfig {
