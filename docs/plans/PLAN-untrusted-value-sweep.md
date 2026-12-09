@@ -123,10 +123,12 @@ inspection, and both are the pattern the rest of this plan extends:
   size-capped, which phase 2's inventory found to be true of only
   one of its two directions. The row is held under that phase's
   decision 6 and reported to the operator rather than described
-  here, and phase 4 settles it -- which is where this plan already
-  put "the RDP clipboard bridge (confirm it is already narrow
-  enough)". Treat the bridge as an open question in that
-  direction, not as a worked example of it.
+  here, and phase 4 settles it. The Phase 4 section below used to
+  ask only that the bridge be confirmed "already narrow enough",
+  which is the reading this paragraph warns against; phase 4's
+  survey replaced that wording once it found the guest-to-client
+  direction unbounded. Treat the bridge as an open question in
+  that direction, not as a worked example of it.
 
 ### What is deliberately not in scope
 
