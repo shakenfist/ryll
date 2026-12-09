@@ -95,10 +95,10 @@ lz4_flex = "0.14"
 # decoders the display channel always needs are named here; the C
 # builds (H.264 encode and decode, mozjpeg) come in through this
 # crate's `encoder`, `h264-decode` and `mozjpeg` features.
-shakenfist-spice-compression = { path = "../shakenfist-spice-compression", version = "0.3.0", default-features = false, features = ["quic", "glz", "lz", "lz4", "jpeg"] }
-shakenfist-spice-protocol = { path = "../shakenfist-spice-protocol", version = "0.3.0" }
+shakenfist-spice-compression = { path = "../shakenfist-spice-compression", version = "0.4.0", default-features = false, features = ["quic", "glz", "lz", "lz4", "jpeg"] }
+shakenfist-spice-protocol = { path = "../shakenfist-spice-protocol", version = "0.4.0" }
 # usbredir wire protocol, for the `usbredir` feature.
-shakenfist-spice-usbredir = { path = "../shakenfist-spice-usbredir", version = "0.3.0", optional = true }
+shakenfist-spice-usbredir = { path = "../shakenfist-spice-usbredir", version = "0.4.0", optional = true }
 
 # Serialisation
 serde = { version = "1", features = ["derive"] }

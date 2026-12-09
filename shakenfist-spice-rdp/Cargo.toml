@@ -75,11 +75,11 @@ async-trait = "0.1"
 # input handler sends. No renderer features: this crate reads
 # decoded surfaces and sends input, so it needs neither the H.264
 # encoder nor any optional decoder.
-shakenfist-spice-renderer = { path = "../shakenfist-spice-renderer", version = "0.3.0", default-features = false }
+shakenfist-spice-renderer = { path = "../shakenfist-spice-renderer", version = "0.4.0", default-features = false }
 
 # Protocol crate: the mouse-mode and keyboard-modifier constants the
 # input handler maps RDP input onto.
-shakenfist-spice-protocol = { path = "../shakenfist-spice-protocol", version = "0.3.0" }
+shakenfist-spice-protocol = { path = "../shakenfist-spice-protocol", version = "0.4.0" }
 
 # Async runtime. The server runs on a current-thread runtime on a
 # thread of its own, so the multi-thread scheduler is not needed.
