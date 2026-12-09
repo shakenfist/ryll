@@ -186,12 +186,22 @@ rather than waiting for a reviewer.
    gigabytes" into a test failure. Is that portable enough across
    the CI platform matrix to be worth it, or does it only run on
    Linux?
-3. **How should #692 gate the Opus forward?** A full decode gate
-   costs ordering latency and risks dropping audio a client would
-   have played, because ryll's decoder may be stricter than the
-   client's. A structural check — the TOC byte and frame count
-   that `opus_packet_samples_48k` already parses — may be the
-   better trade. Settle this in the gateway phase, not here.
+3. **How should #692 gate the Opus forward?** **Answered by phase
+   4: gate on ryll's own decode.** This question was asked on two
+   premises that phase 4's survey found to be wrong. The first is
+   that a decode gate costs ordering latency: `decode_opus` already
+   runs on every Opus packet regardless of output mode and
+   regardless of whether a sink exists, because the counters and
+   the decoded-PCM tap need it, so the gate is a reorder within one
+   arm rather than an added decode. The second is that
+   `opus_packet_samples_48k` already parses a structural check into
+   existence: it does not — it is a duration estimate that rejects
+   nothing and returns a default for a packet it cannot read, so a
+   structural gate would mean writing a second Opus parser. The
+   residual risk, that ryll's decoder refuses a packet some client
+   would have played, is accepted and made visible through the
+   existing `data_packets_decode_failed` counter. Phase 4's
+   decision 1 carries the reasoning.
 4. **Clipboard paste injection: police it or not?** ryll puts
    guest-chosen bytes into the host clipboard
    (`main_channel.rs`, `GuestClipboard::Data`). A guest that
@@ -214,7 +224,7 @@ rather than waiting for a reviewer.
 | 1. Audio geometry and notify text | This file, steps below | Complete | f452676 |
 | 2. Inventory | PLAN-untrusted-value-sweep-phase-02-inventory.md | Complete | 74e1682 |
 | 3. Close the gaps | PLAN-untrusted-value-sweep-phase-03-close-the-gaps.md | Complete | 320fd49 |
-| 4. Gateway validation | - | Not started | |
+| 4. Gateway validation | PLAN-untrusted-value-sweep-phase-04-gateway-validation.md | In progress | |
 | 5. Regression guards | - | Not started | |
 | 6. Push audit | - | Not started | |
 
@@ -400,10 +410,33 @@ Phase 5 if its guard needs one.
 ### Phase 4: Gateway validation
 
 Issue #692 and the general rule behind it, across every path where
-ryll re-emits guest-origin bytes to a third party: the RDP audio
-relay, the RDP clipboard bridge (confirm it is already narrow
-enough), the WebRTC media path, and the web frontend's signalling
-and media. Settle open question 3 first.
+ryll re-emits guest-origin bytes verbatim to a third party. Phase
+4's survey corrected this section, which was written before phases
+1 to 3 ran and made three claims that no longer held:
+
+* **The RDP audio relay**, where the Opus packet is handed to the
+  sink before ryll's own decoder has judged it. Issue #692 is the
+  filed half. The frame count the sink receives comes from the same
+  estimate and drives both frontends' timestamps, which is phase
+  2's fourth held row and has the same root.
+* **The RDP clipboard bridge.** This section used to say "confirm
+  it is already narrow enough", which phase 2's inventory had
+  already disproved — as this plan says at *Two places the boundary
+  is already handled correctly*. Format is narrow, and the
+  client-to-guest direction is size-bounded, but the guest-to-client
+  direction has no size check, no refusal and no counter. It is a
+  fix, not a confirmation.
+* **The WebRTC media path**, specifically the Opus data and its
+  frame count, and the cursor geometry, which the RDP path clamps
+  and the web path does not. Video is re-encoded on both paths
+  rather than forwarded, so it is not in this class.
+* **Not the web frontend's signalling.** This section used to pair
+  signalling with media. SDP and ICE are browser-origin rather than
+  guest-origin, so they belong to the `--web` offer hardening and
+  not to this plan.
+
+Open question 3 is settled above, by phase 4's planning rather than
+its execution.
 
 ### Phase 5: Regression guards
 
