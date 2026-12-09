@@ -1580,6 +1580,17 @@ impl QuicDecoder {
     }
 }
 
+/// Decode a SPICE QUIC image to RGBA pixels, or `None` if the data
+/// is not a QUIC image this crate decodes, its header disagrees with
+/// `width` and `height`, or the dimensions are refused by
+/// [`crate::limits::rgba_len`].
+///
+/// Returns the pixels rather than a [`crate::DecompressedImage`], as
+/// the JPEG decoders do and unlike the GLZ, LZ and LZ4 decoders:
+/// that struct carries GLZ's dictionary metadata, which a QUIC image
+/// does not have. See "What a decoder returns, and why they differ"
+/// in the crate documentation (#697). A caller that wants the struct
+/// wraps the pixels with the id it already holds.
 pub fn quic_decode(data: &[u8], width: u32, height: u32) -> Option<Vec<u8>> {
     debug!(
         "quic: decode: data_len={}, expected={}x{}",

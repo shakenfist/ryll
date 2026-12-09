@@ -34,14 +34,25 @@ default; compression is opt-in through `encode`.
 `decompress_glz`, `decompress_lz`, and `decompress_spice_lz4`
 return a `DecompressedImage { width, height, pixels: Vec<u8>,
 image_id, win_head_dist }` (directly, inside `Option`, or
-inside `Result` depending on the codec). `quic_decode` is the
-exception: it returns `Option<Vec<u8>>` and leaves the
-dimension wrapping to the caller. The struct is
-`#[non_exhaustive]`; construct via `DecompressedImage::new(...)`
-(sets `win_head_dist` to 0) or `DecompressedImage::new_glz(...)`
-for GLZ images. Both return `Option<DecompressedImage>`, and
-return `None` unless `pixels.len()` equals
-`limits::rgba_len(width, height)`.
+inside `Result` depending on the codec). `quic_decode` returns
+`Option<Vec<u8>>` and a `JpegDecoder` returns a `DecodedJpeg`,
+both leaving the wrapping to the caller.
+
+That difference is deliberate. `DecompressedImage` is GLZ's
+output shape rather than a contract every decoder meets:
+`image_id` and `win_head_dist` are the GLZ dictionary's
+metadata, read from the GLZ header, and LZ and LZ4 return
+`image_id: 0` because they have no id to report. A consumer
+takes a non-GLZ image's id from wherever it learned the image
+was coming -- the SPICE display channel uses its image
+descriptor's id. A decoder returns its pixels; the GLZ metadata
+travels only where GLZ produces it.
+
+The struct is `#[non_exhaustive]`; construct via
+`DecompressedImage::new(...)` (sets `win_head_dist` to 0) or
+`DecompressedImage::new_glz(...)` for GLZ images. Both return
+`Option<DecompressedImage>`, and return `None` unless
+`pixels.len()` equals `limits::rgba_len(width, height)`.
 
 ## Limits
 

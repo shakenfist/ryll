@@ -269,6 +269,20 @@ mod tests {
         out.extend_from_slice(compressed);
     }
 
+    /// LZ4 reports no image id, so it passes the placeholder the
+    /// crate documentation promises, and a consumer must take a
+    /// non-GLZ image's id from elsewhere. Asserted rather than
+    /// assumed: a decoder that started inventing an id here would
+    /// make the SPICE display channel's `FromCache` lookups miss
+    /// (#697).
+    #[test]
+    fn lz4_reports_no_glz_metadata() {
+        let body = lz4_body(true, bitmap_fmt::BIT32, &[&[1, 2, 3, 4]]);
+        let img = decompress_spice_lz4(&body, 1, 1).expect("a one-pixel image decodes");
+        assert_eq!(img.image_id, 0);
+        assert_eq!(img.win_head_dist, 0);
+    }
+
     /// B,G,R,X pixels as RGBA with A = 255.
     fn bgrx_to_rgba(pixels: &[u8]) -> Vec<u8> {
         pixels
