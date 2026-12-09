@@ -486,3 +486,25 @@ produced.
 
     The text the decision came out of is in the
     [retired packaging plan](https://github.com/shakenfist/ryll/blob/8634fe4e378c7b2b33aca59b3ae907f8a97d2798/docs/plans/PLAN-packaging.md).
+
+29. **A superseded connection attempt is abandoned before it links** -
+    A GUI reconnect, or a retry firing, signals the previous attempt
+    with a per-connection cancel flag rather than aborting its task:
+    the task owns a tokio runtime, and the host raising the flag runs
+    on the egui UI thread, which must not block on a channel task
+    mid-write. Once a session's channel tasks exist they poll that flag
+    every 100 ms, but setup -- the main channel's dial and link
+    handshake, the wait for `MAIN_INIT` and `CHANNELS_LIST`, and each
+    secondary channel's link -- has no such poll, so a superseded
+    attempt used to complete the whole setup and register a session
+    with the server before noticing. The server saw two sessions per
+    reconnect, the first acking nothing before the second displaced it,
+    which is enough for a client to fill a bounded client cap by itself
+    ([ryll#810](https://github.com/shakenfist/ryll/issues/810)).
+    `run_connection` now checks the flag at each setup checkpoint and
+    returns `Ok(())` -- a cancelled attempt is not a failed one, and
+    nobody is waiting to hear about it -- which drops the channel-task
+    set and so closes whatever had been linked. A cancel that lands
+    inside a single dial or handshake still costs that one link, which
+    is as tight as checkpoints can get without a cancellation point
+    inside the protocol crate.
