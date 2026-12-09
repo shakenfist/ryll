@@ -685,3 +685,117 @@ what a pre-1.8 server could not say -- and was correctly left.
 `pre-commit run --all-files`, `make test` (23 suites, 0 failed) and
 `make lint` including the slim-renderer lane all clean, reproduced in
 the management session.
+
+### Step 4e: mutation check
+
+Run with the `mutation-check` skill's helper (`~/bin/mutation-check`),
+14 mutants, each applied to the worktree one at a time and restored
+before the next. The mutants were grouped into four runs by the target
+that should notice them rather than run whole-workspace each -- the
+renderer's `channels::playback` lib tests, the RDP crate's `clipboard`
+lib tests, the renderer's lib plus its `control_socket` integration
+test, and `ryll`'s `web::cursor` tests -- each through the
+devcontainer the way `make test` does (the `docker run` line from
+`make -n test`, with narrower cargo arguments and `--no-fail-fast`),
+under `timeout --signal=KILL 1500` in the container and the helper's
+own 1800 s per-mutant timeout outside it. **No mutant timed out.** The
+two that survived their narrow run were re-run against the whole
+workspace (`cargo test --frozen --workspace --no-fail-fast --features
+shakenfist-spice-compression/encode,ryll/rdp`) before being called
+survivors, and survived that too. The helper verified afterwards that
+every file was byte-for-byte as it found it.
+
+**First run: 12 killed, 0 timed out, 2 survived.** Both survivors
+were 4c's, and both were missing tests rather than missing code, so
+this step reported them instead of writing the tests: a test that
+kills a mutant belongs to the step that owns the code. Both were then
+closed in `ryll/src/web/cursor.rs` and both mutants re-run and killed
+-- see *Survivors closed* below. **Final: 14 mutants, 14 killed.**
+
+| # | Mutant | Outcome | Killed by |
+|---|--------|---------|-----------|
+| 1 | 4a: the `on_opus_packet` call moves back above `decode_opus` | killed | `channels::playback::tests::an_undecodable_opus_packet_reaches_no_sink`, `a_sinks_frame_count_comes_from_the_decoded_samples` |
+| 2 | 4a: the frame count becomes the deleted estimate's constant 960 | killed | `channels::playback::tests::a_sinks_frame_count_comes_from_the_decoded_samples` |
+| 3 | 4b: `guest_text`'s `>` becomes `>=` | killed | `clipboard::tests::a_data_request_for_text_at_the_limit_is_answered_with_the_text`, `the_guests_text_is_sent_up_to_the_limit_once_its_line_endings_are_crlf` |
+| 4 | 4b: `guest_text`'s `>` becomes `<` | killed | `clipboard::tests::a_data_request_for_text_over_the_limit_is_answered_with_an_error_and_counted`, `the_guests_text_is_sent_up_to_the_limit_once_its_line_endings_are_crlf`, `a_data_request_is_answered_with_crlf_utf16_text` |
+| 5 | 4b: the over-cap path sends the text anyway instead of `new_error()` | killed | `clipboard::tests::a_data_request_for_text_over_the_limit_is_answered_with_an_error_and_counted` |
+| 6 | 4b: `note_guest_text_refused` latches at one rather than adding | killed | `clipboard::tests::refused_guest_texts_are_counted_and_change_nothing_else`, `stats_reports_guest_clipboard_texts_refused` |
+| 7 | 4b: `handle_stats` emits `ClipboardStats::default()` | killed | `stats_reports_guest_clipboard_texts_refused` |
+| 8 | 4c: `longest <= MAX_CURSOR_SIDE` becomes `>=` | killed | `web::cursor::tests::oversized_shape_is_scaled_to_fit_with_its_hot_spot`, `shape_inside_the_bound_is_untouched`, `long_thin_shape_keeps_a_side_of_at_least_one`, `encode_shape_produces_png_envelope`, `encode_shape_sends_the_scaled_geometry_and_hot_spot` |
+| 9 | 4c: `longest <= MAX_CURSOR_SIDE` becomes `<` (the boundary) | **SURVIVED** | — |
+| 10 | 4c: the scaling transposes `MAX_CURSOR_SIDE` and `longest` | killed | `web::cursor::tests::oversized_shape_is_scaled_to_fit_with_its_hot_spot`, `long_thin_shape_keeps_a_side_of_at_least_one`, `encode_shape_sends_the_scaled_geometry_and_hot_spot` |
+| 11 | 4c: the scaling's `.max(1)` goes | killed | `web::cursor::tests::long_thin_shape_keeps_a_side_of_at_least_one` |
+| 12 | 4c: the guest's unscaled hot spot passes through | killed | `web::cursor::tests::oversized_shape_is_scaled_to_fit_with_its_hot_spot`, `encode_shape_sends_the_scaled_geometry_and_hot_spot`, `long_thin_shape_keeps_a_side_of_at_least_one` |
+| 13 | 4c: `fit_shape`'s zero-side refusal goes | **SURVIVED** | — |
+| 14 | 4c: `fit_shape`'s short-pixel-buffer refusal goes | killed | `web::cursor::tests::shape_shorter_than_its_geometry_is_refused` |
+
+Every kill names a test that is about the behaviour the mutant broke,
+so there is no kill-by-an-unrelated-test among them. Two are worth a
+word. Mutant 1 could not be made to break the gate's position alone:
+above `decode_opus` there is no decoded PCM to measure, so the
+pre-decode tap necessarily carries the estimate's 960 with it, which
+is why the frame-count test fails beside the negative test the row
+asked for. The negative test is there, and it is the one that proves
+the gate. Mutant 8's five failures are all real: inverting the
+comparison scales every shape inside the bound and passes every shape
+outside it, so both sides of the clamp are wrong at once.
+
+**Survivor 9 -- nothing tests the clamp at exactly
+`MAX_CURSOR_SIDE`.** `shape_inside_the_bound_is_untouched` uses 64 and
+`oversized_shape_is_scaled_to_fit_with_its_hot_spot` uses 200, so a
+96-a-side shape is never fitted. Under `<` such a shape takes the
+scaling path and comes out at 96x96 with the same hot spot, so the
+image on the wire is identical; what changes is that its pixels are
+copied rather than borrowed and the `web:cursor:shape_scaled`
+warn-once key fires for a shape that was never scaled. The missing
+test is a boundary twin of `shape_inside_the_bound_is_untouched` at
+exactly `MAX_CURSOR_SIDE`, asserting the borrowed pixels and the
+absence of that warn key. Low severity -- a needless copy and a
+misleading diagnostic, not a bound that fails to hold.
+
+**Survivor 13 -- `fit_shape` is never called with a zero side.** The
+step added the refusal and no test for it; `shape_shorter_than_its_geometry_is_refused`
+covers only its sibling. Reading the code rather than measuring it,
+the refusal is doing more than tidying up an error message: a 0-by-N
+shape with N over the cap scales to 1-by-96 against a zero-length
+pixel slice, and the scaling loop indexes it, so without the refusal
+that shape panics the web cursor relay instead of being refused. A
+0x0 shape is the milder case -- the `png` encoder rejects it a step
+later, which is the pre-4c behaviour. The missing tests are
+`fit_shape` on a 0x0 and on a 0-by-over-the-cap shape, both expected
+to be `Err`, beside the short-buffer one.
+
+Reproduction: `/srv/nobackups/claude-tmp/claude-1000/s/507959258935/scratchpad/step-4e/make-mutants.py`
+writes the four mutants files and `run-cargo.sh` beside it runs cargo
+in the devcontainer; this step changed no code, and the worktree was
+clean when it finished.
+
+**Survivors closed.** Three tests were added to
+`ryll/src/web/cursor.rs`, and both surviving mutants were re-applied
+afterwards and died.
+
+| Mutant | Now killed by |
+|--------|---------------|
+| 9: the clamp's boundary (`<=` becomes `<`) | `web::cursor::tests::shape_at_the_bound_is_borrowed_not_scaled` |
+| 13: `fit_shape`'s zero-side refusal goes | `web::cursor::tests::zero_sized_shape_is_refused`, `zero_width_shape_over_the_bound_is_refused` |
+
+Survivor 13's reading was confirmed by measurement rather than left
+as a code reading. With the refusal deleted,
+`zero_width_shape_over_the_bound_is_refused` does not merely fail its
+assertion: it panics inside `fit_shape` at the resampling loop's
+slice index, which is the failure the refusal exists to prevent. That
+run was made in the management session against a copy of the file,
+restored from the copy afterwards and checked by hash.
+
+One deliberate departure from what this step asked for. The boundary
+test does not assert that the `web:cursor:shape_scaled` key stayed
+unregistered, which would have been the most direct expression of the
+mutant's effect, because the warn-once registry is process-wide with
+no reset between tests and a sibling test firing the same key would
+make the assertion pass or fail on test order. The test asserts the
+`Cow` is still borrowed instead: order-independent, and it kills the
+mutant, since the scaling path always produces an owned buffer. The
+test says so in a comment.
+
+`ryll`'s binary tests go 550 to 553. `make test`, `make lint` and
+`pre-commit run --all-files` clean after the additions.
