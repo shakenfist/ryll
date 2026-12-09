@@ -64,6 +64,18 @@ does not offer `PLAYBACK_CELT_0_5_1`; a server with no Opus falls back to
 raw PCM, which needs no cap. It does not advertise `PLAYBACK_VOLUME`
 either, so a server sends it no `VOLUME` or `MUTE`.
 
+The inputs channel's only capability, `INPUTS_KEY_SCANCODE` (bit 0),
+belongs to the server role: spice-server sets it in the word it sends
+and handles the raw-scancode key message, and a client tests the
+*server's* word before sending one. It never reads a client's copy of
+the bit, so ryll -- which sends `KEY_DOWN` and `KEY_UP` only -- means
+nothing by the bit its inputs word happens to set, and a server that
+leaves the capability out tells every client to use `KEY_DOWN` and
+`KEY_UP` instead. The cursor channel has no capabilities at all:
+spice-protocol defines an enum for every other channel's and none for
+it. Both are named in the protocol crate's `capabilities` module so a
+server-role consumer of the crate need not write the bit down itself.
+
 A proxy that must forward a real client's capabilities to the
 server instead uses `perform_link_with_caps`, or
 `SpiceClient::connect_channel_with_caps`, which take the common
