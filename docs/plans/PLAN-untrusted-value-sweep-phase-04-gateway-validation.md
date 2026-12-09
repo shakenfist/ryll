@@ -271,12 +271,30 @@ and was left alone because this plan owns it.
    RDP bridge. The bridge has no snapshot to publish into and
    giving it one is a larger change than this row justifies, while
    `MemoryClipboard` is already shared between the refusal site and
-   the renderer's snapshot publishing. Follow `starts_refused`'s
-   shape for the publish (`playback.rs:870`, `:962`, `:1196`,
-   `:1613`; `snapshots.rs:785`; `control/protocol.rs:388`, `:430`),
-   and note that the control-socket view is serde-defaulted
-   (`control/protocol.rs:711-726`) so this spends no
-   `PROTOCOL_VERSION` bump — as phase 3 also found.
+   the control socket.
+
+   **Corrected during step 4b, in two ways.** This decision as first
+   written said to follow `starts_refused`'s publish through a
+   channel snapshot. That route does not exist: no snapshot
+   publisher can see a concrete `MemoryClipboard` — the main channel
+   holds an `Arc<dyn ClipboardBackend>` — and `ChannelSnapshots` has
+   no clipboard member. The reachable published surface is the
+   control socket's `stats`, which reads the counter off the
+   clipboard directly, and that is what the step did.
+
+   It also said the change spends no `PROTOCOL_VERSION` bump,
+   because the control-socket view is serde-defaulted. That inverts
+   the repository's own rule. `docs/control-socket-protocol.md`'s
+   *Versioning* section defines a minor bump as an additive,
+   backward-compatible change and then requires that "every field
+   added by a minor version is `#[serde(default)]`" — so the default
+   is the *consequence* of a bump, not a substitute for one. A new
+   object in the `stats` result is exactly the v1.6 `playback` case,
+   and `starts_refused` itself spent v1.7. Phase 3 needed no bump
+   because its counters went to the bug-report snapshot only, never
+   to the control socket, and this plan carried that conclusion
+   across to a change on the other surface. **The phase bumps
+   `PROTOCOL_VERSION` to 1.9.**
 
 6. **The web cursor's geometry is clamped by scaling, mirroring the
    RDP side, and the two constants stay separate.** Clamp rather
@@ -347,7 +365,7 @@ and was left alone because this plan owns it.
 | 4a | high | opus | none | **Gate the Opus forward on ryll's own decode (#692).** Read decisions 1, 2 and 3 of this plan first; the ordering is the whole point and a reviewer will check it. In `shakenfist-spice-renderer/src/channels/playback.rs`, the `audio_mode == audio_data_mode::OPUS` arm of `playback_server::DATA` (opens `:1288`) currently calls the sink at `:1291-1294` *before* `decode_opus` at `:1296`. Move that sink call into the `Some(pcm)` arm of the `match decoded` at `:1301-1318`, beside the existing `on_decoded_pcm` call at `:1305-1309`, so `on_opus_packet` runs only for a packet ryll decoded. Pass the frame count as `pcm.len() / usize::from(self.channels_u8())` (guard a zero channel count, which `PlaybackStart::playable()` at `:1195` should already preclude — if it does, say so in the commit message rather than adding a branch the tests cannot reach) and **not** `opus_packet_samples_48k`. Keep the call after `dur_us` is computed at `:1299` so the sink stays outside the timed span, which the comment at `:1276-1277` requires. The `None` arm keeps its `data_packets_decode_failed` increment at `:1313-1316` and gains nothing: decision 3 says no new counter. Then delete `opus_packet_samples_48k` (`:331-350`) and `samples_per_frame_48k` (`:355`) along with their four unit tests at `:2383-2418` and the import at `:1695`, since `:1292` was the only production call site — confirm that with a `git grep` before deleting rather than trusting this brief. Tests: a new negative test that an undecodable Opus packet reaches no sink but does increment `data_packets_decode_failed`, modelled on `a_sink_session_sees_start_packets_decoded_pcm_and_stop` (`:1884`) which uses the real `SILENT_STEREO_OPUS` fixture and must keep passing unchanged; and a test that the frames value a sink receives equals the decoded sample count per channel rather than a TOC estimate. Do **not** touch `shakenfist-spice-rdp/src/audio.rs`, `shakenfist-spice-webrtc/` or `ryll/src/web/audio.rs` — the gate is in the caller and every sink-side test fixture stays valid, which the survey verified. Do not touch `docs/` or `STYLEGUIDE.md`; step 4d owns both |
 | 4b | medium | opus | none | **Bound the clipboard's guest-to-client direction.** Read decisions 4 and 5. In `shakenfist-spice-rdp/src/clipboard.rs`, `on_format_data_request` (`:365-391`) sends `channel.clipboard().text()` through `lf_to_crlf` into `OwnedFormatDataResponse::new_unicode_string` with no size check. Add the check *after* `lf_to_crlf` at `:383`, so it measures the bytes that will actually be sent, against `MAX_CLIPBOARD_DATA_SIZE` — the same constant `MAX_CLIENT_TEXT_BYTES` aliases at `:61` for the opposite direction; reuse it rather than introducing a number. Over the cap: answer `OwnedFormatDataResponse::new_error()`, which the `None` arm at `:388` already does for an unoffered format, and fire `warn_once!` with a fixed key such as `"rdp-clipboard:guest_text:too_large"` — fixed, not per-size, for the reason the comment at `shakenfist-spice-renderer/src/channels/playback.rs:1327-1329` gives. Add the counter to `MemoryClipboard` in `shakenfist-spice-renderer/src/clipboard.rs:73` (the bridge holds a `&MemoryClipboard` at `clipboard.rs:148`, so the refusal site can reach it; an interior-mutability counter is acceptable here since `text()` takes `&self`), and publish it following `starts_refused`'s shape — field, init, `saturating_add`, and the publish into the snapshot as `playback.rs:870`, `:962`, `:1196` and `:1613` do. The control-socket view is serde-defaulted (`shakenfist-spice-renderer/src/control/protocol.rs:711-726`) so **do not** bump `PROTOCOL_VERSION`. Tests: a text one byte over the cap answers an error response and increments the counter; one at the cap sends normally; and the counter survives into the published snapshot. Note that format narrowness is already correct — `offer_guest_copies` at `:283-310` offers `CF_UNICODETEXT` only and the file-contents and lock handlers at `:428-442` are no-ops — so do not add format handling, and do not touch the client-to-guest path at `:465-481`, which is already bounded. Leave `shakenfist-spice-renderer/src/channels/main_channel.rs` alone entirely: the guest-to-*host* clipboard is the master plan's open question 4 and is explicitly out of scope |
 | 4c | medium | opus | none | **Clamp the web frontend's cursor geometry.** Read decision 6, including why the constant is not shared. In `ryll/src/web/cursor.rs`, `encode_png` (`:147-156`) passes `image.width` and `image.height` straight into `png::Encoder::new`. Add a `MAX_POINTER_SIDE`-equivalent constant local to this file — pick the same value as the RDP side's 96 (`shakenfist-spice-rdp/src/cursor.rs:28`) — and scale any shape whose longest side exceeds it down to fit before encoding, mirroring the scaling arithmetic at `shakenfist-spice-rdp/src/cursor.rs:146-160`, including its `.max(1)` so a side never scales to zero. Scale the hot spot by the same proportion, as the RDP code does, or the pointer's click point drifts. The doc comment on the new constant must say which question it answers — bounding PNG and base64 volume on the control data channel — and point at the RDP constant as the one that answers the different question, so the next reader does not "unify" them. Do **not** move either scaler into a shared crate and do not change `shakenfist-spice-rdp/src/cursor.rs`. Add a counter for shapes scaled, in the shape of 4b's, published wherever the web cursor path can reach a snapshot; if there is no reachable snapshot home, use a `warn_once!` with a fixed key alone and say so in the hand-back rather than inventing a snapshot — that is a real finding and the management session wants to hear it. Tests: a 200x120 shape encodes at 96x58 or thereabouts with a proportionally scaled hot spot; a 64x64 shape is untouched; a 1x4000 shape keeps a side of at least 1. Note that `MAX_CURSOR_CACHE_BYTES` (`shakenfist-spice-renderer/src/channels/cursor.rs:41`) bounds the cache and not a single emission, so it is not the bound being added and should not be changed |
-| 4d | medium | sonnet | none | **Documentation.** Five files, and no new facts: every gate and bound exists in the tree by the time this step runs, so read the code for the specifics rather than this plan. (1) `STYLEGUIDE.md`: add a third convention beside "Server-chosen values" (`:334`) and "Server-supplied text", named for the gateway rule — when ryll re-emits guest-origin bytes to a third party, the third party's decoder is not ryll's validator, so the re-emission is gated on ryll's own acceptance of the bytes or on a bound ryll applies itself. State the Opus gate as the worked example and the clipboard direction as the bounded case. Say explicitly that the rule covers verbatim forwarding and not re-encoding, since both frontends re-encode video and that is deliberately not in scope. (2) `docs/spice-protocol.md`, *Values a server chooses* (opens `:887`): add the clipboard size bound and the cursor geometry clamp in the voice the existing audio-geometry bullet uses — what the value does downstream, and what happens when it fails. (3) `docs/rdp-mode-internals.md` (the relay section is around `:348`): correct the claim that an Opus packet is forwarded "unchanged" as it arrives, which this phase makes false in its ordering, and say the forward now follows ryll's decode. (4) `docs/channel-diagnostics-audit.md` (playback section around `:236`, `starts_refused` at `:242`) and `docs/troubleshooting.md` (`:823` onward): document the new counters the way `starts_refused` is documented — what non-zero means and what to do — **and** amend the existing `data_packets_decode_failed` entry, whose meaning decision 3 changes: it now counts packets that were neither played nor forwarded. (5) `docs/web-frontend.md` or `docs/web-mode-internals.md`, wherever the cursor path is described: note the clamp. `docs/web-mode-internals.md` **also** describes the audio tap as carrying the "packet before decode", which step 4a made false; correct it there the same way as in `docs/rdp-mode-internals.md`. **Constraint:** the `docs-line-references` pre-commit hook forbids `path.rs:123`-style references in every markdown file outside `docs/plans/`, so cite names, not lines. Do not update `ARCHITECTURE.md` — the shape of the system has not changed — and do not add bullets to `README.md` |
+| 4d | medium | sonnet | none | **Documentation.** Five files, and no new facts: every gate and bound exists in the tree by the time this step runs, so read the code for the specifics rather than this plan. (1) `STYLEGUIDE.md`: add a third convention beside "Server-chosen values" (`:334`) and "Server-supplied text", named for the gateway rule — when ryll re-emits guest-origin bytes to a third party, the third party's decoder is not ryll's validator, so the re-emission is gated on ryll's own acceptance of the bytes or on a bound ryll applies itself. State the Opus gate as the worked example and the clipboard direction as the bounded case. Say explicitly that the rule covers verbatim forwarding and not re-encoding, since both frontends re-encode video and that is deliberately not in scope. (2) `docs/spice-protocol.md`, *Values a server chooses* (opens `:887`): add the clipboard size bound and the cursor geometry clamp in the voice the existing audio-geometry bullet uses — what the value does downstream, and what happens when it fails. (3) `docs/rdp-mode-internals.md` (the relay section is around `:348`): correct the claim that an Opus packet is forwarded "unchanged" as it arrives, which this phase makes false in its ordering, and say the forward now follows ryll's decode. (4) `docs/channel-diagnostics-audit.md` (playback section around `:236`, `starts_refused` at `:242`) and `docs/troubleshooting.md` (`:823` onward): document the new counters the way `starts_refused` is documented — what non-zero means and what to do — **and** amend the existing `data_packets_decode_failed` entry, whose meaning decision 3 changes: it now counts packets that were neither played nor forwarded. (5) `docs/web-frontend.md` or `docs/web-mode-internals.md`, wherever the cursor path is described: note the clamp. `docs/web-mode-internals.md` **also** describes the audio tap as carrying the "packet before decode", which step 4a made false; correct it there the same way as in `docs/rdp-mode-internals.md`. (6) `docs/control-socket-protocol.md`: step 4b bumped `PROTOCOL_VERSION` to 1.9, so sweep every `1.8` that states the current version — the *Versioning* section's "current version is **1.8**", the `protocol_version` field row's "In v1.x this is `\"1.8\"`" and its list of older versions, and the three example `hello` payloads — and add the `clipboard` object to the `stats` result's documentation with its `guest_texts_refused` field marked "From v1.9", in the shape the `playback` object (v1.6) and `starts_refused` (v1.7) use. Leave the prose about the v1.8 `channel_id` feature alone: it describes when that feature arrived and stays correct. **Constraint:** the `docs-line-references` pre-commit hook forbids `path.rs:123`-style references in every markdown file outside `docs/plans/`, so cite names, not lines. Do not update `ARCHITECTURE.md` — the shape of the system has not changed — and do not add bullets to `README.md` |
 | 4e | medium | opus | none | **Mutation check.** Follow the `mutation-check` skill, as steps 1d and 3h did. Break, one at a time and restoring between each: the gate's position in 4a (move the `on_opus_packet` call back above `decode_opus` — a test must fail, and it must be the new negative test, not an unrelated one); 4a's frame-count expression (substitute the deleted TOC estimate's constant 960); 4b's comparison operator and its `new_error()` branch; 4b's counter `saturating_add`; 4c's `longest > MAX_POINTER_SIDE` comparison, its scaling arithmetic and its `.max(1)`; and 4c's hot-spot scaling. Each must make a test fail and the hand-back must name **which** test — a mutant killed by an unrelated test is a gap, not a pass. Run each mutant under `timeout` (see the user's process guidance) and count a timed-out mutant as killed. Write the result into this plan's *Execution notes* as the previous phases did: mutants, killed, and the test that killed each |
 
 Isolation is `none` throughout: each step touches files no other
@@ -401,6 +419,13 @@ publishing but in different structs.
   is empty), and `main_channel.rs` is unchanged by 4b.
 * `STYLEGUIDE.md` states the gateway rule, and states that it
   covers verbatim forwarding rather than re-encoding.
+* `PROTOCOL_VERSION` is `1.9`, and no `1.8` remains anywhere in the
+  tree as a claim about the *current* version. This command prints
+  only prose about when the v1.8 `channel_id` feature arrived:
+
+  ```
+  git grep -n '1\.8'
+  ```
 * No fact about the Opus forward's ordering is stated differently
   on two pages: `docs/rdp-mode-internals.md` no longer says a
   packet is forwarded as it arrived, and
@@ -519,3 +544,59 @@ rewritten tests additionally assert that the packet callback fires
 before the decoded-PCM one. `make test` 613 renderer lib tests, 0
 failed across the workspace; `make lint` and `pre-commit run
 --all-files` both clean, reproduced in the management session.
+
+**Step 4b.** Two corrections to decision 5, both found by the step,
+and the more interesting one is a mistake this plan made rather than
+one the step made.
+
+The publish route decision 5 named does not exist. It said to follow
+`starts_refused` into a channel snapshot, but no snapshot publisher
+can see a concrete `MemoryClipboard` -- the main channel holds an
+`Arc<dyn ClipboardBackend>` -- and `ChannelSnapshots` has no
+clipboard member. The step routed the counter through the control
+socket's `stats`, which reads it off the clipboard directly, and
+that is the only published surface that can reach it. No renderer
+channel sees the refusal in the first place: whoever re-emits the
+guest's text makes it.
+
+That made the version question live, and decision 5 had it backwards.
+The plan said the change spends no `PROTOCOL_VERSION` bump because
+the view is serde-defaulted. The repository's own rule says the
+opposite: a minor bump is an additive change, and `#[serde(default)]`
+is what a minor version *requires*, not what excuses one. The `stats`
+result's `playback` object spent v1.6 and `starts_refused` spent v1.7,
+both the same shape of addition. Phase 3 correctly spent nothing
+because its counters went to the bug-report snapshot alone, and this
+plan carried that across to the control socket, where it does not
+hold. The phase therefore bumps `PROTOCOL_VERSION` to 1.9, the step's
+`clipboard` object is marked `(v1.9)` beside `playback`'s `(v1.6)`,
+and step 4d's row grew a sixth file to sweep the version through
+`docs/control-socket-protocol.md`.
+
+Two further judgement calls, both resolved in the management session.
+`handle_stats` now takes `&SessionHandles` rather than three field
+references; it needs three of them, so the struct beats a fourth
+parameter, and it was kept. And the step had dropped a socket-level
+test asserting a non-zero count, to stay inside the file's size
+baseline, leaving a mutant that returned `ClipboardStats::default()`
+able to survive step 4e. That trade was refused: a known coverage
+hole is worse than a larger file, and the ratchet hook's own message
+offers raising the baseline with a stated reason as the sanctioned
+path. The test is restored and
+`shakenfist-spice-renderer/tests/control_socket.rs`'s baseline goes
+from 2,646 to 2,681, which the pull request description justifies.
+It asserts the object reads zero before any refusal, so it is
+present rather than absent, and two afterwards, so it is measured
+rather than defaulted.
+
+`make test` 0 failed across 23 suites, reproduced in the management
+session; rdp lib 154, renderer lib 615, control socket 48. `make
+lint` and `pre-commit run --all-files` clean.
+
+One cost worth recording: the two cap tests allocate on the order of
+100 to 400 MiB each, because they test against the real constant
+rather than a convenient small one, and the RDP lib suite goes from
+roughly 5 seconds to between 11 and 18. Kept, because a bound tested
+at a stand-in number is not the bound the code ships, and the helper
+is separately tested at a small limit to prove the measurement
+happens after the CRLF conversion.
