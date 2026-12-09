@@ -941,6 +941,15 @@ status column in `index.md` to *Complete*.
   phase 4 owned the choice; phase 4 declined it as a client-
   lifecycle question with no third party on the far side, so it
   stays on the issue.
+* A cursor hot spot that falls outside its own shape. Phase 4
+  clamps the hot spot of a shape it scales, because scaling would
+  otherwise leave it pointing at a pixel that no longer exists, but a
+  shape small enough to pass through unscaled still carries whatever
+  hot spot the guest chose. Nothing sizes, indexes or allocates on it
+  -- it reaches the browser as a number in a JSON envelope and the
+  RDP path clamps it regardless -- so it is a rendering oddity rather
+  than a boundary bug, and phase 4 left it alone. The honest fix is
+  to clamp it into the shape on both paths.
 * Incidental gaps the inventory found that are out of this plan's
   scope and are candidates for issues: `STREAM_CLIP` is parsed and
   discarded, so a stream's clip is never applied at all; several
