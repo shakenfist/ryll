@@ -109,10 +109,47 @@ const RECENTLY_CLOSED_IDS: usize = MAX_CONCURRENT_CLIENTS;
 /// id or when the hold lapses.
 const CLOSED_ID_HOLD: Duration = Duration::from_secs(5);
 
+/// How long a mux client may go without a byte in either direction
+/// before the channel closes it.
+///
+/// The SPICE channel is to the SPICE server, not to the guest's
+/// `spice-webdavd`, so it survives that daemon's death and a guest
+/// reboot. A daemon that dies mid-request leaves its client in
+/// `clients` with hyper waiting for the rest of a body that will never
+/// arrive, the reader task waiting on the duplex and the writer task
+/// waiting on a queue nobody fills: none of the three teardown paths
+/// (the guest's own disconnect frame, a finished or refused response,
+/// the channel closing) can ever run. Each such client holds three
+/// tasks, two `DUPLEX_BUFFER_BYTES` buffers and -- the part an operator
+/// sees -- one of the `MAX_CONCURRENT_CLIENTS` slots, so after 64
+/// deaths the shared folder stops working until the session
+/// reconnects.
+///
+/// Five minutes rather than a tight bound. A stranded client is silent
+/// for ever, so the timeout only has to be finite; what it must not do
+/// is reap a live connection that is merely quiet, and the quiet case
+/// has no upper bound ryll knows -- `spice-webdavd` holds HTTP
+/// keep-alive connections open between requests, and a legitimate pause
+/// between a request's head and its body is the guest's to choose.
+/// Idleness is measured in both directions, so a slow transfer that is
+/// still moving bytes is never idle.
+const CLIENT_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// How often the channel looks for idle clients. The sweep is
+/// `CLIENT_IDLE_TIMEOUT`-grained, so the tick only has to be much
+/// shorter than that.
+const IDLE_SWEEP_INTERVAL: Duration = Duration::from_secs(15);
+
 /// Per-client state for a mux-multiplexed HTTP connection.
 struct MuxClient {
     /// Bytes of HTTP request data received so far.
     bytes_received: u64,
+    /// Session-relative time at which this client last carried a byte
+    /// in either direction, for [`CLIENT_IDLE_TIMEOUT`]. Set when the
+    /// client is created, since its initial request data is what
+    /// creates it. Taken from the traffic sink's clock, the same one
+    /// the closed-id window and every published timestamp use.
+    last_activity: Duration,
     /// Request data from the guest, on its way to the write half of
     /// the client end of the DuplexStream. The write half belongs to
     /// the writer task rather than to the channel task, for the reason
@@ -232,6 +269,14 @@ pub struct WebdavChannel {
     /// [`CLOSED_ID_HOLD`], as a field so that a test can shorten it
     /// and assert that the hold lapses rather than waiting for it.
     closed_id_hold: Duration,
+    /// [`CLIENT_IDLE_TIMEOUT`], a field for the same reason.
+    client_idle_timeout: Duration,
+    /// [`IDLE_SWEEP_INTERVAL`], a field so that a test can shorten it
+    /// and assert that the sweep is wired into the `select!` at all,
+    /// rather than only that it works when called by hand.
+    idle_sweep_interval: Duration,
+    /// Cumulative count of clients closed by the idle sweep.
+    mux_clients_reaped_idle: u64,
 
     // Response channel: per-client reader tasks send
     // response data here for muxing back to the guest.
@@ -297,6 +342,9 @@ impl WebdavChannel {
             clients: HashMap::new(),
             recently_closed: VecDeque::new(),
             closed_id_hold: CLOSED_ID_HOLD,
+            client_idle_timeout: CLIENT_IDLE_TIMEOUT,
+            idle_sweep_interval: IDLE_SWEEP_INTERVAL,
+            mux_clients_reaped_idle: 0,
             response_tx,
             response_rx,
             server: None,
@@ -342,6 +390,13 @@ impl WebdavChannel {
             })
             .await?;
         }
+
+        // `MissedTickBehavior::Delay` rather than the default burst:
+        // a sweep that is late because the channel task was busy has
+        // nothing to catch up on, and the clients it looks for have
+        // been idle for minutes.
+        let mut idle_sweep = tokio::time::interval(self.idle_sweep_interval);
+        idle_sweep.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
         loop {
             let webdav_rx = &mut self.webdav_rx;
@@ -398,6 +453,15 @@ impl WebdavChannel {
                 // WebDAV commands from the app
                 Some(cmd) = webdav_rx.recv() => {
                     self.handle_command(cmd).await?;
+                }
+
+                // Idle-client sweep. The only arm that fires without
+                // anything having happened, and the only thing that
+                // can free a client whose guest-side daemon died
+                // mid-request: see `CLIENT_IDLE_TIMEOUT`.
+                _ = idle_sweep.tick() => {
+                    let now = self.traffic.elapsed();
+                    self.reap_idle_clients(now).await?;
                 }
             }
         }
@@ -546,6 +610,7 @@ impl WebdavChannel {
 
     /// Dispatch a single demuxed mux frame.
     async fn handle_mux_frame(&mut self, frame: MuxFrame) -> Result<()> {
+        let now = self.traffic.elapsed();
         if frame.data.is_empty() {
             // Client disconnect. The guest acknowledging a close ryll
             // sent is what frees the id again: nothing more is in
@@ -567,6 +632,7 @@ impl WebdavChannel {
             // Existing client — hand the data to its writer task.
             // Never awaited; `spawn_client_writer` says why.
             client.bytes_received += frame.data.len() as u64;
+            client.last_activity = now;
             if let Err(e) = client.write_tx.try_send(frame.data) {
                 let full = matches!(e, mpsc::error::TrySendError::Full(_));
                 let reason = if full {
@@ -709,6 +775,7 @@ impl WebdavChannel {
 
             let client = MuxClient {
                 bytes_received: frame.data.len() as u64,
+                last_activity: now,
                 write_tx,
                 server_handle,
                 reader_handle,
@@ -754,6 +821,13 @@ impl WebdavChannel {
             self.close_client(resp.client_id).await?;
         } else {
             let n = resp.data.len() as u64;
+            // Before the send, which can take the channel task a
+            // while: the client is alive either way, and the sweep
+            // measures silence rather than throughput.
+            let now = self.traffic.elapsed();
+            if let Some(client) = self.clients.get_mut(&resp.client_id) {
+                client.last_activity = now;
+            }
             self.send_mux_frame(resp.client_id, &resp.data).await?;
             self.http_response_bytes_sent = self.http_response_bytes_sent.saturating_add(n);
             self.last_response_ts_secs = Some(self.traffic.elapsed().as_secs_f64());
@@ -943,6 +1017,47 @@ impl WebdavChannel {
         }
     }
 
+    /// The clients that have been silent for longer than
+    /// [`CLIENT_IDLE_TIMEOUT`], oldest first.
+    ///
+    /// Split from the closing so the decision can be tested without
+    /// driving the channel's socket, and so the borrow of `clients`
+    /// ends before `close_client` needs `&mut self`.
+    fn idle_clients(&self, now: Duration) -> Vec<i64> {
+        let mut idle: Vec<_> = self
+            .clients
+            .iter()
+            .filter(|(_, client)| {
+                now.saturating_sub(client.last_activity) >= self.client_idle_timeout
+            })
+            .map(|(id, client)| (client.last_activity, *id))
+            .collect();
+        idle.sort_unstable();
+        idle.into_iter().map(|(_, id)| id).collect()
+    }
+
+    /// Close every client that has gone quiet for longer than
+    /// [`CLIENT_IDLE_TIMEOUT`], freeing its tasks, its buffers and its
+    /// concurrent-client slot.
+    ///
+    /// Closed the same way a finished response is, so the guest is
+    /// told and the id is held for [`CLOSED_ID_HOLD`]: a daemon that
+    /// is in fact alive and merely silent then reconnects rather than
+    /// resuming a request ryll has stopped serving.
+    async fn reap_idle_clients(&mut self, now: Duration) -> Result<()> {
+        for client_id in self.idle_clients(now) {
+            warn_once!(
+                "webdav:mux:idle_timeout",
+                "webdav: closing client {}, idle for {:?}",
+                client_id,
+                self.client_idle_timeout
+            );
+            self.mux_clients_reaped_idle = self.mux_clients_reaped_idle.saturating_add(1);
+            self.close_client(client_id).await?;
+        }
+        Ok(())
+    }
+
     /// Release an id ryll had closed, so a later connection may use
     /// it.
     fn forget_closed(&mut self, client_id: i64) {
@@ -1055,6 +1170,7 @@ impl WebdavChannel {
             snap.decompressed_size_limit_exceeded_count =
                 self.decompressed_size_limit_exceeded_count;
             snap.mux_clients_dropped_backpressure = self.mux_clients_dropped_backpressure;
+            snap.mux_clients_reaped_idle = self.mux_clients_reaped_idle;
             snap.mux_frames_discarded_after_close = self.mux_frames_discarded_after_close;
         }
     }
@@ -1931,6 +2047,7 @@ mod client_writer_tests {
             client_id,
             MuxClient {
                 bytes_received: 0,
+                last_activity: Duration::ZERO,
                 write_tx,
                 server_handle: parked_task(&flags.server),
                 reader_handle: parked_task(&flags.reader),
@@ -1959,6 +2076,7 @@ mod client_writer_tests {
             client_id,
             MuxClient {
                 bytes_received: 0,
+                last_activity: Duration::ZERO,
                 write_tx,
                 server_handle: parked_task(&flags.server),
                 reader_handle: parked_task(&flags.reader),
@@ -2053,6 +2171,7 @@ mod client_writer_tests {
             7,
             MuxClient {
                 bytes_received: 0,
+                last_activity: Duration::ZERO,
                 write_tx,
                 server_handle: tokio::spawn(pending()),
                 reader_handle: tokio::spawn(pending()),
@@ -2189,6 +2308,167 @@ mod client_writer_tests {
             logging::warn_once_keys().contains(&"webdav:mux:client_dropped"),
             "a dropped client has to log once per session, not once per frame"
         );
+    }
+
+    /// A `spice-webdavd` that dies mid-request leaves a client no
+    /// teardown path can reach: the guest sends no disconnect frame,
+    /// no response finishes, and the SPICE channel is to the server
+    /// rather than to the daemon, so it does not close either. The
+    /// idle sweep is the only thing that can free it, and what it
+    /// frees that an operator sees is the concurrent-client slot.
+    #[tokio::test]
+    async fn an_idle_client_is_closed_and_its_slot_freed() {
+        let (mut channel, snapshot, _dir, mut peers) = channel_with_empty_share().await;
+        let flags = install_parked_client(&mut channel, 31);
+        channel.update_snapshot();
+        assert_eq!(
+            snapshot.lock().expect("snapshot lock").active_session_count,
+            1
+        );
+
+        // `install_parked_client` stamps the client at time zero, so
+        // the timeout itself is the first moment it is idle.
+        channel
+            .reap_idle_clients(channel.client_idle_timeout)
+            .await
+            .expect("the sweep closes the client");
+
+        assert!(
+            !channel.clients.contains_key(&31),
+            "an idle client has to leave the map, or it holds its slot for the life of the channel"
+        );
+        let (reaped, sessions) = {
+            let snap = snapshot.lock().expect("snapshot lock");
+            (snap.mux_clients_reaped_idle, snap.active_session_count)
+        };
+        assert_eq!(reaped, 1);
+        assert_eq!(sessions, 0, "the slot has to come back");
+        assert_tasks_aborted(&flags).await;
+        assert_eq!(
+            read_mux_close(&mut peers).await,
+            31,
+            "a daemon that is in fact alive has to be told, so it reconnects"
+        );
+        assert!(
+            channel.is_closed(31),
+            "the id is held, so the tail of a request cannot start a new client"
+        );
+        assert!(
+            logging::warn_once_keys().contains(&"webdav:mux:idle_timeout"),
+            "a sweep that closes clients has to say so once per session"
+        );
+    }
+
+    /// The boundary, and the reason the timeout is five minutes rather
+    /// than tight: a client that is merely quiet is a live HTTP
+    /// keep-alive connection, and closing it costs the guest a
+    /// reconnect.
+    #[tokio::test]
+    async fn a_client_inside_the_idle_window_is_left_alone() {
+        let (mut channel, snapshot, _dir, _peers) = channel_with_empty_share().await;
+        install_parked_client(&mut channel, 32);
+
+        channel
+            .reap_idle_clients(channel.client_idle_timeout - Duration::from_nanos(1))
+            .await
+            .expect("the sweep runs");
+
+        assert!(
+            channel.clients.contains_key(&32),
+            "a nanosecond inside the window still leaves the client alone"
+        );
+        assert_eq!(
+            snapshot
+                .lock()
+                .expect("snapshot lock")
+                .mux_clients_reaped_idle,
+            0
+        );
+    }
+
+    /// Idleness is silence in both directions, so a transfer that is
+    /// still moving bytes is never swept however long it runs.
+    #[tokio::test]
+    async fn traffic_in_either_direction_resets_the_idle_clock() {
+        let (mut channel, _snapshot, _dir, _peers) = channel_with_empty_share().await;
+        install_parked_client(&mut channel, 33);
+        let timeout = channel.client_idle_timeout;
+        assert_eq!(
+            channel.idle_clients(timeout),
+            vec![33],
+            "the client starts out idle as of the timeout"
+        );
+
+        // Inbound: a frame of request data from the guest.
+        channel
+            .handle_vmc_data(&mux::encode_mux_frame(33, b"PUT /x HTTP/1.1\r\n"))
+            .await
+            .expect("the queue has room");
+        let after_request = channel.clients[&33].last_activity;
+        assert!(
+            channel.idle_clients(timeout).is_empty(),
+            "request data has to count as activity"
+        );
+
+        // Outbound: a chunk of response data on its way to the guest.
+        channel
+            .clients
+            .get_mut(&33)
+            .expect("the client")
+            .last_activity = Duration::ZERO;
+        channel
+            .handle_response(MuxResponse {
+                client_id: 33,
+                data: b"HTTP/1.1 200 OK\r\n".to_vec(),
+            })
+            .await
+            .expect("the frame reaches the guest");
+        assert!(
+            channel.idle_clients(timeout).is_empty(),
+            "response data has to count as activity too"
+        );
+        assert!(
+            after_request > Duration::ZERO,
+            "the clock has to move off its initial value"
+        );
+    }
+
+    /// The sweep has to be wired into the channel's own `select!`:
+    /// nothing else ticks, so a sweep that only works when a test
+    /// calls it would leave the clients stranded in production.
+    #[tokio::test]
+    async fn the_select_loop_sweeps_without_being_asked() {
+        let (mut channel, snapshot, _dir, _peers) = channel_with_empty_share().await;
+        install_parked_client(&mut channel, 34);
+        channel.client_idle_timeout = Duration::ZERO;
+        channel.idle_sweep_interval = Duration::from_millis(5);
+
+        // The loop never returns on its own here -- the peer sends
+        // nothing and nothing stops it -- so it races a watcher under
+        // a timeout, and the assertion is on what the sweep
+        // published. Boxed for the reason `run` boxes it: the future
+        // is large enough to overflow a test thread's stack.
+        let swept = tokio::time::timeout(TEST_TIMEOUT, async {
+            tokio::select! {
+                _ = Box::pin(channel.run_loop()) => false,
+                _ = async {
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        if snapshot
+                            .lock()
+                            .expect("snapshot lock")
+                            .mux_clients_reaped_idle
+                            > 0
+                        {
+                            break;
+                        }
+                    }
+                } => true,
+            }
+        })
+        .await
+        .expect("the sweep has to fire from the select! loop");
+        assert!(swept, "the run loop ended instead of sweeping");
     }
 
     /// Frames the guest had already sent when the close went out must

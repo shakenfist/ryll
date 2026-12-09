@@ -636,6 +636,7 @@ fn test_webdav_snapshot_serialises() {
         last_response_ts_secs: Some(0.9),
         decompressed_size_limit_exceeded_count: 1,
         mux_clients_dropped_backpressure: 2,
+        mux_clients_reaped_idle: 4,
         mux_frames_discarded_after_close: 3,
         ..Default::default()
     };
@@ -661,6 +662,7 @@ fn test_webdav_snapshot_serialises() {
     assert_eq!(v["last_response_ts_secs"], json!(0.9));
     assert_eq!(v["decompressed_size_limit_exceeded_count"], json!(1));
     assert_eq!(v["mux_clients_dropped_backpressure"], json!(2));
+    assert_eq!(v["mux_clients_reaped_idle"], json!(4));
     assert_eq!(v["mux_frames_discarded_after_close"], json!(3));
 }
 

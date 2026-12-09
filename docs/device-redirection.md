@@ -498,6 +498,21 @@ the [plan that built it](https://github.com/shakenfist/ryll/blob/8634fe4e378c7b2
 - **The kerbside proxy** needed changes to pass the port and WebDAV
   channels through; those live in the kerbside repository (its issue 570,
   closed).
+- **A client that goes silent for five minutes is closed.** The SPICE
+  channel is to the SPICE server rather than to the guest's
+  `spice-webdavd`, so it outlives that daemon and a guest reboot. A
+  daemon that dies mid-request therefore leaves a client that none of
+  the ordinary teardown paths can reach -- no disconnect frame from the
+  guest, no response to finish, no channel close -- holding three tasks
+  and one of the 64 concurrent-client slots for the life of the
+  channel; after 64 such deaths the shared folder stops working until
+  the session reconnects. A sweep every fifteen seconds closes clients
+  that have carried no bytes in either direction for five minutes and
+  counts them in `mux_clients_reaped_idle`. The timeout is generous
+  because a stranded client is silent for ever, where a live keep-alive
+  connection may legitimately be quiet; a transfer that is still moving
+  bytes is never idle, and a connection closed in error costs the guest
+  one reconnect.
 - **Nothing ryll sends on this channel is compressed.** It decompresses
   `SPICEVMC_COMPRESSED_DATA` from the server but never sends it; see
   design decision 11 for why send-side LZ4 was dropped rather than
