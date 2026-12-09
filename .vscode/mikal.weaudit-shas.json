@@ -357,6 +357,10 @@
       "sha": "ed18e13bae620b5e684caf735f361982d52b32fb",
       "date": "2026-08-02"
     },
+    "shakenfist-spice-compression/Cargo.toml": {
+      "sha": "a3905835a4c683595547ea519746916abb51250a",
+      "date": "2026-12-10"
+    },
     "shakenfist-spice-compression/README.md": {
       "sha": "d8d5c0587fadb87c80855a954b82288a327a4799",
       "date": "2026-11-04"
@@ -364,6 +368,10 @@
     "shakenfist-spice-compression/examples/glz_references.rs": {
       "sha": "1ab3cf0aab2be244054a90c20328004b2abfa84b",
       "date": "2026-11-22"
+    },
+    "shakenfist-spice-compression/src/byte_bounded_lru.rs": {
+      "sha": "cf2fad819cfabf6fcf2fa5295b5b704d435b3f98",
+      "date": "2026-12-10"
     },
     "shakenfist-spice-compression/src/dimensions.rs": {
       "sha": "85174bc3b055bd36c1cc74aebed1cba3b16db6a6",
@@ -376,6 +384,18 @@
     "shakenfist-spice-compression/src/encode/mod.rs": {
       "sha": "47fc1b1ac662abb43059dce97cc7d8d22f16a3ad",
       "date": "2026-11-04"
+    },
+    "shakenfist-spice-compression/src/glz.rs": {
+      "sha": "e4237e7c8e2228a07b012f3e96b83d71aa2c01c9",
+      "date": "2026-12-10"
+    },
+    "shakenfist-spice-compression/src/jpeg.rs": {
+      "sha": "33b78a2078a84f3eb616f7934f61ffe1de41d5b0",
+      "date": "2026-12-10"
+    },
+    "shakenfist-spice-compression/src/lib.rs": {
+      "sha": "be84c3392e20c7a0cddc812c2b854c2e95cf8a06",
+      "date": "2026-12-10"
     },
     "shakenfist-spice-compression/src/limits.rs": {
       "sha": "511bad0854b2df5f385083b391724790adccc406",
@@ -397,9 +417,17 @@
       "sha": "52415d0ef1518ad5ad6ff2a8683f3d5dba25e42c",
       "date": "2026-11-04"
     },
+    "shakenfist-spice-compression/src/video.rs": {
+      "sha": "9f555281415357cb9a3171f9d669e6c038ba7fbf",
+      "date": "2026-12-10"
+    },
     "shakenfist-spice-compression/tests/fixtures/lz4/README.md": {
       "sha": "a696aee867f1ceea7470b99c60e8a638df960279",
       "date": "2026-11-04"
+    },
+    "shakenfist-spice-compression/tests/glz_shared_source.rs": {
+      "sha": "f2d1e4f85a1f732f6c768cc2c12c4b1b9d3800ff",
+      "date": "2026-12-10"
     },
     "shakenfist-spice-protocol/README.md": {
       "sha": "67aba90edcf0f5cf08fee8eb44a3c51316e604e7",
