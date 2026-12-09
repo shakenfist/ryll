@@ -213,7 +213,7 @@ rather than waiting for a reviewer.
 |-------|------|--------|--------|
 | 1. Audio geometry and notify text | This file, steps below | Complete | f452676 |
 | 2. Inventory | PLAN-untrusted-value-sweep-phase-02-inventory.md | Complete | 74e1682 |
-| 3. Close the gaps | PLAN-untrusted-value-sweep-phase-03-close-the-gaps.md | In progress | |
+| 3. Close the gaps | PLAN-untrusted-value-sweep-phase-03-close-the-gaps.md | Complete | 320fd49 |
 | 4. Gateway validation | - | Not started | |
 | 5. Regression guards | - | Not started | |
 | 6. Push audit | - | Not started | |
@@ -899,13 +899,22 @@ status column in `index.md` to *Complete*.
   which is not S16 gets noise rendered rather than a refusal. Not
   a boundary bug; the honest fix is to refuse a `MODE`/`format`
   combination ryll cannot play.
+* Surfacing a refused `CHANNELS_LIST` as something other than a
+  connection timeout. Phase 3's review round 2 declined this as
+  item 9, with reasoning, because it changes how the main channel
+  reports an outcome to the session and wants its own commit and
+  test. The refusal itself is correct; this is the diagnostic half.
+* Issue #866's webdav idle-client slots. Phase 3 recorded that
+  phase 4 owned the choice; phase 4 declined it as a client-
+  lifecycle question with no third party on the far side, so it
+  stays on the issue.
 * Incidental gaps the inventory found that are out of this plan's
   scope and are candidates for issues: `STREAM_CLIP` is parsed and
   discarded, so a stream's clip is never applied at all; several
   `STREAM_CREATE` and `STREAM_DATA_SIZED` fields are parsed and
-  never read; `CURSOR_INIT`'s trail fields likewise; and usbredir
-  does not count its LZ4 size refusal in a snapshot counter where
-  webdav does.
+  never read; `CURSOR_INIT`'s trail fields likewise. The usbredir
+  LZ4 counter gap this bullet also used to list was closed by
+  phase 3 (`9778a5e`).
 
 ### Bugs fixed during this work
 
