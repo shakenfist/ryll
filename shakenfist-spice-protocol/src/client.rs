@@ -12,13 +12,14 @@ use tokio_rustls::rustls::client::WebPkiServerVerifier;
 use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use tokio_rustls::rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
+    CertificateError, ClientConfig, DigitallySignedStruct, Error, OtherError, RootCertStore,
+    SignatureScheme,
 };
 use tokio_rustls::TlsConnector;
 use tracing::{debug, info, warn};
 
 use crate::constants::capabilities;
-use crate::host_subject::{parse_host_subject, ExpectedSubject};
+use crate::host_subject::{parse_host_subject, ExpectedSubject, PinnedSubjectRejected};
 use crate::link::{
     check_advertised_caps, default_channel_caps, perform_auth, perform_link_with_caps, LinkRefusal,
     SpiceLinkReply, SpiceStream,
@@ -112,7 +113,17 @@ impl SpiceCaVerifier {
             }
             Err(e) => {
                 warn!("TLS: rejecting certificate: pinned host_subject {expected}: {e}");
-                Err(Error::InvalidCertificate(CertificateError::NotValidForName))
+                // `Other` carrying the reason, not `NotValidForName`:
+                // that variant is what an ordinary hostname mismatch
+                // gives, so a caller could not tell a pin refusal from
+                // one, and the reason reached the log alone (#684).
+                // It costs a different TLS alert -- certificate_unknown
+                // rather than bad_certificate -- which is the alert RFC
+                // 5246 defines for "some other unspecified issue arose
+                // in processing the certificate".
+                Err(Error::InvalidCertificate(CertificateError::Other(
+                    OtherError(Arc::new(PinnedSubjectRejected::new(e))),
+                )))
             }
         }
     }
@@ -880,11 +891,33 @@ mod tests {
         )
         .unwrap();
 
-        let result = verify(&verifier, &leaf, "localhost");
-        assert!(matches!(
-            result,
-            Err(Error::InvalidCertificate(CertificateError::NotValidForName))
-        ));
+        let err = verify(&verifier, &leaf, "localhost").expect_err("the pin should refuse this");
+        // The refusal says a pinned subject refused it, and names both
+        // subjects, rather than rendering as the bare `NotValidForName`
+        // an ordinary hostname mismatch gives (#684).
+        let rejection = pinned_subject_rejection(&err)
+            .unwrap_or_else(|| panic!("expected a pinned-subject rejection, got {err:?}"));
+        assert!(
+            matches!(
+                rejection.error(),
+                crate::host_subject::HostSubjectError::Mismatch { expected, .. } if expected == "CN=hv1"
+            ),
+            "expected a mismatch naming the pinned subject, got {rejection}"
+        );
+        let shown = err.to_string();
+        assert!(shown.contains("host_subject"), "unhelpful error {shown:?}");
+        assert!(shown.contains("CN=hv1"), "unhelpful error {shown:?}");
+    }
+
+    /// The pinned-subject rejection inside a rustls error, if that is
+    /// what refused the certificate.
+    fn pinned_subject_rejection(err: &Error) -> Option<&PinnedSubjectRejected> {
+        match err {
+            Error::InvalidCertificate(CertificateError::Other(other)) => {
+                other.0.downcast_ref::<PinnedSubjectRejected>()
+            }
+            _ => None,
+        }
     }
 
     #[test]
@@ -1605,13 +1638,23 @@ mod tests {
         let rustls_err = err
             .downcast_ref::<std::io::Error>()
             .and_then(|e| e.get_ref())
-            .and_then(|e| e.downcast_ref::<Error>());
+            .and_then(|e| e.downcast_ref::<Error>())
+            .unwrap_or_else(|| panic!("expected a rustls error, got {err:?}"));
+        // What a caller sees -- kerbside's audit event keeps this whole
+        // chain -- names the pin and both subjects, so the refusal can
+        // be attributed without pairing it with a log line (#684).
         assert!(
-            matches!(
-                rustls_err,
-                Some(Error::InvalidCertificate(CertificateError::NotValidForName))
-            ),
-            "expected a certificate rejection, got {err:?}"
+            pinned_subject_rejection(rustls_err).is_some(),
+            "expected a pinned-subject rejection, got {err:?}"
+        );
+        // `{:#}`, because that is how ryll renders a connection
+        // failure for the user (`app/connection.rs`) and how the
+        // session logs one; `to_string()` alone shows only the
+        // outermost context.
+        let shown = format!("{err:#}");
+        assert!(
+            shown.contains("host_subject") && shown.contains("CN=hv1"),
+            "unhelpful error {shown:?}"
         );
 
         assert_connect_target(&proxy.await.unwrap());

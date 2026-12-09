@@ -141,6 +141,36 @@ set `spice_server_cert_subject` so the subject is published in the
 .vv file. A pinned connection does not warn, and fails if the
 certificate's subject does not match.
 
+### "pinned host_subject: certificate subject does not match"
+
+**Symptom:**
+```
+Error: TLS handshake with <host>:<port>: invalid peer certificate:
+Other(OtherError(pinned host_subject: certificate subject does not match
+expected "CN=hv1": attribute 0 (CN) value "hv2" does not match))
+```
+
+**Cause:** The `host-subject` pinned in the .vv file is not the subject
+of the certificate the server presented. Either the .vv file is stale --
+the server's certificate has been reissued with a different subject since
+it was written -- or the connection reached a different server than the
+one the file names.
+
+The whole chain matters here: `invalid peer certificate` alone is also
+what an untrusted issuer or an expired certificate gives, and the
+`pinned host_subject` part is what says a pin refused this one. Ryll
+prints the chain; a consumer of the `shakenfist-spice-protocol` crate
+that renders only the outermost error will show the first line only.
+
+**Solution:** Fetch a fresh .vv file, or correct `host-subject` to the
+certificate's full subject (see
+[Configuration](configuration.md#supported-fields)). To see the subject
+a server presents:
+```bash
+openssl s_client -connect <host>:<tls-port> </dev/null 2>/dev/null \
+    | openssl x509 -noout -subject
+```
+
 ### Session drops when pasting large text into the guest
 
 **Symptom:** Every channel disconnects at once, without a TLS

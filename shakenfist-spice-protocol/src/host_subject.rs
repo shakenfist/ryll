@@ -85,6 +85,61 @@ pub enum HostSubjectError {
     },
 }
 
+/// A pinned-subject refusal, in the shape a rustls error can carry.
+///
+/// The TLS verifier returns
+/// `rustls::CertificateError::Other(OtherError(Arc::new(..)))` holding
+/// one of these when a pinned `host_subject` does not match, so that
+/// the reason travels with the error instead of only reaching the log.
+/// Before this type existed, every caller saw `invalid peer
+/// certificate: NotValidForName` -- indistinguishable from an ordinary
+/// hostname mismatch -- and had to pair the error with a log line to
+/// learn that a pin was involved (#684).
+///
+/// A consumer that wants the reason typed rather than rendered can
+/// downcast the `OtherError`'s inner `dyn Error` to this type and ask
+/// it for its [`HostSubjectError`].
+///
+/// `Debug` is written out rather than derived, and renders the same
+/// text as `Display`. rustls's `CertificateError` has no `Display` arm
+/// for `Other` and falls back to formatting the variant with `{:?}`,
+/// so a derived `Debug` would reach the user as
+/// `Other(OtherError(Mismatch { expected: "CN=hv1", reason: ... }))`.
+#[derive(PartialEq, Eq)]
+pub struct PinnedSubjectRejected(HostSubjectError);
+
+impl PinnedSubjectRejected {
+    /// Wrap the error from [`ExpectedSubject::matches_cert_der`].
+    #[must_use]
+    pub fn new(error: HostSubjectError) -> Self {
+        Self(error)
+    }
+
+    /// Why the pinned subject refused this certificate.
+    #[must_use]
+    pub fn error(&self) -> &HostSubjectError {
+        &self.0
+    }
+}
+
+impl fmt::Display for PinnedSubjectRejected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "pinned host_subject: {}", self.0)
+    }
+}
+
+impl fmt::Debug for PinnedSubjectRejected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{self}")
+    }
+}
+
+impl std::error::Error for PinnedSubjectRejected {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&self.0)
+    }
+}
+
 /// The subject attributes an expected-subject string may name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SubjectAttr {
@@ -328,6 +383,27 @@ pub fn parse_host_subject(subject: &str) -> Result<ExpectedSubject, HostSubjectE
 
 #[cfg(test)]
 mod tests {
+
+    /// What a pinned-subject refusal reads as. rustls formats
+    /// `CertificateError::Other` with `{:?}`, so this is the text a
+    /// user and kerbside's audit event actually see, and it has to
+    /// name the pin and the expected subject (#684).
+    #[test]
+    fn pinned_subject_rejection_reads_as_prose() {
+        let rejected = PinnedSubjectRejected::new(HostSubjectError::Mismatch {
+            expected: "CN=hv1".into(),
+            reason: "CN: expected \"hv1\", certificate has \"hv2\"".into(),
+        });
+        assert_eq!(
+            format!("{rejected}"),
+            "pinned host_subject: certificate subject does not match expected \"CN=hv1\": \
+             CN: expected \"hv1\", certificate has \"hv2\""
+        );
+        // Debug is the same text, not the derived form: that is what
+        // rustls prints.
+        assert_eq!(format!("{rejected:?}"), format!("{rejected}"));
+        assert!(std::error::Error::source(&rejected).is_some());
+    }
     use super::*;
 
     use rcgen::string::BmpString;
