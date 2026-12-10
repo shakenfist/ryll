@@ -607,6 +607,13 @@ jobs:
       - name: Test the nightly fuzz target list
         run: ./tools/test-fuzz-targets.sh
 
+      # And the retry in front of every external base-image pull, which
+      # every job in this tier that runs a make target depends on. A
+      # retry that does not retry reads as the single-attempt build it
+      # replaced, and only shows up as another ejected pull request.
+      - name: Test the base image pull retry
+        run: ./tools/test-docker-pull-retry.sh
+
   bidi-check:
     name: bidi and zero-width
     runs-on: [self-hosted, vm, debian-13, s]

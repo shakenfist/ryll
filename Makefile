@@ -243,8 +243,19 @@ help:
 	@echo "  make test-qemu-desktop      - Start an XFCE desktop guest (vdagent, audio, cursor)"
 	@echo "  make test-qemu-stop         - Stop the test QEMU instance"
 
-# Build the devcontainer image
+# Build the devcontainer image.
+#
+# The base image is pulled through tools/docker-pull-retry.sh rather
+# than by `docker build` itself. Every sfcbr runner is ephemeral, so it
+# re-pulls the base from an external registry on every job that touches
+# a make target, and one corrupt layer blob used to be a hard job
+# failure: `failed to register layer: archive/tar: invalid tar header`
+# in Step 1/11, which ejected a lockfile-only pull request from the
+# merge queue (#364). The wrapper skips an image the local store
+# already has, so a warm machine builds exactly as it did before and
+# still needs no network.
 devcontainer:
+	tools/docker-pull-retry.sh $(DEVCONTAINER_DIR)/Dockerfile
 	docker build -t $(RYLL_IMAGE) $(DEVCONTAINER_DIR)
 
 # Refuse a symlinked cargo cache, for the same reason target-dir
@@ -537,8 +548,12 @@ web-smoke-tls: release
 		tools/web-smoke.sh --tls target/release/ryll
 
 # The RDP smoke lane's image: Debian with QEMU, OVMF, Xvfb, FreeRDP,
-# xdotool and xwd. The build context is its directory alone.
+# xdotool and xwd. The build context is its directory alone. Its base
+# is pulled with the same retry as the devcontainer's, and for the same
+# reason: rdp-smoke.yml runs on an ephemeral runner with a cold image
+# store, so this is an external pull on every run of that lane.
 rdp-smoke-image:
+	tools/docker-pull-retry.sh tools/rdp-smoke/Dockerfile
 	docker build -t $(RDP_SMOKE_IMAGE) tools/rdp-smoke
 
 # Run the RDP smoke lane: tools/rdp-smoke.py, in the image above, drives

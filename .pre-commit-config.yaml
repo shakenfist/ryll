@@ -111,6 +111,19 @@ repos:
         pass_filenames: false
         files: ^(tools/(test-)?fuzz-targets|shakenfist-spice-protocol/fuzz/Cargo\.toml)
 
+      # The retry in front of every external base-image pull. Its two
+      # failure modes are both quiet: not retrying looks exactly like
+      # the bare `docker build` it replaced, and pulling an image the
+      # store already has makes every make target need a registry. The
+      # test asserts both against a stub docker -- no daemon, no
+      # network.
+      - id: docker-pull-retry-test
+        name: base image pull retry smoke test
+        entry: ./tools/test-docker-pull-retry.sh
+        language: script
+        pass_filenames: false
+        files: ^(tools/(test-)?docker-pull-retry\.sh|\.devcontainer/Dockerfile|tools/rdp-smoke/Dockerfile|Makefile)$
+
       # And the Proxmox lane's driver. Its negative checks pass when ryll
       # fails to connect, so a driver bug tends to read as a green lane,
       # and the lane itself books a nested Proxmox node to run. A fake

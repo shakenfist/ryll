@@ -39,7 +39,7 @@ enqueue` status check:
 | `cargo audit` | self-hosted `s` | RustSec advisory check with the `cargo audit` CLI: fails on a vulnerability, prints unmaintained and unsound warnings without failing. It does not use `rustsec/audit-check`, whose check-run update fails intermittently ([rustsec/audit-check#56](https://github.com/rustsec/audit-check/issues/56)) |
 | `cargo deny` | self-hosted `s` | Licence, ban, and advisory policy (`deny.toml`); `make deny` runs the same policy locally |
 | `gitleaks` | self-hosted `s` | Secret scanning over full history |
-| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, `pre-commit run actionlint`, `tools/check-fork-guards.py` and `tools/check-ci-gates.py` (see ["The three gates"](#the-three-gates)), then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh`, `tools/test-fuzz-targets.sh`, `tools/test-check-fork-guards.sh` and `tools/test-check-ci-gates.py` |
+| `shellcheck` | self-hosted `s` | `tools/run-shellcheck.sh`, `pre-commit run actionlint`, `tools/check-fork-guards.py` and `tools/check-ci-gates.py` (see ["The three gates"](#the-three-gates)), then `tools/audit/test-audit-range.sh`, `tools/test-report-fuzz-failure.sh`, `tools/test-report-fuzz-run.sh`, `tools/test-fuzz-targets.sh`, `tools/test-check-fork-guards.sh`, `tools/test-check-ci-gates.py` and `tools/test-docker-pull-retry.sh` |
 | `bidi and zero-width` | self-hosted `s` | `tools/check-bidi.sh` |
 | `source size ratchet` | self-hosted `s` | `tools/source-size-ratchet.py`, which fails when a source file over 1,500 lines grows past its entry in `tools/source-size-baseline`, or when a new file crosses that line with no entry |
 | `offline mount contract` | self-hosted `s`, docker | `tools/check-offline-mount.sh`, which starts a container with `DOCKER_RUN_OFFLINE`'s own mount flags and fails unless `.git/`, the in-checkout cargo cache, the cache cargo reads and a source file are all refused, `target/` is writable, and `make target-dir` still refuses a symlinked `target` (see ["Build network isolation"](#build-network-isolation)) |
@@ -1308,6 +1308,40 @@ Windows, or aarch64 Linux hardware, which is also why those jobs
 use GitHub-hosted runners and carry `audit-ok:
 github-hosted-runner` markers for the workflow-standards
 consistency audit.
+
+### The base image pull is retried
+
+Every `vm` runner is ephemeral, so it starts with an empty Docker
+image store and pulls the devcontainer's base,
+`mcr.microsoft.com/devcontainers/base:debian`, from an external
+registry on every job that touches a `make` target. That is most of
+the smoke tier. There is no registry mirror in front of it, so a
+layer blob that arrives truncated is a failure of the external
+registry that reads as a failure of the change under test: `failed to
+register layer: Error processing tar file: archive/tar: invalid tar
+header`, in the build's first step, twenty-five seconds into the job,
+with every later step skipped. One such pull ejected a lockfile-only
+pull request from the merge queue
+([#364](https://github.com/shakenfist/ryll/issues/364)).
+
+`make devcontainer` and `make rdp-smoke-image` therefore pull their
+base images through `tools/docker-pull-retry.sh` before building,
+which retries a failed pull three times with a widening gap. Two
+things it deliberately does not do:
+
+- it does not pull an image the local store already has, so a warm
+  machine builds exactly as it did before and still needs no network
+  — `docker build` does not refresh a tag it already holds either,
+  without `--pull`;
+- it does not retry the build, only the pull. A `docker build` that
+  fails for a reason in the tree should fail once and say so.
+
+It is covered by `tools/test-docker-pull-retry.sh`, which drives it
+against a stub `docker`, and that test runs in the `shellcheck` job.
+A digest pin and a pull-through mirror are the other two answers to
+this, and neither is here: a digest pin makes the pull reproducible
+without making it succeed, and a mirror is fleet infrastructure
+rather than a change to this repository.
 
 ## Workflow inventory
 

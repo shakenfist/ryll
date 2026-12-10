@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# test-docker-pull-retry.sh — smoke test for tools/docker-pull-retry.sh.
+#
+# The retry's failure modes are both quiet. One is not retrying at all,
+# which looks exactly like the single-attempt `docker build` it
+# replaced and only shows up as another ejected pull request. The other
+# is pulling when it should not: an unconditional `docker pull` turns
+# every `make` target into one that needs a registry, so a warm machine
+# with no network stops building and the reason is a layer the build
+# never needed to fetch.
+#
+# Both are asserted here, against a stub `docker` on PATH that counts
+# its calls: no network, no daemon, no image. Runs in under a second,
+# because DOCKER_PULL_SLEEP drops the backoff to nothing.
+#
+# Usage: tools/test-docker-pull-retry.sh
+# Exit code: 0 all assertions held, 1 otherwise.
+
+set -u
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PULLER="$SCRIPT_DIR/docker-pull-retry.sh"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+# Exported, because the stub docker below reads its behaviour from
+# files in here and runs as a separate process.
+export WORK
+
+FAILURES=0
+red() { printf '\033[31m%s\033[0m\n' "$*"; }
+green() { printf '\033[32m%s\033[0m\n' "$*"; }
+
+OUT=""
+STATUS=0
+
+# A stub docker whose behaviour is read from files in $WORK, so each
+# case sets up the daemon it wants without a daemon.
+#
+#   $WORK/in-store      newline-separated references `image inspect` finds
+#   $WORK/pull-failures how many `pull` calls fail before one succeeds
+#   $WORK/pull-log      every reference `pull` was called with, appended
+write_stub_docker() {
+    mkdir -p "$WORK/bin"
+    cat > "$WORK/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+set -u
+verb="$1"
+shift
+case "$verb" in
+    image)
+        # `image inspect -- <ref>`
+        shift 2
+        grep -qxF "$1" "$WORK/in-store" 2>/dev/null
+        exit $?
+        ;;
+    pull)
+        shift            # --
+        echo "$1" >> "$WORK/pull-log"
+        left="$(cat "$WORK/pull-failures" 2>/dev/null || echo 0)"
+        if [ "$left" -gt 0 ]; then
+            echo "$((left - 1))" > "$WORK/pull-failures"
+            echo "failed to register layer: archive/tar: invalid tar header" >&2
+            exit 1
+        fi
+        echo "Status: Downloaded newer image for $1"
+        exit 0
+        ;;
+    *)
+        echo "stub docker: unexpected verb $verb" >&2
+        exit 99
+        ;;
+esac
+STUB
+    chmod +x "$WORK/bin/docker"
+}
+
+reset_stub() {
+    : > "$WORK/in-store"
+    : > "$WORK/pull-log"
+    echo "${1:-0}" > "$WORK/pull-failures"
+}
+
+run_puller() {
+    OUT="$(PATH="$WORK/bin:$PATH" DOCKER_PULL_SLEEP=0 \
+        DOCKER_PULL_ATTEMPTS="${ATTEMPTS:-3}" "$PULLER" "$@" 2>&1)"
+    STATUS=$?
+}
+
+assert_status() {
+    local want="$1" what="$2"
+    if [ "$STATUS" -eq "$want" ]; then
+        green "ok: $what (exit $want)"
+    else
+        red "FAIL: $what: expected exit $want, got $STATUS"
+        printf '%s\n' "$OUT"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
+assert_pulls() {
+    local want="$1" what="$2" got
+    got="$(wc -l < "$WORK/pull-log" | tr -d ' ')"
+    if [ "$got" = "$want" ]; then
+        green "ok: $what ($want pull(s))"
+    else
+        red "FAIL: $what: expected $want pull(s), got $got"
+        printf '%s\n' "$OUT"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
+assert_pulled() {
+    local want="$1" what="$2"
+    if grep -qxF "$want" "$WORK/pull-log"; then
+        green "ok: $what"
+    else
+        red "FAIL: $what: $want was never pulled"
+        printf '%s\n' "$OUT"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
+assert_contains() {
+    local want="$1" what="$2"
+    if printf '%s' "$OUT" | grep -qF -- "$want"; then
+        green "ok: $what"
+    else
+        red "FAIL: $what: output does not mention '$want'"
+        printf '%s\n' "$OUT"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
+write_stub_docker
+
+echo '── A pull that fails in transit is retried ──────────────'
+# The #364 signature: the first attempt dies on a corrupt layer and the
+# second succeeds. One attempt is what the bare `docker build` had.
+cat > "$WORK/one.Dockerfile" <<'EOF'
+FROM mcr.microsoft.com/devcontainers/base:debian
+RUN true
+EOF
+reset_stub 1
+run_puller "$WORK/one.Dockerfile"
+assert_status 0 'a pull that fails once then succeeds'
+assert_pulls 2 'the failed pull is tried again'
+
+echo
+echo '── A pull that always fails gives up, bounded ───────────'
+reset_stub 99
+ATTEMPTS=3 run_puller "$WORK/one.Dockerfile"
+assert_status 1 'a pull that never succeeds'
+assert_pulls 3 'it stops at DOCKER_PULL_ATTEMPTS'
+assert_contains 'giving up' 'it says it gave up'
+
+echo
+echo '── An image already in the store is not pulled ──────────'
+# Without this the wrapper would make every make target need a
+# registry, and an offline machine that builds today would stop.
+reset_stub 0
+echo 'mcr.microsoft.com/devcontainers/base:debian' > "$WORK/in-store"
+run_puller "$WORK/one.Dockerfile"
+assert_status 0 'an image already in the local store'
+assert_pulls 0 'no pull is attempted for it'
+assert_contains 'already in the local store' 'it says why it did not pull'
+
+echo
+echo '── The syntax frontend is pulled too ────────────────────'
+# BuildKit fetches it from a registry, and on a cold store it is the
+# first external pull of the build.
+cat > "$WORK/syntax.Dockerfile" <<'EOF'
+# syntax=docker/dockerfile:1
+# The release here must match something else.
+FROM mcr.microsoft.com/devcontainers/base:debian
+EOF
+reset_stub 0
+run_puller "$WORK/syntax.Dockerfile"
+assert_status 0 'a Dockerfile with a syntax directive'
+assert_pulls 2 'both images are pulled'
+assert_pulled 'docker/dockerfile:1' 'the frontend image'
+assert_pulled 'mcr.microsoft.com/devcontainers/base:debian' 'the base image'
+
+echo
+echo '── FROM flags and an AS alias are not part of the ref ───'
+# And `FROM builder` names the stage above it, not an image: pulling
+# that would fail, and would take the build with it.
+cat > "$WORK/flags.Dockerfile" <<'EOF'
+FROM --platform=linux/amd64 docker.io/library/debian:trixie AS builder
+RUN true
+FROM builder
+EOF
+reset_stub 0
+run_puller "$WORK/flags.Dockerfile"
+assert_status 0 'a multi-stage Dockerfile'
+assert_pulls 1 'only the one real image is pulled'
+assert_pulled 'docker.io/library/debian:trixie' 'the reference without its flag or alias'
+
+echo
+echo '── A templated reference is skipped, not guessed ────────'
+# .devcontainer/wheel/Dockerfile holds one. Expanding it here would
+# mean knowing the caller's build arguments.
+cat > "$WORK/arg.Dockerfile" <<'EOF'
+ARG ARCH=x86_64
+FROM quay.io/pypa/manylinux_2_28_${ARCH}
+EOF
+reset_stub 0
+run_puller "$WORK/arg.Dockerfile"
+assert_status 0 'a FROM holding a build argument'
+assert_pulls 0 'it is not pulled'
+assert_contains 'holds a build argument' 'it says it skipped one'
+
+echo
+echo '── A file with no FROM is an error, not a pass ──────────'
+# The parse failing silently would retire the retry without saying so.
+printf 'RUN true\n' > "$WORK/empty.Dockerfile"
+reset_stub 0
+run_puller "$WORK/empty.Dockerfile"
+assert_status 1 'a file the parse read no FROM from'
+assert_contains 'read no FROM line' 'it says the parse found nothing'
+
+echo
+echo '── A missing file is an error ───────────────────────────'
+reset_stub 0
+run_puller "$WORK/not-here.Dockerfile"
+assert_status 1 'a Dockerfile that does not exist'
+
+echo
+echo '── The real devcontainer Dockerfile parses ──────────────'
+# The fixtures above cannot catch a parse that works on them and not on
+# the file the Makefile actually passes.
+reset_stub 0
+run_puller "$REPO_ROOT/.devcontainer/Dockerfile"
+assert_status 0 'the devcontainer Dockerfile'
+assert_pulled 'mcr.microsoft.com/devcontainers/base:debian' 'its base image'
+
+echo
+if [ "$FAILURES" -eq 0 ]; then
+    green "All docker-pull-retry assertions held."
+    exit 0
+fi
+red "$FAILURES assertion(s) failed."
+exit 1
