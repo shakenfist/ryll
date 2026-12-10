@@ -381,16 +381,36 @@ constructs a boxed `VideoDecoder` stored on `StreamState`. Each `STREAM_DATA`
 packet is dispatched through `stream.video_decoder.decode(packet)` regardless
 of codec — the per-codec logic lives in the impl, not the dispatch.
 
-A decoded frame is painted at the top-left corner of its dest rect (the
-`STREAM_DATA_SIZED` dest, else the stream's) as soon as it arrives. A frame
-larger than the dest, such as an H.264 frame rounded up to whole macroblocks,
-is cropped to the dest's size, keeping its top-left corner. Ryll does not
-scale frames, and ignores the stream's clip and its `TOP_DOWN` flag.
+A decoded frame is composed into its dest rect (the `STREAM_DATA_SIZED`
+dest, else the stream's) as soon as it arrives, by
+`shakenfist-spice-renderer/src/channels/stream_compose.rs`, which does four
+things in this order:
 
-A dest rect that encloses no pixels (`right <= left`, or `bottom <= top`)
-is still decoded, because an H.264 decoder that misses a packet loses its
-reference state, but nothing is painted and the frame is counted in the
-stream's `frames_dropped_empty_dest` rather than its `frames_decoded_ok`.
+1. **Crops the padding.** A decoder may hand back a picture larger than the
+   stream declared, because H.264 dimensions round up to whole macroblocks.
+   The surplus is padding, not picture, and scaling it in would squash the
+   real pixels by the padding's width.
+2. **Flips the rows**, unless `STREAM_CREATE` set `TOP_DOWN`. spice-server
+   and andris both set it, so nothing in this ecosystem takes the other
+   path.
+3. **Scales to the dest**, by nearest-neighbour sampling, when the picture's
+   size is not the dest's. A server scales a region down to save bandwidth
+   and expects the client to scale it back; painting the frame at its own
+   size filled the dest's top-left corner and left the rest of the region
+   stale.
+4. **Applies the stream's clip** — from `STREAM_CREATE`, replaced by each
+   `STREAM_CLIP` — reduced by `display::clip::clip_area`, the same reducer
+   the draw path uses, and painted one image per rectangle of its union, as
+   a clipped draw is. A clip too complex to merge skips the frame, as it
+   skips a draw.
+
+A dest rect that encloses no pixels (`right <= left`, or `bottom <= top`),
+or one no surface could hold, is still decoded, because an H.264 decoder
+that misses a packet loses its reference state, but nothing is painted and
+the frame is counted in the stream's `frames_dropped_empty_dest` rather
+than its `frames_decoded_ok`. A frame whose clip leaves none of its dest
+visible is counted there too: that counter is every frame that decoded and
+was not painted, and the log line says which of the two it was.
 
 Currently supported codec types:
 - `1` (MJPEG): decoded by `MJpegVideoDecoder`, which wraps the

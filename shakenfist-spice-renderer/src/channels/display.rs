@@ -21,11 +21,11 @@ use shakenfist_spice_compression::{
     video, DecompressedImage, GlzDictionary, JpegDecoder, VideoDecoder, VideoDecoderError,
     SPICE_VIDEO_CODEC_TYPE_H264, SPICE_VIDEO_CODEC_TYPE_MJPEG,
 };
-use shakenfist_spice_protocol::constants::{bitmap_flags, bitmap_fmt, ropd};
+use shakenfist_spice_protocol::constants::{bitmap_flags, bitmap_fmt, ropd, stream_flags};
 use shakenfist_spice_protocol::link::{H264Offer, SpiceStream};
 use shakenfist_spice_protocol::logging::{self, message_names};
 use shakenfist_spice_protocol::messages::{
-    make_message, BinaryData, BitmapHeader, DisplayInit, DisplayMonitorsConfig, DrawBase,
+    make_message, BinaryData, BitmapHeader, Clip, DisplayInit, DisplayMonitorsConfig, DrawBase,
     ImageDescriptor, Notify as NotifyMessage, Ping, PreferredCompression, PreferredVideoCodecType,
     ReceiveBuffer, Rect, SetAck, SpiceAlphaBlend, SpiceBlackness, SpiceBrush, SpiceCopy, SpiceFill,
     SpiceOpaque, SpicePoint, SpiceTransparent, StreamActivateReport, StreamClip, StreamCreate,
@@ -39,6 +39,7 @@ use shakenfist_spice_protocol::{
     IMAGE_FLAGS_CACHE_ME, IMAGE_FLAGS_CACHE_REPLACE_ME,
 };
 
+use super::stream_compose::compose;
 use super::{ChannelEvent, DisconnectReason, EventSink, MAX_MESSAGE_BODY};
 
 struct StreamState {
@@ -69,6 +70,16 @@ struct StreamState {
     /// Set once this stream has been warned about as an H.264 stream
     /// that decodes nothing; see [`warn_if_h264_never_decodes`].
     warned_never_decodes: bool,
+    /// The stream's `TOP_DOWN` flag. Without it the frames arrive
+    /// bottom-up and their rows are flipped before painting.
+    top_down: bool,
+    /// Where this stream is allowed to paint, from `STREAM_CREATE` and
+    /// replaced by each `STREAM_CLIP`. A clip of type `NONE` allows
+    /// the whole dest rect.
+    clip: Clip,
+    /// Set once this stream has been warned about a clip that leaves
+    /// none of its dest visible.
+    warned_fully_clipped: bool,
     // Report state — populated by STREAM_ACTIVATE_REPORT; reset
     // to defaults at STREAM_CREATE. See spice.proto's
     // SpiceMsgDisplayStreamActivateReport and
@@ -450,59 +461,6 @@ fn ltrb(rect: &Rect) -> (u32, u32, u32, u32) {
     )
 }
 
-/// Crop a decoded stream frame to its top-left `dest_w` x `dest_h`
-/// corner, or less where the frame is smaller.
-///
-/// `ImageReady` pixels are tightly packed, `width * 4` bytes a row. A
-/// frame wider than its dest (an H.264 frame rounded up to whole
-/// macroblocks, or a server's frame overhanging its dest rect) has rows
-/// longer than that, so each kept row is moved down to the cropped
-/// stride. Narrowing only the reported width would leave the rows at
-/// the frame's stride, and the frame would paint sheared. A frame no
-/// wider than its dest only loses its surplus rows.
-///
-/// A frame whose pixels are shorter than its dimensions claim is a
-/// decode failure. Neither decoder produces one.
-fn crop_frame_to_dest(
-    frame: video::DecodedFrame,
-    dest_w: u32,
-    dest_h: u32,
-) -> Result<video::DecodedFrame, VideoDecoderError> {
-    let video::DecodedFrame {
-        mut rgba,
-        width: frame_w,
-        height: frame_h,
-    } = frame;
-    let src_stride = (frame_w as usize) * 4;
-    if !matches!(src_stride.checked_mul(frame_h as usize), Some(n) if n <= rgba.len()) {
-        return Err(VideoDecoderError::Decode(format!(
-            "{}x{} frame carries only {} bytes of pixels",
-            frame_w,
-            frame_h,
-            rgba.len()
-        )));
-    }
-
-    let width = frame_w.min(dest_w);
-    let height = frame_h.min(dest_h);
-    let row_bytes = (width as usize) * 4;
-    if width < frame_w {
-        // Row y moves from y * src_stride down to y * row_bytes, which
-        // is never later, so a forward pass never overwrites a row it
-        // has yet to move.
-        for y in 1..height as usize {
-            let src = y * src_stride;
-            rgba.copy_within(src..src + row_bytes, y * row_bytes);
-        }
-    }
-    rgba.truncate(row_bytes * height as usize);
-    Ok(video::DecodedFrame {
-        rgba,
-        width,
-        height,
-    })
-}
-
 /// Frames an H.264 stream may receive without a decoded picture
 /// before [`warn_if_h264_never_decodes`] says so.
 const H264_NO_PICTURE_WARN_FRAMES: u64 = 10;
@@ -546,7 +504,19 @@ fn warn_if_h264_never_decodes(stream_id: u32, stream: &mut StreamState) {
 /// needs more than [`MAX_CLIP_RECTS`] rectangles, which is warned about
 /// once per op.
 fn event_clip(base: &DrawBase, dest: Ltrb, op_name: &str) -> Option<Vec<Ltrb>> {
-    match clip_area(&base.clip, dest) {
+    visible_rects(&base.clip, dest, op_name)
+}
+
+/// What `clip` leaves of `dest`, as the rectangle list an event
+/// carries: empty for no clipping at all, otherwise disjoint
+/// rectangles inside `dest`. `None` means nothing may be painted.
+///
+/// Shared by the draw path (through [`event_clip`]) and by video
+/// streams, whose `STREAM_CREATE` and `STREAM_CLIP` carry the same
+/// `SpiceClip` with the same meaning. `op_name` names the message in
+/// the once-per-op warning a clip too complex to merge produces.
+fn visible_rects(clip: &Clip, dest: Ltrb, op_name: &str) -> Option<Vec<Ltrb>> {
+    match clip_area(clip, dest) {
         ClipArea::Whole => Some(Vec::new()),
         ClipArea::Rects(rects) => Some(rects),
         ClipArea::Nothing => None,
@@ -1771,7 +1741,7 @@ impl DisplayChannel {
 
                     info!(
                         "display: stream_create: id={}, surface={}, codec={}, {}x{}, \
-                         dest=({},{})→({},{})",
+                         dest=({},{})→({},{}), clip_type={}, rects={}, top_down={}",
                         stream_id,
                         surface_id,
                         codec_type,
@@ -1780,7 +1750,10 @@ impl DisplayChannel {
                         dest_left,
                         dest_top,
                         dest_right,
-                        dest_bottom
+                        dest_bottom,
+                        create.clip.clip_type,
+                        create.clip.rects.len(),
+                        create.flags & stream_flags::TOP_DOWN != 0,
                     );
 
                     // Cap concurrent streams. `stream_id` is
@@ -1893,6 +1866,9 @@ impl DisplayChannel {
                             last_decode_ok_ts_secs: None,
                             last_decode_duration_us: 0,
                             warned_never_decodes: false,
+                            top_down: create.flags & stream_flags::TOP_DOWN != 0,
+                            clip: create.clip,
+                            warned_fully_clipped: false,
                             report_is_active: false,
                             report_unique_id: 0,
                             report_max_window_size: 0,
@@ -2018,6 +1994,10 @@ impl DisplayChannel {
                         stream.dest_bottom,
                         stream.dest_right,
                     ));
+                    // The dest as the rest of the renderer spells one:
+                    // `(left, top, right, bottom)` in the `u32` bits
+                    // ryll has always read the wire's signed edges as.
+                    let dest = (left, top, right, bottom);
                     let w = right.saturating_sub(left);
                     let h = bottom.saturating_sub(top);
                     // A dest rect whose right is at or left of its
@@ -2037,13 +2017,34 @@ impl DisplayChannel {
                     let decode_result = stream.video_decoder.decode(jpeg_data);
                     let decode_duration_us =
                         u32::try_from(decode_start.elapsed().as_micros()).unwrap_or(u32::MAX);
-                    // Crop to the dest before the counters below, so a
-                    // frame too short for its own dimensions counts as
-                    // the decode failure it is.
+                    // Where this frame may be painted: its dest, less
+                    // whatever the stream's clip excludes. `None` is a
+                    // clip that leaves nothing, which is not a decode
+                    // failure — the frame decoded, it just has nowhere
+                    // to go.
+                    let visible = visible_rects(&stream.clip, dest, "stream_data");
+                    // Compose before the counters below, so a frame
+                    // too short for its own dimensions counts as the
+                    // decode failure it is. This is where the stream's
+                    // scaling, clip and TOP_DOWN flag are honoured; see
+                    // `super::stream_compose`.
                     let decode_result = decode_result.and_then(|frame| {
                         frame
-                            .map(|frame| crop_frame_to_dest(frame, w, h))
+                            .map(|frame| {
+                                compose(
+                                    frame,
+                                    (stream.stream_width, stream.stream_height),
+                                    dest,
+                                    visible.as_deref().unwrap_or_default(),
+                                    stream.top_down,
+                                )
+                            })
                             .transpose()
+                    });
+                    // A frame the clip removes entirely composes to
+                    // nothing, whatever the pixels said.
+                    let decode_result = decode_result.map(|composed| {
+                        composed.map(|tiles| if visible.is_some() { tiles } else { Vec::new() })
                     });
 
                     // Aggregate decode duration tracking per codec. Gate on
@@ -2076,7 +2077,7 @@ impl DisplayChannel {
                     }
 
                     match decode_result {
-                        Ok(Some(_frame)) if empty_dest => {
+                        Ok(Some(_tiles)) if empty_dest => {
                             // Once per stream, like the never-decodes
                             // warning: the counter says how many, and a
                             // second stream with the same problem still
@@ -2100,33 +2101,65 @@ impl DisplayChannel {
                             stream.last_decode_ok_ts_secs = Some(now_secs);
                             stream.last_decode_duration_us = decode_duration_us;
                         }
-                        Ok(Some(frame)) => {
+                        Ok(Some(tiles)) if tiles.is_empty() => {
+                            // The dest encloses pixels — `empty_dest`
+                            // is false — so what removed them is the
+                            // clip, or a dest no surface could hold.
+                            // Counted with the empty-dest drops,
+                            // which is the "decoded but not painted"
+                            // counter; the log says which it was.
+                            if !stream.warned_fully_clipped {
+                                stream.warned_fully_clipped = true;
+                                warn!(
+                                    "display: stream {} clip (type {}, {} rects) leaves \
+                                     none of dest ({},{})-({},{}) visible; frames \
+                                     decoded but not painted (counted in \
+                                     frames_dropped_empty_dest)",
+                                    stream_id,
+                                    stream.clip.clip_type,
+                                    stream.clip.rects.len(),
+                                    left,
+                                    top,
+                                    right,
+                                    bottom
+                                );
+                            }
+                            stream.frames_dropped_empty_dest =
+                                stream.frames_dropped_empty_dest.saturating_add(1);
+                            stream.last_decode_ok_ts_secs = Some(now_secs);
+                            stream.last_decode_duration_us = decode_duration_us;
+                        }
+                        Ok(Some(tiles)) => {
                             debug!(
-                                "display: stream {} {} frame, cropped to {}x{} → ({},{})",
+                                "display: stream {} {} frame, composed to {} tile(s) \
+                                 in dest ({},{})-({},{})",
                                 stream_id,
                                 stream.video_decoder.name(),
-                                frame.width,
-                                frame.height,
+                                tiles.len(),
                                 left,
-                                top
+                                top,
+                                right,
+                                bottom
                             );
                             stream.frames_decoded_ok = stream.frames_decoded_ok.saturating_add(1);
                             stream.last_decode_ok_ts_secs = Some(now_secs);
                             stream.last_decode_duration_us = decode_duration_us;
                             let surface_id = stream.surface_id;
-                            self.events
-                                .emit(ChannelEvent::ImageReady {
-                                    display_channel_id: self.channel_id,
-                                    surface_id,
-                                    left,
-                                    top,
-                                    width: frame.width,
-                                    height: frame.height,
-                                    pixels: frame.rgba,
-                                    image_id: 0,
-                                    produced_at_secs: now_secs,
-                                })
-                                .await;
+                            for tile in tiles {
+                                self.events
+                                    .emit(ChannelEvent::ImageReady {
+                                        display_channel_id: self.channel_id,
+                                        surface_id,
+                                        left: tile.left,
+                                        top: tile.top,
+                                        width: tile.width,
+                                        height: tile.height,
+                                        pixels: tile.rgba,
+                                        image_id: 0,
+                                        produced_at_secs: now_secs,
+                                    })
+                                    .await;
+                            }
                         }
                         Ok(None) => {
                             // No complete frame assembled yet — this is
@@ -2178,9 +2211,25 @@ impl DisplayChannel {
             }
 
             display_server::STREAM_CLIP => {
-                // Only logged; a malformed one is ignored.
-                if let Ok(clip) = StreamClip::decode(payload) {
-                    debug!("display: stream_clip id={}", clip.id);
+                // A malformed one is ignored, as it always was. The
+                // old clip stays in force: a clip ryll cannot read is
+                // no reason to start painting over windows.
+                if let Ok(StreamClip { id, clip }) = StreamClip::decode(payload) {
+                    debug!(
+                        "display: stream_clip id={}, clip_type={}, rects={}",
+                        id,
+                        clip.clip_type,
+                        clip.rects.len()
+                    );
+                    if let Some(stream) = self.streams.get_mut(&id) {
+                        stream.clip = clip;
+                        // The new clip may well open up what the old
+                        // one hid, so let the stream say so again if
+                        // this one hides everything too.
+                        stream.warned_fully_clipped = false;
+                    } else {
+                        debug!("display: stream_clip for unknown stream {}", id);
+                    }
                 }
             }
 
@@ -4611,19 +4660,43 @@ mod tests {
     /// for. A server chooses this rect, so it is free to send one that
     /// encloses nothing.
     fn stream_create_payload_with_dest(stream_id: u32, codec_type: u8, dest: Rect) -> Vec<u8> {
+        stream_create_payload_full(
+            stream_id,
+            codec_type,
+            dest,
+            Clip::none(),
+            stream_flags::TOP_DOWN,
+            (64, 64),
+        )
+    }
+
+    /// As `stream_create_payload_with_dest`, with the clip and the
+    /// stream flags too.
+    ///
+    /// `TOP_DOWN` is what spice-server and andris send, so it is what
+    /// the other helpers pass; a test that wants the bottom-up path
+    /// asks for it here.
+    fn stream_create_payload_full(
+        stream_id: u32,
+        codec_type: u8,
+        dest: Rect,
+        clip: Clip,
+        flags: u8,
+        stream_size: (u32, u32),
+    ) -> Vec<u8> {
         let mut v = Vec::new();
         StreamCreate {
             surface_id: 0,
             id: stream_id,
-            flags: 0,
+            flags,
             codec_type,
             stamp: 0,
-            stream_width: 64,
-            stream_height: 64,
+            stream_width: stream_size.0,
+            stream_height: stream_size.1,
             src_width: 0,
             src_height: 0,
             dest,
-            clip: Clip::none(),
+            clip,
         }
         .write(&mut v);
         v
@@ -5006,13 +5079,299 @@ mod tests {
         assert_eq!(channel.streams_destroyed_total, 0);
     }
 
-    // A frame wider than its dest used to be painted with its width
-    // narrowed but its rows left at the frame's stride, so each row
-    // started further into the frame than the last and the frame
-    // painted sheared. This drives a real frame through the channel and
-    // the surface mirror every mode paints with.
+    /// A 24x16 MJPEG frame whose pixels all differ, so a row read
+    /// from the wrong offset or a flip that did not happen shows.
+    fn mjpeg_test_frame() -> (Vec<u8>, u32, u32) {
+        use image::codecs::jpeg::JpegEncoder;
+
+        const W: u32 = 24;
+        const H: u32 = 16;
+        let rgb: Vec<u8> = (0..H)
+            .flat_map(|y| (0..W).flat_map(move |x| [(x * 10) as u8, (y * 15) as u8, 128]))
+            .collect();
+        let mut jpeg = Vec::new();
+        JpegEncoder::new_with_quality(&mut jpeg, 90)
+            .encode(&rgb, W, H, image::ExtendedColorType::Rgb8)
+            .expect("encode the test frame");
+        (jpeg, W, H)
+    }
+
+    /// One painted image: where it went, and its pixels.
+    type PaintedImage = (u32, u32, u32, u32, Vec<u8>);
+
+    /// Create a stream with `clip` and `flags`, optionally send it a
+    /// `STREAM_CLIP` carrying `clip_update`, push one MJPEG frame into
+    /// the dest `(left, top, right, bottom)`, and return the images
+    /// the channel emitted.
+    ///
+    /// The stream's own `STREAM_CREATE` dest is the same rect, so a
+    /// test that wants the create-time dest and the frame's to differ
+    /// drives the messages itself.
+    async fn stream_frame_paints(
+        clip: Clip,
+        clip_update: Option<Clip>,
+        flags: u8,
+        dest: Ltrb,
+    ) -> Vec<PaintedImage> {
+        stream_frame_paints_declaring((64, 64), clip, clip_update, flags, dest).await
+    }
+
+    /// As [`stream_frame_paints`], with the size `STREAM_CREATE`
+    /// declares for the stream.
+    async fn stream_frame_paints_declaring(
+        stream_size: (u32, u32),
+        clip: Clip,
+        clip_update: Option<Clip>,
+        flags: u8,
+        dest: Ltrb,
+    ) -> Vec<PaintedImage> {
+        let (jpeg, frame_w, frame_h) = mjpeg_test_frame();
+        let (mut channel, mut peers) = test_display_channel().await;
+        let rect = Rect {
+            left: dest.0 as i32,
+            top: dest.1 as i32,
+            right: dest.2 as i32,
+            bottom: dest.3 as i32,
+        };
+        channel
+            .handle_message(
+                display_server::STREAM_CREATE,
+                &stream_create_payload_full(
+                    7,
+                    SPICE_VIDEO_CODEC_TYPE_MJPEG,
+                    rect,
+                    clip,
+                    flags,
+                    stream_size,
+                ),
+            )
+            .await
+            .expect("stream_create must not error");
+
+        if let Some(clip) = clip_update {
+            let mut message = Vec::new();
+            StreamClip { id: 7, clip }.write(&mut message);
+            channel
+                .handle_message(display_server::STREAM_CLIP, &message)
+                .await
+                .expect("stream_clip must not error");
+        }
+
+        let mut frame = Vec::new();
+        StreamDataSized {
+            base: StreamDataHeader {
+                id: 7,
+                multi_media_time: 0,
+            },
+            width: frame_w,
+            height: frame_h,
+            dest: rect,
+            data: jpeg,
+        }
+        .write(&mut frame);
+        channel
+            .handle_message(display_server::STREAM_DATA_SIZED, &frame)
+            .await
+            .expect("stream_data_sized must not error");
+
+        let mut images = Vec::new();
+        while let Ok(event) = peers.events.try_recv() {
+            if let ChannelEvent::ImageReady {
+                left,
+                top,
+                width,
+                height,
+                pixels,
+                ..
+            } = event
+            {
+                images.push((left, top, width, height, pixels));
+            }
+        }
+        images
+    }
+
+    /// The rectangles `stream_frame_paints` painted, without their
+    /// pixels.
+    fn painted_rects(images: &[PaintedImage]) -> Vec<(u32, u32, u32, u32)> {
+        images
+            .iter()
+            .map(|&(left, top, width, height, _)| (left, top, width, height))
+            .collect()
+    }
+
+    /// The dest every compositing test uses, and the clip rectangles
+    /// below are inside it: 16x8 at (4, 2), which is smaller than the
+    /// 24x16 frame, so every one of these also scales.
+    const COMPOSE_DEST: Ltrb = (4, 2, 20, 10);
+
+    fn clip_rect(left: i32, top: i32, right: i32, bottom: i32) -> Rect {
+        Rect {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    }
+
     #[tokio::test]
-    async fn stream_frame_larger_than_its_dest_paints_its_top_left_corner() {
+    async fn a_streams_clip_keeps_it_inside_what_the_server_allowed() {
+        // Before #543 the clip was logged and discarded, so a stream
+        // under an overlapping window painted its whole dest — over
+        // the window in front of it.
+        let painted = stream_frame_paints(
+            Clip::rects(vec![clip_rect(8, 2, 16, 6)]),
+            None,
+            stream_flags::TOP_DOWN,
+            COMPOSE_DEST,
+        )
+        .await;
+        assert_eq!(
+            painted_rects(&painted),
+            vec![(8, 2, 8, 4)],
+            "the frame is painted only where the clip allows"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_streams_clip_of_several_rectangles_paints_each_of_them() {
+        let painted = stream_frame_paints(
+            Clip::rects(vec![clip_rect(4, 2, 8, 4), clip_rect(12, 6, 20, 10)]),
+            None,
+            stream_flags::TOP_DOWN,
+            COMPOSE_DEST,
+        )
+        .await;
+        assert_eq!(painted_rects(&painted), vec![(4, 2, 4, 2), (12, 6, 8, 4)]);
+    }
+
+    #[tokio::test]
+    async fn a_clip_that_leaves_nothing_visible_paints_nothing() {
+        let painted = stream_frame_paints(
+            Clip::rects(vec![clip_rect(100, 100, 120, 120)]),
+            None,
+            stream_flags::TOP_DOWN,
+            COMPOSE_DEST,
+        )
+        .await;
+        assert!(
+            painted.is_empty(),
+            "a clip that misses the dest must paint nothing, not everything"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unclipped_stream_paints_its_whole_dest() {
+        let painted =
+            stream_frame_paints(Clip::none(), None, stream_flags::TOP_DOWN, COMPOSE_DEST).await;
+        assert_eq!(painted_rects(&painted), vec![(4, 2, 16, 8)]);
+    }
+
+    #[tokio::test]
+    async fn stream_clip_replaces_the_clip_the_stream_was_created_with() {
+        let painted = stream_frame_paints(
+            Clip::rects(vec![clip_rect(4, 2, 8, 4)]),
+            Some(Clip::rects(vec![clip_rect(12, 6, 20, 10)])),
+            stream_flags::TOP_DOWN,
+            COMPOSE_DEST,
+        )
+        .await;
+        assert_eq!(
+            painted_rects(&painted),
+            vec![(12, 6, 8, 4)],
+            "the clip the stream was created with is replaced, not merged"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_stream_clip_for_an_unknown_stream_is_ignored() {
+        let (mut channel, _peers) = test_display_channel().await;
+        let mut message = Vec::new();
+        StreamClip {
+            id: 9,
+            clip: Clip::rects(Vec::new()),
+        }
+        .write(&mut message);
+        channel
+            .handle_message(display_server::STREAM_CLIP, &message)
+            .await
+            .expect("a clip for a stream nobody created is ignored");
+        assert!(channel.streams.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_frame_wider_than_the_stream_declared_is_cropped_to_it() {
+        // H.264 rounds the coded picture up to whole macroblocks, so
+        // the decoder's output can be wider than the stream. That
+        // surplus is padding, and the channel has to tell `compose`
+        // what the stream declared or the padding is scaled in as if
+        // it were picture.
+        let (jpeg, frame_w, frame_h) = mjpeg_test_frame();
+        let decoded = video::for_stream(SPICE_VIDEO_CODEC_TYPE_MJPEG, best_for_platform())
+            .expect("an MJPEG decoder")
+            .decode(&jpeg)
+            .expect("the test frame decodes")
+            .expect("MJPEG yields a frame per packet");
+        let declared_w = frame_w - 8;
+
+        let painted = stream_frame_paints_declaring(
+            (declared_w, frame_h),
+            Clip::none(),
+            None,
+            stream_flags::TOP_DOWN,
+            (0, 0, declared_w, frame_h),
+        )
+        .await;
+        let (_, _, width, _, pixels) = painted.first().expect("the frame is painted");
+        assert_eq!(*width, declared_w);
+        let row = (declared_w as usize) * 4;
+        assert_eq!(
+            &pixels[..row],
+            &decoded.rgba[..row],
+            "the first row is the picture's own first row at 1:1, not a \
+             row scaled from one that included the padding"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bottom_up_stream_is_painted_the_right_way_up() {
+        // Nothing in this ecosystem sends a bottom-up stream, so this
+        // is the only thing that exercises the flip: the first server
+        // that does should not have to be debugged through an
+        // upside-down desktop. The dest is the frame's own size, so
+        // the flip is the only thing happening to the pixels.
+        let (jpeg, frame_w, frame_h) = mjpeg_test_frame();
+        let decoded = video::for_stream(SPICE_VIDEO_CODEC_TYPE_MJPEG, best_for_platform())
+            .expect("an MJPEG decoder")
+            .decode(&jpeg)
+            .expect("the test frame decodes")
+            .expect("MJPEG yields a frame per packet");
+
+        let painted = stream_frame_paints(Clip::none(), None, 0, (0, 0, frame_w, frame_h)).await;
+        let (_, _, _, _, pixels) = painted.first().expect("the frame is painted");
+        let row = (frame_w as usize) * 4;
+        assert_eq!(
+            &pixels[..row],
+            &decoded.rgba[decoded.rgba.len() - row..],
+            "the picture's top row is the stream's last row"
+        );
+    }
+
+    // A frame whose size is not its dest's is scaled into it, which
+    // is what the server expects of a client (#543): it scales a
+    // region down to save bandwidth and leaves the client to scale it
+    // back. Painting the frame at its own size filled the dest's
+    // top-left corner and left the rest of the region stale.
+    //
+    // This drives a real frame through the channel and the surface
+    // mirror every mode paints with. The expected pixels come from
+    // `compose` itself, so what is tested here is the wiring — the
+    // channel composing with the stream's declared size, the frame's
+    // own dest, the stream's clip and its flag, and painting every
+    // tile it gets back. That the pixels are the right pixels is
+    // `stream_compose`'s own business, and its tests'.
+    #[tokio::test]
+    async fn stream_frame_larger_than_its_dest_is_scaled_into_it() {
         use crate::surface_mirror::SurfaceMirror;
         use image::codecs::jpeg::JpegEncoder;
 
@@ -5085,6 +5444,24 @@ mod tests {
         }
         assert_eq!(painted, 1, "the frame is painted once");
 
+        // What the channel should have painted: the decoded frame
+        // composed into the frame's own dest, unclipped and top-down.
+        let mut want = compose(
+            decoded,
+            (64, 64),
+            (left, top, left + dest_w, top + dest_h),
+            &[],
+            true,
+        )
+        .expect("the frame composes");
+        assert_eq!(want.len(), 1);
+        let want = want.pop().expect("one tile");
+        assert_eq!(
+            (want.width, want.height),
+            (dest_w, dest_h),
+            "the tile fills the dest, rather than the frame's own size"
+        );
+
         let surface = mirror.primary_surface().expect("the surface exists");
         let pixel = |pixels: &[u8], stride: u32, x: u32, y: u32| {
             let i = ((y * stride + x) * 4) as usize;
@@ -5095,7 +5472,7 @@ mod tests {
                 let in_dest =
                     (left..left + dest_w).contains(&x) && (top..top + dest_h).contains(&y);
                 let expected = if in_dest {
-                    pixel(&decoded.rgba, FRAME_W, x - left, y - top)
+                    pixel(&want.rgba, dest_w, x - left, y - top)
                 } else {
                     vec![0, 0, 0, 255]
                 };
@@ -5106,32 +5483,6 @@ mod tests {
                 );
             }
         }
-    }
-
-    #[test]
-    fn a_frame_within_its_dest_is_not_cropped() {
-        let rgba: Vec<u8> = (0..2 * 3 * 4).map(|b| b as u8).collect();
-        let frame = video::DecodedFrame {
-            rgba: rgba.clone(),
-            width: 2,
-            height: 3,
-        };
-        let cropped = crop_frame_to_dest(frame, 4, 3).expect("a whole frame crops");
-        assert_eq!((cropped.width, cropped.height), (2, 3));
-        assert_eq!(cropped.rgba, rgba);
-    }
-
-    #[test]
-    fn a_frame_short_of_its_dimensions_is_a_decode_failure() {
-        let frame = video::DecodedFrame {
-            rgba: vec![0; 2 * 2 * 4 - 1],
-            width: 2,
-            height: 2,
-        };
-        assert!(matches!(
-            crop_frame_to_dest(frame, 1, 1),
-            Err(VideoDecoderError::Decode(_))
-        ));
     }
 
     /// `count` 64x64 H.264 frames, each decodable on its own after the
