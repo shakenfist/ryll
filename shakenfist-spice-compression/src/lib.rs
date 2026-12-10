@@ -181,13 +181,14 @@ pub struct DecompressedImage {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
-    /// The image's id in the shared GLZ dictionary, read from the
-    /// GLZ header. **Zero, and meaningless, from every other
-    /// decoder**: `decompress_lz` and `decompress_spice_lz4` have no
-    /// id to report and pass 0. A consumer must take a non-GLZ
-    /// image's id from wherever it learned the image was coming --
-    /// the SPICE display channel uses its image descriptor's id,
-    /// which is also what a later `FromCache` names.
+    /// From the GLZ decoder, the image's id in the shared GLZ
+    /// dictionary, read from the GLZ header. **Zero, and meaningless,
+    /// from this crate's other decoders**: `decompress_lz` and
+    /// `decompress_spice_lz4` have no id to report, so a consumer
+    /// takes a non-GLZ image's id from wherever it learned the image
+    /// was coming. Built with [`DecompressedImage::new`], it is
+    /// whatever the caller passed: the SPICE display channel passes
+    /// its image descriptor's id, which a later `FromCache` names.
     pub image_id: u64,
     /// GLZ sliding-window distance: images older than
     /// `image_id - win_head_dist` may be evicted from the

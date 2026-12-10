@@ -904,8 +904,9 @@ mod tests {
             ),
             "expected a mismatch naming the pinned subject, got {rejection}"
         );
-        // Whole, because docs/troubleshooting.md quotes it as the
-        // symptom: it rests on rustls printing `Other` with `{:?}`.
+        // Whole, because docs/troubleshooting.md's pinned host_subject
+        // section and the fake ryll in tools/test-proxmox-smoke.sh quote
+        // it: it rests on rustls printing `Other` with `{:?}`.
         assert_eq!(
             err.to_string(),
             "invalid peer certificate: Other(OtherError(pinned host_subject: certificate subject \

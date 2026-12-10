@@ -337,7 +337,7 @@ cat >> "$REPO/.github/workflows/smoke-tier.yml" <<'WORKFLOW'
     steps:
       - run: make smoke
 WORKFLOW
-python3 - "$REPO/tools/check-fork-guards.py" <<'PATCH'
+python3 -I - "$REPO/tools/check-fork-guards.py" <<'PATCH'
 import sys
 path = sys.argv[1]
 text = open(path).read()

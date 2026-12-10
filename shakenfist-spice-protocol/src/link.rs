@@ -2098,12 +2098,12 @@ mod tests {
             assert!(!msg.contains(phrase), "{msg:?} reads as NeedSecured");
             assert!(msg.starts_with(prefix), "{msg:?} lost its prefix");
         }
-        // Until kerbside adopts this type it reads the message, with
-        // `msg.contains("requires tls") || msg.contains("secured")` over
-        // the lowercased error chain (`is_need_secured` in
-        // `rust/kerbside-proxy/src/backend.rs`), so a rewording that
-        // would break its TLS retry fails here (#671). It also matches
-        // "needunsecured", hence the full phrase above (kerbside#815).
+        // kerbside's `is_need_secured` (`rust/kerbside-proxy/src/backend.rs`)
+        // matches "requires tls" or "secured" in the lowercased error chain,
+        // so a rewording that would break its TLS retry fails here (#671);
+        // "secured" also matches "needunsecured", hence the full phrase
+        // above. Delete these text assertions once it downcasts to
+        // `LinkRefusal` instead (kerbside#815).
         let msg = LinkRefusal::NeedSecured.to_string().to_lowercase();
         assert!(
             msg.contains("requires tls") || msg.contains("secured"),

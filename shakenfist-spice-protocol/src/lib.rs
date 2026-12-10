@@ -19,7 +19,10 @@
 //!   `read_auth_ticket`, `send_auth_result`, plus
 //!   `generate_ticket_keypair` and `decrypt_password` — the
 //!   composable drivers for building a SPICE proxy or server.
-//!   Also `SpiceStream` (a Plain/TLS wrapper).
+//!   Also `SpiceStream` (a Plain/TLS wrapper), and `LinkRefusal`,
+//!   the typed error a refused link returns (built by
+//!   `LinkRefusal::from_reply_error`), which a caller downcasts to
+//!   tell `NeedSecured` from the other refusals.
 //! - [`logging`] — protocol-traffic logging helpers and
 //!   message-name lookup tables for every channel direction.
 //! - [`reader`] — generic, SPICE-agnostic infrastructure for
@@ -29,7 +32,9 @@
 //! - [`host_subject`] — expected-certificate-subject parsing
 //!   and matching (`parse_host_subject`, `ExpectedSubject`),
 //!   replicating spice-common's `ssl_verify.c` semantics for
-//!   `host-subject` pinning.
+//!   `host-subject` pinning. A refused pin reaches the caller as
+//!   `PinnedSubjectRejected` inside rustls'
+//!   `CertificateError::Other`.
 //! - [`text`] — making server-supplied text safe to log or show
 //!   (`sanitise_untrusted`), which [`messages::Notify`] applies to
 //!   its own message.

@@ -190,7 +190,7 @@ run_driver() {
     export FAKE_STATE="$WORK/state-$CASE"
     RUN_WORKDIR="$WORK/run-$CASE"
     mkdir -p "$FAKE_STATE"
-    OUT="$(FAKE_TTL=1.0 python3 "$DRIVER" \
+    OUT="$(FAKE_TTL=1.0 python3 -I "$DRIVER" \
         --ryll "$WORK/fake-ryll" --mint-script "$WORK/fake-mint" \
         --api-url https://pve1.test:8006 --node pve1 --vmid 100 \
         --token-id 'console@pve!smoke' --token-file /dev/null --ca-file /dev/null \
@@ -361,7 +361,7 @@ echo "== the scrubbed ryll log cannot be written =="
 SCRUB_DIR="$WORK/scrub-write-fails"
 mkdir -p "$SCRUB_DIR"
 echo "hello" > "$SCRUB_DIR/ryll.raw.log"
-if python3 - "$DRIVER" "$SCRUB_DIR" <<'PYEOF'
+if python3 -I - "$DRIVER" "$SCRUB_DIR" <<'PYEOF'
 import importlib.util
 import os
 import sys
@@ -391,7 +391,7 @@ echo
 echo "== every in-tree LATE_ERRORS entry is still printed by ryll =="
 # An absence check passes silently on an entry ryll no longer prints. The
 # Rust side pins the LinkRefusal prefix; this pins the driver's side.
-if python3 - "$DRIVER" "$SCRIPT_DIR/.." <<'PYEOF'
+if python3 -I - "$DRIVER" "$SCRIPT_DIR/.." <<'PYEOF'
 import importlib.util
 import pathlib
 import sys
