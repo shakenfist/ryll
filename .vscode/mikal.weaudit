@@ -1194,6 +1194,110 @@
     {
       "path": "tools/measure-idle-cpu.sh",
       "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/events.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/scancode_parity.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/notifications.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/main.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/trigger_snapshot.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/traffic_panel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/channel_panel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/bugreport.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/dialogs.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/capture.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/display_gui.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/signalling.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/webdav_panel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/usb_panel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/stats_bar.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/inputs.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/server.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/auto_snapshot.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/connection.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/cursor.rs",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

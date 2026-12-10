@@ -149,6 +149,10 @@
       "sha": "ffeba1d4155450125fa098094f1167ed0cdbc9d2",
       "date": "2026-09-17"
     },
+    "ryll/Cargo.toml": {
+      "sha": "705219ba846b3e3837cc98441b6321d60595ebe1",
+      "date": "2026-12-11"
+    },
     "ryll/build.rs": {
       "sha": "b0803d125978073b943df8c6a6207879c41f5157",
       "date": "2026-07-26"
@@ -164,6 +168,18 @@
     "ryll/src/app/bug_report.rs": {
       "sha": "0d1c0069cc8b89ba59ffdb2ff626b9eee7254de8",
       "date": "2026-11-22"
+    },
+    "ryll/src/app/connection.rs": {
+      "sha": "b82ce621f691ad02ac12424d8bfacc2d7e340f8e",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/events.rs": {
+      "sha": "8d754a954dd0d2a968f05a550401db758f4dd9db",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/mod.rs": {
+      "sha": "543eb1f9e87d17afa158fd782fd8d404429bf57c",
+      "date": "2026-12-11"
     },
     "ryll/src/app/notification_snapshots.rs": {
       "sha": "76c732cf34ff7fb901bd042373fd699b8bac1d1f",
@@ -189,9 +205,25 @@
       "sha": "ed09cfccba9f2163154b4c8e58ae44bcd20b9ea4",
       "date": "2026-11-27"
     },
+    "ryll/src/app/trigger_snapshot.rs": {
+      "sha": "c6adac386c286edce7d71e1928860f1aee956e41",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/ui/channel_panel.rs": {
+      "sha": "cd0089016015809fb3feeea5a5b7ce0aa986d487",
+      "date": "2026-12-11"
+    },
     "ryll/src/app/ui/cursor.rs": {
       "sha": "d4c035f75ff736716422ecdd2ecd129d146eac89",
       "date": "2026-11-22"
+    },
+    "ryll/src/app/ui/dialogs.rs": {
+      "sha": "e754e971669937a92b099aca137b4e03df905bda",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/ui/mod.rs": {
+      "sha": "17828dc31f883fe2fdfc9b838bd54bd0b3c9fe56",
+      "date": "2026-12-11"
     },
     "ryll/src/app/ui/notifications_panel.rs": {
       "sha": "bfd2f2ece562396c31566edbd8142fcd6c89e0a7",
@@ -201,9 +233,37 @@
       "sha": "64cc3cece0b360ea24b10f2e5b53dcd555ec2d01",
       "date": "2026-11-22"
     },
+    "ryll/src/app/ui/stats_bar.rs": {
+      "sha": "ef4f777871ffef999ed03ff819dc47778f8d17ef",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/ui/traffic_panel.rs": {
+      "sha": "78cd368fb252ef5c2b7ee8eb79b38475230971ef",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/ui/usb_panel.rs": {
+      "sha": "111e6384d94e0e69a4fd3bfc018ed4193abd6051",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/ui/webdav_panel.rs": {
+      "sha": "342f7aaf8da0d51f5ce46d8720a8793e58cc75c6",
+      "date": "2026-12-11"
+    },
     "ryll/src/app/ui_state.rs": {
       "sha": "169d3f68cb04a342c5122753af309ba37f68e31d",
       "date": "2026-11-03"
+    },
+    "ryll/src/auto_snapshot.rs": {
+      "sha": "20209ad6965a3b5ca8794060dd404e600f5af94e",
+      "date": "2026-12-11"
+    },
+    "ryll/src/bugreport.rs": {
+      "sha": "2669e0a83a262b82a37a54be5374085ff9834881",
+      "date": "2026-12-11"
+    },
+    "ryll/src/capture.rs": {
+      "sha": "b7903caf894bc2efbb869b0e13c2d02107071ad2",
+      "date": "2026-12-11"
     },
     "ryll/src/clipboard_arboard.rs": {
       "sha": "058ef513df12824921acda54af01c9b1893f4197",
@@ -212,6 +272,18 @@
     "ryll/src/config.rs": {
       "sha": "02ab9fde0444561003cf645f7918666177dce78c",
       "date": "2026-11-22"
+    },
+    "ryll/src/display_gui.rs": {
+      "sha": "2f9b12b80f25168000538e48b7b1f826149f404e",
+      "date": "2026-12-11"
+    },
+    "ryll/src/main.rs": {
+      "sha": "ccaa567e6ce8268085363f7cd63ca29e35a0d67d",
+      "date": "2026-12-11"
+    },
+    "ryll/src/notifications.rs": {
+      "sha": "ec7d6578fd892af30e6271f1e44cd742c80cbadf",
+      "date": "2026-12-11"
     },
     "ryll/src/reconnect_policy.rs": {
       "sha": "ea6dece117a787eda8c7eb2a8f01fbc41455f4a2",
@@ -249,13 +321,37 @@
       "sha": "3af3da761d733c9511595a43c84e5d140dea0291",
       "date": "2026-10-17"
     },
+    "ryll/src/web/cursor.rs": {
+      "sha": "a7484c172efa6e4866c9b14cf5725631b732bddb",
+      "date": "2026-12-11"
+    },
+    "ryll/src/web/inputs.rs": {
+      "sha": "36687eafbf637f2b75ca611de3a9a59dc2bd5d28",
+      "date": "2026-12-11"
+    },
     "ryll/src/web/lifecycle.rs": {
       "sha": "967ab380e98263eb90f84ca1310741b13a9d5c7b",
       "date": "2026-11-30"
     },
+    "ryll/src/web/mod.rs": {
+      "sha": "2c7a25cf49d8e6de3cd8c733e26196d1f6e06e17",
+      "date": "2026-12-11"
+    },
     "ryll/src/web/notifications.rs": {
       "sha": "ad37da6b6ee2c4107a1c14039dff3b8c72869965",
       "date": "2026-11-30"
+    },
+    "ryll/src/web/scancode_parity.rs": {
+      "sha": "2f9c17f4e84473a599b3a44d66ae38505dde98fd",
+      "date": "2026-12-11"
+    },
+    "ryll/src/web/server.rs": {
+      "sha": "503be54059b78e1275b86181ca9d9da83ef86742",
+      "date": "2026-12-11"
+    },
+    "ryll/src/web/signalling.rs": {
+      "sha": "a44ec963e2e697f7f5a19281cfc3369d245594b8",
+      "date": "2026-12-11"
     },
     "scripts/check-rust.sh": {
       "sha": "6b134226743b654c751c04352cc9072f20476bb9",
