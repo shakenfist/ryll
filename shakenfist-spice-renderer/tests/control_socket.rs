@@ -359,7 +359,7 @@ async fn hello_returns_protocol_version_and_supported_sets() {
     let (mut r, mut w) = connect_client(&path).await;
 
     let result = hello(&mut r, &mut w).await;
-    assert_eq!(result["protocol_version"], "1.8");
+    assert_eq!(result["protocol_version"], "1.9");
     assert_eq!(result["server_name"], "ryll");
 
     let methods: Vec<String> =
@@ -1997,7 +1997,7 @@ async fn stats_starts_at_zero() {
             "decodes": {},
             "streams": [],
             "streams_recently_destroyed": [],
-        }})
+        }, "clipboard": { "guest_texts_refused": 0 }})
     );
 
     handle.stop().await;
@@ -2058,7 +2058,7 @@ async fn stats_reports_a_stream_while_open_and_after_it_is_destroyed() {
             "decodes": { "h264": { "decodes_total": 41, "decode_failures_total": 0 } },
             "streams": [open_stream],
             "streams_recently_destroyed": [],
-        }})
+        }, "clipboard": { "guest_texts_refused": 0 }})
     );
 
     // The server destroys the stream.
@@ -2108,6 +2108,41 @@ async fn stats_names_every_spice_video_codec() {
     assert_eq!(
         codecs,
         ["unknown", "mjpeg", "vp8", "h264", "vp9", "h265", "unknown"]
+    );
+
+    handle.stop().await;
+}
+
+/// v1.9: `stats` carries what the clipboard counts -- guest texts a
+/// client asked for and was answered an error instead, as too long to
+/// carry whole. The count is incremented by whoever re-emits the
+/// guest's text, which is the RDP clipboard channel, on the clipboard
+/// that site and this server share; written here through that same
+/// clipboard, which is all the server sees of it either way.
+#[tokio::test]
+async fn stats_reports_guest_clipboard_texts_refused() {
+    let status = MockStatusProvider::new(default_status());
+    let (path, handle, inputs) = spawn_server(status, empty_mirror()).await;
+    let (mut r, mut w) = connect_client(&path).await;
+    hello(&mut r, &mut w).await;
+
+    // Zero, not absent, before anything has been refused.
+    send_request(&mut w, 2, "stats", serde_json::json!({})).await;
+    let resp = recv_line(&mut r).await;
+    assert_eq!(resp["ok"], true);
+    assert_eq!(
+        resp["result"]["clipboard"],
+        serde_json::json!({ "guest_texts_refused": 0 })
+    );
+
+    inputs.clipboard.note_guest_text_refused();
+    inputs.clipboard.note_guest_text_refused();
+    send_request(&mut w, 3, "stats", serde_json::json!({})).await;
+    let resp = recv_line(&mut r).await;
+    assert_eq!(resp["ok"], true);
+    assert_eq!(
+        resp["result"]["clipboard"],
+        serde_json::json!({ "guest_texts_refused": 2 })
     );
 
     handle.stop().await;

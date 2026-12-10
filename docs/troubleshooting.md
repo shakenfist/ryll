@@ -792,6 +792,16 @@ not help here. Use the snapshot to answer "where did the audio go?"
   audio is muted on the server, or whether the session is in a paused
   state).
 
+- **`data_packets_decode_failed` > 0**: ryll's Opus decoder rejected a
+  packet, so the packet was neither played nor forwarded. In `--rdp` and
+  `--web` modes the packet reaches the RDP client or the browser only
+  after ryll has decoded it, so a failure here is audio that client never
+  heard either: silence or gaps in a client with working audio point at
+  this counter first. A real server sends none, so a steady count means
+  the server's stream is malformed, or the stream's shape is one ryll
+  cannot decode (see the entry on `channels` above); there is no setting that lets
+  such a packet through.
+
 - **`data_packets_decoded` (roughly equal to `data_packets_received`)**:
   Audio decoder is keeping up. If decoded is significantly less than
   received, the decoder is failing or too slow; check `data_packets_decode_failed`.

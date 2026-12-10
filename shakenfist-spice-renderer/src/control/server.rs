@@ -45,10 +45,10 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
 use super::protocol::{
-    major_version_matches, ClipboardChanged, ClipboardSetParams, ClipboardText, ErrorCode, Event,
-    HelloParams, HelloResult, PlaybackStats, Request, RequestId, ResizeParams, Response, RpcError,
-    StatsResult, StatusResult, SubscribeParams, SubscribeResult, UnsubscribeResult,
-    PROTOCOL_VERSION, SUPPORTED_METHODS,
+    major_version_matches, ClipboardChanged, ClipboardSetParams, ClipboardStats, ClipboardText,
+    ErrorCode, Event, HelloParams, HelloResult, PlaybackStats, Request, RequestId, ResizeParams,
+    Response, RpcError, StatsResult, StatusResult, SubscribeParams, SubscribeResult,
+    UnsubscribeResult, PROTOCOL_VERSION, SUPPORTED_METHODS,
 };
 use crate::channels::{align_monitor_dimension, ChannelEvent, DisplaySize, InputEvent};
 use crate::clipboard::MemoryClipboard;
@@ -92,8 +92,8 @@ pub struct SessionHandles {
     pub paste_enabled: bool,
     /// The live pixel store, for `screenshot`.
     pub surface_mirror: Arc<tokio::sync::Mutex<SurfaceMirror>>,
-    /// The clipboard the main channel was given, for `clipboard_set`
-    /// and `clipboard_get`, and the source of `clipboard_changed`.
+    /// The clipboard the main channel was given, for `clipboard_set`,
+    /// `clipboard_get`, `clipboard_changed` and `stats`.
     pub clipboard: Arc<MemoryClipboard>,
     /// The main channel's display-size queue, for `resize`.
     pub resize_tx: mpsc::Sender<DisplaySize>,
@@ -1066,10 +1066,7 @@ async fn dispatch_request(
         ),
         "clipboard_get" => (handle_clipboard_get(id, &handles.clipboard), false),
         "resize" => (handle_resize(id, request.params, &handles.resize_tx), false),
-        "stats" => (
-            handle_stats(id, &handles.display_snapshot, &handles.playback_snapshot),
-            false,
-        ),
+        "stats" => (handle_stats(id, handles), false),
         // Completely unknown:
         _ => (
             Response::err(
@@ -1148,13 +1145,12 @@ fn handle_status(id: RequestId, status_provider: &dyn StatusProvider) -> Respons
 /// `stats` (v1.4): the display channel's counters, and from v1.6 the
 /// playback channel's, as each last published them. The channels
 /// publish after each batch of messages they read, so they trail the
-/// wire by at most one batch.
-fn handle_stats(
-    id: RequestId,
-    display_snapshot: &std::sync::Mutex<DisplaySnapshot>,
-    playback_snapshot: &std::sync::Mutex<PlaybackSnapshot>,
-) -> Response {
-    let Ok(snapshot) = display_snapshot.lock() else {
+/// wire by at most one batch. The clipboard's counter comes from the
+/// clipboard itself: no renderer channel sees the refusal it counts --
+/// whoever re-emits the guest's text to a client makes it -- so none
+/// can publish it.
+fn handle_stats(id: RequestId, handles: &SessionHandles) -> Response {
+    let Ok(snapshot) = handles.display_snapshot.lock() else {
         return Response::err(
             id,
             ErrorCode::InternalError,
@@ -1163,7 +1159,7 @@ fn handle_stats(
     };
     let display = (&*snapshot).into();
     drop(snapshot);
-    let Ok(snapshot) = playback_snapshot.lock() else {
+    let Ok(snapshot) = handles.playback_snapshot.lock() else {
         return Response::err(
             id,
             ErrorCode::InternalError,
@@ -1172,7 +1168,11 @@ fn handle_stats(
     };
     let playback = PlaybackStats::from_snapshot(&snapshot);
     drop(snapshot);
-    let result = StatsResult { display, playback };
+    let result = StatsResult {
+        display,
+        playback,
+        clipboard: ClipboardStats::from(&*handles.clipboard),
+    };
     Response::ok(
         id,
         serde_json::to_value(result).unwrap_or(serde_json::Value::Object(Default::default())),

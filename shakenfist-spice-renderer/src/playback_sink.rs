@@ -12,9 +12,12 @@
 //! counters mean the same whichever is chosen.
 //!
 //! When the SPICE server negotiated Opus (the common case), the sink
-//! sees each raw packet through [`PlaybackSink::on_opus_packet`] before
-//! decode, then the decoded samples through
-//! [`PlaybackSink::on_decoded_pcm`]. For servers that negotiated raw PCM
+//! sees each raw packet through [`PlaybackSink::on_opus_packet`] once
+//! ryll's own decoder has accepted it, then the samples that decode
+//! produced through [`PlaybackSink::on_decoded_pcm`]. A packet ryll
+//! cannot decode is not passed on at all: a sink's own decoder is not
+//! ryll's validator, so a packet the guest made up stops here rather
+//! than reaching a third party. For servers that negotiated raw PCM
 //! (rare; xspice and QEMU default to Opus), it sees the samples through
 //! [`PlaybackSink::on_pcm_samples`] instead.
 
@@ -56,11 +59,17 @@ pub trait PlaybackSink: Send + Sync {
     /// of the stream's data. The default implementation is a no-op.
     fn on_start(&self, _format: PlaybackFormat) {}
 
-    /// Forward one Opus packet, before it is decoded.
-    /// `samples_in_packet` is the number of 48 kHz samples
-    /// represented by this packet (typically 960 for 20 ms frames;
-    /// smaller values like 256 are also seen from spice-server).
-    /// Consumers use it to advance their RTP timestamps.
+    /// Forward one Opus packet, verbatim, after ryll's own decoder
+    /// has accepted it. A packet ryll cannot decode produces no
+    /// call, so an implementation's own decoder is never handed
+    /// bytes ryll itself rejected.
+    ///
+    /// `samples_in_packet` is the number of 48 kHz samples per
+    /// channel the packet decoded to (960 for the usual 20 ms
+    /// frame, less for a shorter one). Consumers use it to advance
+    /// their RTP timestamps. It is measured from the decoded
+    /// samples rather than read out of the packet's own framing, so
+    /// it is not a number the guest chose.
     fn on_opus_packet(&self, packet: &[u8], samples_in_packet: u32);
 
     /// Forward raw PCM samples, interleaved. Called when the SPICE

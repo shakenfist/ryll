@@ -1,4 +1,4 @@
-//! Wire types for the Ryll control-socket protocol (version 1.8).
+//! Wire types for the Ryll control-socket protocol (version 1.9).
 //!
 //! All types derive `serde::Serialize` / `serde::Deserialize` so they
 //! can be round-tripped through NDJSON without any manual parsing.
@@ -59,15 +59,23 @@
 //! the primary's channel, however `status` listed the surfaces.
 //! Additive, and omitting it keeps v1.7's behaviour exactly, so a
 //! minor bump.
+//!
+//! v1.8 → v1.9 added a `clipboard` object to the `stats` result,
+//! counting guest copies a client asked for and was answered an error
+//! instead, because the text was longer than one clipboard message
+//! carries. Additive, so a minor bump, and defaulted on the way in as
+//! every field a minor version adds is, so a v1.8 client reads a v1.9
+//! reply and a v1.9 client reads a v1.8 one.
 
 use serde::{Deserialize, Serialize};
 use shakenfist_spice_protocol::display_server;
 
 pub use crate::channels::RequestId;
+use crate::clipboard::MemoryClipboard;
 use crate::snapshots::{DisplaySnapshot, PlaybackCodec, PlaybackSnapshot, StreamSnapshot};
 
 /// Protocol version this server speaks.
-pub const PROTOCOL_VERSION: &str = "1.8";
+pub const PROTOCOL_VERSION: &str = "1.9";
 
 /// All v1 verb names the server recognises. Advertised in the `hello`
 /// response so clients can adapt at runtime rather than hard-coding
@@ -369,6 +377,34 @@ pub struct StatsResult {
     /// was built without the `audio` feature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub playback: Option<PlaybackStats>,
+    /// The session clipboard's counters (v1.9). Always present: every
+    /// session with a control socket has a clipboard, whether or not
+    /// anything has been copied on it. Defaulted for the reason
+    /// `PlaybackStats::starts_refused` is -- a reply from an older
+    /// server carries no such object.
+    #[serde(default)]
+    pub clipboard: ClipboardStats,
+}
+
+/// The session clipboard's counters in a `stats` result, cumulative
+/// since the session started.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClipboardStats {
+    /// Guest copies a client asked for and was answered an error
+    /// instead, because the text was longer once converted for that
+    /// client than one clipboard message carries. Non-zero means a
+    /// guest copy never reached the client that asked for it, and that
+    /// the client was told so rather than given a short paste.
+    #[serde(default)]
+    pub guest_texts_refused: u64,
+}
+
+impl From<&MemoryClipboard> for ClipboardStats {
+    fn from(clipboard: &MemoryClipboard) -> Self {
+        ClipboardStats {
+            guest_texts_refused: clipboard.guest_texts_refused(),
+        }
+    }
 }
 
 /// The playback channel's counters in a `stats` result (v1.6),
@@ -724,6 +760,24 @@ mod tests {
             serde_json::from_value(v1_6).expect("a v1.6 playback object should still parse");
         assert_eq!(playback.starts, 1);
         assert_eq!(playback.starts_refused, 0);
+    }
+
+    /// The clipboard's counter is read off the clipboard rather than a
+    /// snapshot, so the conversion is the whole path from the refusal
+    /// site's count to the wire -- and a reply written before the
+    /// object existed still parses.
+    #[test]
+    fn clipboard_stats_carry_the_clipboards_count_and_default_without_it() {
+        let clipboard = MemoryClipboard::new();
+        clipboard.note_guest_text_refused();
+        assert_eq!(
+            serde_json::to_value(ClipboardStats::from(&clipboard)).unwrap(),
+            serde_json::json!({ "guest_texts_refused": 1 })
+        );
+        let display = serde_json::to_value(DisplayStats::default()).unwrap();
+        let stats: StatsResult = serde_json::from_value(serde_json::json!({ "display": display }))
+            .expect("a reply with no clipboard object should still parse");
+        assert_eq!(stats.clipboard.guest_texts_refused, 0);
     }
 
     #[test]

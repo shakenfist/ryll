@@ -75,12 +75,15 @@ pub struct MemoryClipboard {
     guest_copies: watch::Sender<Option<usize>>,
 }
 
-/// The clipboard's text, and its generation: bumped on every write,
-/// from either side, under the same lock as the text it counts.
+/// The clipboard's text, its generation -- bumped on every write, from
+/// either side, under the same lock as the text it counts -- and the
+/// count of guest texts a reader refused as too long, under that same
+/// lock so a refusal needs no second one.
 #[derive(Default)]
 struct Contents {
     text: Option<String>,
     generation: u64,
+    guest_texts_refused: u64,
 }
 
 impl MemoryClipboard {
@@ -121,6 +124,28 @@ impl MemoryClipboard {
     /// guest change.
     pub fn set_host_text(&self, text: String) {
         self.store(text);
+    }
+
+    /// Record that a reader refused to pass the guest's text on
+    /// because it was longer than the reader's own limit allows.
+    ///
+    /// A reader that re-emits the clipboard to someone else -- the RDP
+    /// client's clipboard channel is the one that does -- answers such
+    /// a text with an error rather than a truncated paste, and counts
+    /// it here. The count lives on the clipboard because that is the
+    /// one thing the reader and the session's diagnostics both hold;
+    /// the reader itself has no state that outlives a connection.
+    /// Taken by `&self` for the same reason [`text`](Self::text) is.
+    pub fn note_guest_text_refused(&self) {
+        let mut contents = self.lock();
+        contents.guest_texts_refused = contents.guest_texts_refused.saturating_add(1);
+    }
+
+    /// How many guest texts a reader has refused as too long, since
+    /// the session started. Non-zero means a guest copy never reached
+    /// the client that asked for it.
+    pub fn guest_texts_refused(&self) -> u64 {
+        self.lock().guest_texts_refused
     }
 
     /// Subscribe to text arriving from the guest: the value is the
@@ -237,6 +262,21 @@ mod tests {
         assert_eq!(cb.text().as_deref(), Some("after"));
         assert!(cb.set_text("guest").is_ok());
         assert_eq!(cb.get_text().as_deref(), Some("guest"));
+    }
+
+    #[test]
+    fn refused_guest_texts_are_counted_and_change_nothing_else() {
+        let cb = MemoryClipboard::new();
+        assert_eq!(cb.guest_texts_refused(), 0);
+        cb.set_text("too long for whoever asked").unwrap();
+        let generation = cb.generation();
+        cb.note_guest_text_refused();
+        cb.note_guest_text_refused();
+        assert_eq!(cb.guest_texts_refused(), 2);
+        // A refusal is one reader's answer, not a write: the text
+        // stays, for the next reader and for `clipboard_get`.
+        assert_eq!(cb.text().as_deref(), Some("too long for whoever asked"));
+        assert_eq!(cb.generation(), generation);
     }
 
     #[test]

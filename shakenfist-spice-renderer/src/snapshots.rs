@@ -792,7 +792,9 @@ pub struct PlaybackSnapshot {
     /// Count of DATA packets successfully decoded by the
     /// active codec path (Opus or raw passthrough).
     pub data_packets_decoded: u64,
-    /// Count of DATA packets that failed to decode.
+    /// Count of DATA packets that failed to decode, and so were
+    /// neither played nor forwarded: a sink is handed a packet only
+    /// once this decode has accepted it.
     pub data_packets_decode_failed: u64,
     /// Bytes of compressed audio received (sum of DATA
     /// message payload lengths since session start).

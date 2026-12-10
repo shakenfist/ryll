@@ -32,7 +32,9 @@
 //! The backend converts at this boundary in both directions.
 //!
 //! Text from the client longer than the guest's agent can be sent in
-//! one clipboard message is dropped rather than stored.
+//! one clipboard message is dropped rather than stored. Text from the
+//! guest longer than that, once converted, is answered with an error
+//! rather than sent short, and counted on the clipboard.
 //!
 //! Only byte counts are logged, never the text.
 
@@ -46,6 +48,7 @@ use ironrdp_cliprdr::pdu::{
 };
 use ironrdp_server::{CliprdrServerFactory, ServerEvent, ServerEventSender};
 use shakenfist_spice_protocol::messages::agent_stream::MAX_CLIPBOARD_DATA_SIZE;
+use shakenfist_spice_protocol::warn_once;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
@@ -377,14 +380,30 @@ impl CliprdrBackend for SessionClipboard {
             None
         };
         let response = match text {
-            Some(text) => {
-                let text = lf_to_crlf(&text);
-                debug!(
-                    bytes = text.len(),
-                    "rdp clipboard: sending the guest's text to the client"
-                );
-                OwnedFormatDataResponse::new_unicode_string(&text)
-            }
+            Some(text) => match guest_text(&text, MAX_CLIPBOARD_DATA_SIZE) {
+                Ok(text) => {
+                    debug!(
+                        bytes = text.len(),
+                        "rdp clipboard: sending the guest's text to the client"
+                    );
+                    OwnedFormatDataResponse::new_unicode_string(&text)
+                }
+                Err(bytes) => {
+                    channel.clipboard().note_guest_text_refused();
+                    // A fixed key: the byte count is the guest's to
+                    // choose, so keying on it would let a guest fill
+                    // the warn-once registry with one key per size.
+                    warn_once!(
+                        "rdp-clipboard:guest-text-too-long",
+                        "RDP clipboard: the guest's text is {} bytes, more than the {} a \
+                         clipboard carries; answering the client an error rather than a \
+                         truncated paste",
+                        bytes,
+                        MAX_CLIPBOARD_DATA_SIZE
+                    );
+                    OwnedFormatDataResponse::new_error()
+                }
+            },
             None => OwnedFormatDataResponse::new_error(),
         };
         channel.send(ClipboardMessage::SendFormatData(response));
@@ -473,6 +492,25 @@ fn client_text(response: &FormatDataResponse<'_>, limit: usize) -> Result<String
     let text = crlf_to_lf(&text);
     if text.len() > limit {
         return Err(ClientTextError::TooLong(text.len()));
+    }
+    Ok(text)
+}
+
+/// The guest's text as `CF_UNICODETEXT` carries it, with CRLF line
+/// endings, if that is at most `limit` bytes; otherwise the length it
+/// came to, which is more than `limit`.
+///
+/// Measured after the conversion because that is what goes to the
+/// client, and a text of LF lines grows by a byte a line on the way.
+/// `limit` is the same bound the client's text is taken under: what one
+/// clipboard message carries, so neither direction can offer a paste
+/// the other could not have carried. Refused whole rather than
+/// truncated: a short paste the client reports as a complete one is
+/// worse than no paste, because nothing tells the user which it was.
+fn guest_text(text: &str, limit: usize) -> Result<String, usize> {
+    let text = lf_to_crlf(text);
+    if text.len() > limit {
+        return Err(text.len());
     }
     Ok(text)
 }
@@ -801,6 +839,62 @@ mod tests {
             Some(ClipboardMessage::SendFormatData(response)) => assert!(response.is_error()),
             other => panic!("expected an error response, got {other:?}"),
         }
+    }
+
+    /// A guest text of `bytes` single-byte characters, with no line
+    /// ending, so the conversion for the client leaves its length
+    /// alone and the limit is tested at exactly `bytes`.
+    fn text_of(bytes: usize) -> String {
+        "a".repeat(bytes)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_data_request_for_text_over_the_limit_is_answered_with_an_error_and_counted() {
+        let mut h = harness(true);
+        // Host text rather than a guest copy: the same text reaches the
+        // same reader, without an offer to wait for first.
+        h.clipboard
+            .set_host_text(text_of(MAX_CLIPBOARD_DATA_SIZE + 1));
+        h.backend.on_ready();
+        h.backend
+            .on_format_data_request(request(ClipboardFormatId::CF_UNICODETEXT));
+        match next_message(&mut h.events).await {
+            Some(ClipboardMessage::SendFormatData(response)) => assert!(response.is_error()),
+            other => panic!("expected an error response, got {other:?}"),
+        }
+        assert_eq!(h.clipboard.guest_texts_refused(), 1);
+        // The clipboard keeps the text: the refusal is this client's
+        // answer, not a reason to lose what the guest copied.
+        assert_eq!(
+            h.clipboard.text().map(|text| text.len()),
+            Some(MAX_CLIPBOARD_DATA_SIZE + 1)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_data_request_for_text_at_the_limit_is_answered_with_the_text() {
+        let mut h = harness(true);
+        h.clipboard.set_host_text(text_of(MAX_CLIPBOARD_DATA_SIZE));
+        h.backend.on_ready();
+        h.backend
+            .on_format_data_request(request(ClipboardFormatId::CF_UNICODETEXT));
+        match next_message(&mut h.events).await {
+            Some(ClipboardMessage::SendFormatData(response)) => {
+                assert!(!response.is_error());
+                // Two bytes a character, and the terminating NUL.
+                assert_eq!(response.data().len(), (MAX_CLIPBOARD_DATA_SIZE + 1) * 2);
+            }
+            other => panic!("expected format data, got {other:?}"),
+        }
+        assert_eq!(h.clipboard.guest_texts_refused(), 0);
+    }
+
+    #[test]
+    fn the_guests_text_is_sent_up_to_the_limit_once_its_line_endings_are_crlf() {
+        // Five bytes as the guest copied it, six as the client is sent
+        // it, so the limit is read against the converted length.
+        assert_eq!(guest_text("ab\ncd", 6).unwrap(), "ab\r\ncd");
+        assert_eq!(guest_text("ab\ncd", 5), Err(6));
     }
 
     #[tokio::test(start_paused = true)]
