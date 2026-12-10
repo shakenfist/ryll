@@ -248,8 +248,14 @@ mod tests {
         // this legitimate reference.
         let img = decompress_lz(&lz_image_2x1(&[0x20, 0x00])).expect("valid reference");
         assert_eq!(img.pixels, vec![30, 20, 10, 255, 30, 20, 10, 255]);
-        // LZ reports no image id either, for the same reason LZ4 does
-        // not: the field is GLZ's (#697).
+    }
+
+    /// LZ reports no image id, for the same reason LZ4 does not: the
+    /// field is GLZ's, and a consumer takes a non-GLZ image's id from
+    /// elsewhere (#697).
+    #[test]
+    fn lz_reports_no_glz_metadata() {
+        let img = decompress_lz(&lz_image_2x1(&[0x20, 0x00])).expect("a valid image decodes");
         assert_eq!(img.image_id, 0);
         assert_eq!(img.win_head_dist, 0);
     }

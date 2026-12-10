@@ -383,27 +383,6 @@ pub fn parse_host_subject(subject: &str) -> Result<ExpectedSubject, HostSubjectE
 
 #[cfg(test)]
 mod tests {
-
-    /// What a pinned-subject refusal reads as. rustls formats
-    /// `CertificateError::Other` with `{:?}`, so this is the text a
-    /// user and kerbside's audit event actually see, and it has to
-    /// name the pin and the expected subject (#684).
-    #[test]
-    fn pinned_subject_rejection_reads_as_prose() {
-        let rejected = PinnedSubjectRejected::new(HostSubjectError::Mismatch {
-            expected: "CN=hv1".into(),
-            reason: "CN: expected \"hv1\", certificate has \"hv2\"".into(),
-        });
-        assert_eq!(
-            format!("{rejected}"),
-            "pinned host_subject: certificate subject does not match expected \"CN=hv1\": \
-             CN: expected \"hv1\", certificate has \"hv2\""
-        );
-        // Debug is the same text, not the derived form: that is what
-        // rustls prints.
-        assert_eq!(format!("{rejected:?}"), format!("{rejected}"));
-        assert!(std::error::Error::source(&rejected).is_some());
-    }
     use super::*;
 
     use rcgen::string::BmpString;
@@ -610,6 +589,29 @@ mod tests {
             }
             other => panic!("expected Mismatch, got {other:?}"),
         }
+    }
+
+    /// What a pinned-subject refusal reads as. rustls formats
+    /// `CertificateError::Other` with `{:?}`, so this is the text a
+    /// user and kerbside's audit event actually see, and it has to
+    /// name the pin and the expected subject (#684).
+    #[test]
+    fn pinned_subject_rejection_reads_as_prose() {
+        let der = cert_with(&[(DnType::CommonName, utf8("hv2"))]);
+        let error = parse_host_subject("CN=hv1")
+            .unwrap()
+            .matches_cert_der(&der)
+            .unwrap_err();
+        let rejected = PinnedSubjectRejected::new(error);
+        assert_eq!(
+            format!("{rejected}"),
+            "pinned host_subject: certificate subject does not match expected \"CN=hv1\": \
+             attribute 0 (CN) value \"hv2\" does not match"
+        );
+        // Debug is the same text, not the derived form: that is what
+        // rustls prints.
+        assert_eq!(format!("{rejected:?}"), format!("{rejected}"));
+        assert!(std::error::Error::source(&rejected).is_some());
     }
 
     #[test]

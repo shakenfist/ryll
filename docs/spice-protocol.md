@@ -71,10 +71,12 @@ and handles the raw-scancode key message, and a client tests the
 the bit, so ryll -- which sends `KEY_DOWN` and `KEY_UP` only -- means
 nothing by the bit its inputs word happens to set, and a server that
 leaves the capability out tells every client to use `KEY_DOWN` and
-`KEY_UP` instead. The cursor channel has no capabilities at all:
+`KEY_UP` instead. The protocol crate names the bit in its
+`capabilities` module, so a server-role consumer need not write it
+down itself. The cursor channel has no capabilities at all:
 spice-protocol defines an enum for every other channel's and none for
-it. Both are named in the protocol crate's `capabilities` module so a
-server-role consumer of the crate need not write the bit down itself.
+it, so there is no bit to name, and a comment in the same module says
+so.
 
 A proxy that must forward a real client's capabilities to the
 server instead uses `perform_link_with_caps`, or

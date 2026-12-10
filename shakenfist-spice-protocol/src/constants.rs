@@ -173,7 +173,7 @@ pub mod capabilities {
     // The word every channel without its own default advertises: the main
     // channel's caps as they were before AGENT_CONNECTED_TOKENS. Capability
     // bits are per channel type, so on those channels these bits mean
-    // something else ([`INPUTS_KEY_SCANCODE`] is bit 0 on inputs) and are
+    // something else (INPUTS_KEY_SCANCODE is bit 0 on inputs) and are
     // kept unchanged here. Playback used to take this word too, which
     // offered CELT_0_5_1 and OPUS by accident; it has DEFAULT_PLAYBACK now.
     pub const DEFAULT_OTHER: u32 = MAIN_SEMI_SEAMLESS_MIGRATE | MAIN_SEAMLESS_MIGRATE;
@@ -263,8 +263,11 @@ pub mod capabilities {
     ];
 
     // Inputs channel capabilities (SPICE_INPUTS_CAP_*, protocol.h).
-    /// The peer accepts `INPUTS_KEY_SCANCODE`, the raw-scancode key
-    /// message, as well as `KEY_DOWN` and `KEY_UP`
+    /// The peer accepts
+    /// [`inputs_client::KEY_SCANCODE`](super::inputs_client::KEY_SCANCODE),
+    /// the raw-scancode key message, as well as
+    /// [`KEY_DOWN`](super::inputs_client::KEY_DOWN) and
+    /// [`KEY_UP`](super::inputs_client::KEY_UP)
     /// (`SPICE_INPUTS_CAP_KEY_SCANCODE`, the only inputs capability
     /// spice-protocol defines).
     ///
@@ -998,7 +1001,8 @@ mod tests {
             crate::link::default_channel_caps(ChannelType::Inputs)
                 & capabilities::INPUTS_KEY_SCANCODE,
             0,
-            "the inputs word's bit 0 is INPUTS_KEY_SCANCODE"
+            "DEFAULT_OTHER no longer sets inputs bit 0. Ryll means nothing by it, so that is \
+             fine: delete this assertion and the note on INPUTS_KEY_SCANCODE"
         );
     }
 

@@ -314,15 +314,11 @@ impl SpiceLinkMess {
 /// Why a SPICE server refused a link, typed so that a caller can act
 /// on the reason.
 ///
-/// The reply's `error` field is a [`SpiceError`] code, and a refusal
-/// used to reach the caller as an `anyhow!` string built from it.
-/// kerbside's proxy has to tell `NeedSecured` -- "this port is
-/// plaintext, come back over TLS", which it answers by retrying the
-/// backend leg with TLS -- from every other refusal, which it must
-/// not retry, and with only a message to go on it matched substrings
-/// of that message (the function marked `FRAGILE` in
-/// `rust/kerbside-proxy/src/backend.rs`). A reworded message would
-/// have broken that retry silently, which is what #671 filed.
+/// The reply's `error` field is a [`SpiceError`] code. kerbside's
+/// proxy answers `NeedSecured` -- "this port is plaintext, come back
+/// over TLS" -- by retrying the backend leg with TLS, and must not
+/// retry any other refusal; matching substrings of a message for
+/// that breaks silently when the message is reworded (#671).
 ///
 /// `NeedSecured` is its own variant for that reason; every other code
 /// is [`LinkRefusal::Other`]. Build one with
@@ -332,9 +328,9 @@ impl SpiceLinkMess {
 pub enum LinkRefusal {
     /// `SpiceError::NeedSecured`: the server will only link over TLS.
     ///
-    /// The message still says "secured" and names TLS, because
-    /// kerbside matches those words today and will go on doing so
-    /// until it adopts this type.
+    /// The message says "secured" and names TLS for kerbside's text
+    /// match. The bare word also matches `Other(NeedUnsecured)`: text
+    /// matching wants "requires a secured (TLS) connection" instead.
     #[error(
         "the server refused the link because it requires a secured (TLS) connection \
          (NeedSecured): connect to its TLS port instead"
@@ -2068,6 +2064,7 @@ mod tests {
     /// other code lands in `Other` carrying the code it came from.
     #[test]
     fn link_refusal_classifies_every_reply_error() {
+        let phrase = "requires a secured (tls) connection";
         assert_eq!(LinkRefusal::from_reply_error(SpiceError::Ok), None);
         assert_eq!(
             LinkRefusal::from_reply_error(SpiceError::NeedSecured),
@@ -2088,21 +2085,23 @@ mod tests {
                 Some(LinkRefusal::Other(other)),
                 "{other:?} should be an Other refusal carrying its own code"
             );
+            let msg = LinkRefusal::Other(other).to_string().to_lowercase();
+            assert!(!msg.contains(phrase), "{msg:?} reads as NeedSecured");
         }
-        // Until kerbside adopts this type it still reads the message,
-        // with `msg.contains("requires tls") || msg.contains("secured")`
-        // over the lowercased error chain (`is_need_secured` in
-        // `rust/kerbside-proxy/src/backend.rs`). That predicate, not a
-        // paraphrase of it, is what this asserts, so a rewording that
-        // would break the proxy's insecure-then-secure retry fails here
-        // (#671).
+        // Until kerbside adopts this type it reads the message, with
+        // `msg.contains("requires tls") || msg.contains("secured")` over
+        // the lowercased error chain (`is_need_secured` in
+        // `rust/kerbside-proxy/src/backend.rs`), so a rewording that
+        // would break its TLS retry fails here (#671). It also matches
+        // "needunsecured", hence the full phrase above (kerbside#815).
         let msg = LinkRefusal::NeedSecured.to_string().to_lowercase();
         assert!(
             msg.contains("requires tls") || msg.contains("secured"),
             "kerbside's is_need_secured would not match {msg:?}"
         );
-        // It is the code name in the message that carries that match,
-        // and naming the wire code is worth keeping for its own sake.
+        assert!(msg.contains(phrase), "{msg:?} lost the distinctive phrase");
+        // The code name alone carries that match; naming it is worth
+        // keeping for its own sake.
         assert!(
             LinkRefusal::NeedSecured.to_string().contains("NeedSecured"),
             "the message should name the SPICE error code"

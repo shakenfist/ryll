@@ -43,10 +43,8 @@
 //! `decompress_glz`, `decompress_lz` and `decompress_spice_lz4`
 //! return a [`DecompressedImage`]. `quic_decode` returns
 //! `Option<Vec<u8>>`, and the `JpegDecoder` implementations return a
-//! [`DecodedJpeg`] of pixels and dimensions, leaving the wrapping to
-//! the caller. This is deliberate and is not going to be smoothed
-//! out, which earlier text here promised it would be before the
-//! first release (#697).
+//! `DecodedJpeg` of pixels and dimensions, leaving the wrapping to
+//! the caller. This is deliberate and will not be unified (#697).
 //!
 //! The reason is that [`DecompressedImage`] is GLZ's output shape
 //! rather than a common decoder contract. Beyond the pixels and

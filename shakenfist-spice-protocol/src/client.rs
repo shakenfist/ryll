@@ -1759,24 +1759,16 @@ mod tests {
     }
 
     /// A plaintext SPICE server on `listener` that reads one link
-    /// message and refuses it with `error`, offering no capabilities.
-    ///
-    /// The key is still a real one: the reply's key field is fixed
-    /// width on the wire, so `send_link_reply` refuses to serialise a
-    /// reply without one whatever the error code says.
+    /// message and refuses it with `error`, sending the same reply a
+    /// real refusing server does.
     async fn refusing_server(listener: TcpListener, error: SpiceError) {
-        use crate::link::{generate_ticket_keypair, read_link_mess, send_link_reply};
+        use crate::link::{read_link_mess, send_link_reply};
         let (tcp, _) = listener.accept().await.unwrap();
         let mut stream = SpiceStream::Plain(tcp);
-        let (_key, der) = generate_ticket_keypair().unwrap();
         read_link_mess(&mut stream).await.unwrap();
-        let reply = SpiceLinkReply {
-            error,
-            pub_key: der,
-            common_caps: Vec::new(),
-            channel_caps: Vec::new(),
-        };
-        send_link_reply(&mut stream, &reply).await.unwrap();
+        send_link_reply(&mut stream, &SpiceLinkReply::error_reply(error))
+            .await
+            .unwrap();
     }
 
     /// A refused link reaches the caller as a `LinkRefusal` it can
