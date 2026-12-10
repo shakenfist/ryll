@@ -503,15 +503,55 @@ assert_called "fuzz_alpha $WORK/cancelled-markers/fuzz_alpha.log" \
 assert_not_called "--no-artifact" "not reported as a missing artifact"
 
 echo
-echo "== a result that is not a cancellation is not interrogated =="
-# No `gh` call is needed for a failure, and a broken query must not
-# change what a failed night reports.
+echo "== a created_at that does not parse =="
+# The unparseable value is the only thing that explains the warning,
+# so it has to survive into it.
+markers "$WORK/unparsed"
+FUZZ_RESULT=cancelled GH_CREATED_AT='not-a-time' \
+    run_walker "$WORK/unparsed"
+assert_called "--no-artifact" "it reports anyway"
+if [[ "$OUT" == *"cannot parse created_at 'not-a-time'"* ]]; then
+    green "ok: the warning carries the value that would not parse"
+else
+    red "FAIL: the warning does not carry the unparseable created_at:"
+    printf '%s\n' "$OUT" | sed 's/^/    /' >&2
+    FAILURES=$((FAILURES + 1))
+fi
+
+echo
+echo "== a failure whose markers explain it is not interrogated =="
+# No `gh` call is needed when the artifact arrived, and a broken query
+# must not change what a failed night reports.
 markers "$WORK/failed" ran info target:fuzz_alpha
 FUZZ_RESULT=failure GH_CREATED_AT='' run_walker "$WORK/failed"
 assert_status 0 "a failed fuzz job"
 assert_called "fuzz_alpha $WORK/failed/fuzz_alpha.log" "reports its target"
 assert_call_count 1 "and nothing else"
-assert_asked_github_nothing "a failure asks GitHub nothing"
+assert_asked_github_nothing "a failure with an artifact asks GitHub nothing"
+
+echo
+echo "== a failure that waited out the queue limit =="
+# GitHub's other reading of the limit: the starved night ends as
+# `failure`. It is the same night, and gets the same diagnosis.
+markers "$WORK/starved-failure"
+FUZZ_RESULT=failure GH_CREATED_AT="$(hours_ago 23)" \
+    run_walker "$WORK/starved-failure"
+assert_status 0 "a failure 23 hours in with no artifact"
+assert_called "--queue-limit" "it is filed as starved"
+assert_not_called "--no-artifact" "not as a lost artifact"
+assert_asked_github "api repos/shakenfist/ryll/actions/runs/424242 --jq .created_at" \
+    "it asked for this run's creation time"
+
+markers "$WORK/young-failure"
+FUZZ_RESULT=failure GH_CREATED_AT="$(hours_ago 1)" \
+    run_walker "$WORK/young-failure"
+assert_called "--no-artifact" "a young failure with no artifact is a lost artifact"
+assert_not_called "--queue-limit" "and is not called starved"
+
+markers "$WORK/unread-failure"
+FUZZ_RESULT=failure GH_CREATED_AT='' run_walker "$WORK/unread-failure"
+assert_called "--no-artifact" "an unreadable age leaves a failure a lost artifact"
+assert_not_called "--queue-limit" "and does not claim it was starved"
 
 echo
 echo "== no result at all behaves as before =="

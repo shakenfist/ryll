@@ -47,31 +47,32 @@
 #   FUZZ_RESULT  (optional) the fuzz job's `result`. When it is
 #                `cancelled` the walk first decides whether this
 #                cancellation is one to speak about; see below.
+#                Otherwise the run's age is read only when no
+#                artifact arrived.
 #   GH           (optional) the `gh` command, for tests to stub.
 #   FUZZ_STARVED_HOURS (optional) the age, in hours, past which a
-#                cancelled run is read as the queue limit. Default 20.
+#                run is read as the queue limit. Default 20.
 #   GITHUB_REPOSITORY, GITHUB_RUN_ID (from the runner) name the run
 #                whose age is read.
 #
-# Cancellation is the one job result this script has to interpret
-# rather than report. GitHub documents a job held past the 24-hour
-# queue limit as *failed* on one page and *cancelled* on another, so
-# the lane cannot rest on either reading; it asks instead whether this
-# run was starved, which it can observe:
+# GitHub documents a job held past the 24-hour queue limit as *failed*
+# on one page and *cancelled* on another, so the lane cannot rest on
+# either reading; it asks instead whether this run was starved, which
+# it can observe from the run's age:
 #
-#   * a run cancelled when it is nearly a day old was waiting for a
-#     runner that never came, whatever GitHub calls that ending. When
-#     no artifact arrived -- the job never started, so it uploaded
-#     nothing -- it is filed as --queue-limit, whose body points at the
-#     runner pool rather than at the artifact steps;
+#   * a run nearly a day old with no artifact was waiting for a runner
+#     that never came, whichever of the two results it ended with: the
+#     job never started, so it uploaded nothing. It is filed as
+#     --queue-limit, whose body points at the runner pool rather than
+#     at the artifact steps;
 #   * a run cancelled while it is young was superseded by a manual
 #     dispatch -- the fuzz job's cancel-in-progress is true for
 #     workflow_dispatch alone, so that is the only cancellation this
 #     lane produces deliberately -- or stopped by hand. Both are
 #     explained, and neither is news.
 #
-# When the run's age cannot be read at all, it reports, and the
-# warning carries the first line of the error. An issue filed about a
+# When the run's age cannot be read at all, it reports --no-artifact,
+# and the warning carries the first line of the error. An issue filed about a
 # superseded dispatch is noise someone closes; a silent lane is the
 # failure this script exists to prevent. The same goes for a
 # FUZZ_STARVED_HOURS that is not a whole number: it falls back to the
@@ -122,7 +123,7 @@ fi
 
 # Set by cancellation_is_news when the cancellation was read as the
 # queue limit, so the run-level branch below files --queue-limit
-# rather than --no-artifact.
+# rather than --no-artifact without asking GitHub a second time.
 STARVED=0
 
 AGE_ERR="$(mktemp)"
@@ -133,7 +134,7 @@ trap 'rm -f "${AGE_ERR}"' EXIT
 # run is when the cron fired, so for a job that never started it is
 # also how long that job sat in the queue.
 run_age_hours() {
-    local created now
+    local created epoch now
     if ! created="$("${GH}" api \
             "repos/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
             --jq .created_at 2>"${AGE_ERR}")"; then
@@ -145,12 +146,12 @@ run_age_hours() {
         echo "gh api returned no created_at"
         return 1
     fi
-    if ! created="$(date -u -d "${created}" +%s 2>/dev/null)"; then
+    if ! epoch="$(date -u -d "${created}" +%s 2>/dev/null)"; then
         echo "cannot parse created_at '${created}'"
         return 1
     fi
     now="$(date -u +%s)"
-    echo "$(( (now - created) / 3600 ))"
+    echo "$(( (now - epoch) / 3600 ))"
 }
 
 # A cancellation this lane produced on purpose is not news; one that
@@ -175,6 +176,23 @@ cancellation_is_news() {
          "under the ${STARVED_HOURS}h mark: a manual dispatch superseded it," \
          "or it was stopped by hand. Nothing to file."
     return 1
+}
+
+# The same question for a fuzz job that did not end `cancelled`, asked
+# only when its artifact is missing: GitHub's other reading of the
+# queue limit. An unreadable age is no evidence of starvation, so it
+# answers no and the run is filed as a missing artifact.
+starved_without_cancellation() {
+    local age
+    if [ "${FUZZ_RESULT:-}" = 'cancelled' ]; then
+        return 1
+    fi
+    if ! age="$(run_age_hours)"; then
+        echo "::warning::this run's age could not be read (${age}); filing" \
+             "the missing artifact as one"
+        return 1
+    fi
+    [ "${age}" -ge "${STARVED_HOURS}" ]
 }
 
 if [ "${FUZZ_RESULT:-}" = 'cancelled' ] && ! cancellation_is_news; then
@@ -252,16 +270,16 @@ fi
 # after checkout, ahead of everything else that can fail, so its
 # presence means the artifact round-tripped; its absence means either
 # the download was empty or checkout itself failed, and in both cases
-# the fuzz job's own failure is still unread -- unless the run was
-# read as starved above, when the job never started and there was
-# nothing to upload. The three carry different issue titles, so a
+# the fuzz job's own failure is still unread -- unless the run is old
+# enough to have been starved, when the job never started and there
+# was nothing to upload. The three carry different issue titles, so a
 # spell of missing artifacts or starved nights cannot dedup on top of
 # a genuine run failure and bury it.
 RUN_MODE=""
 if [ "${RUN_LEVEL}" -eq 1 ]; then
     if [ -f "${LOG_DIR}/run-info.txt" ]; then
         RUN_MODE=--run-failure
-    elif [ "${STARVED}" -eq 1 ]; then
+    elif [ "${STARVED}" -eq 1 ] || starved_without_cancellation; then
         RUN_MODE=--queue-limit
         RUN_LEVEL_WHY="the fuzz job waited out the job queue limit"
     else

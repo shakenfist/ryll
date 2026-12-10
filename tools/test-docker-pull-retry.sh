@@ -225,6 +225,48 @@ assert_status 0 'a Dockerfile ending in FROM scratch'
 assert_pulls 1 'only the real image is pulled'
 
 echo
+echo '── A Dockerfile that needs no image pulled succeeds ─────'
+# Every FROM is scratch or a stage: there is nothing to pull, which is
+# not the same as a parse that found no FROM at all.
+printf 'FROM scratch AS base\nCOPY hello /\nFROM base\n' > "$WORK/scratch-only.Dockerfile"
+reset_stub 0
+run_puller "$WORK/scratch-only.Dockerfile"
+assert_status 0 'a Dockerfile built only from scratch'
+assert_pulls 0 'nothing is pulled'
+
+echo
+echo '── A FROM continued over a backslash is joined ──────────'
+# Docker accepts it; reading the line alone would pull `\` three times
+# and fail a build Docker would have run.
+printf 'FROM --platform=linux/amd64 \\\n    docker.io/library/debian:trixie \\\n    AS build\nFROM build\n' \
+    > "$WORK/continued.Dockerfile"
+reset_stub 0
+run_puller "$WORK/continued.Dockerfile"
+assert_status 0 'a FROM split across lines'
+assert_pulls 1 'one image is pulled'
+assert_pulled 'docker.io/library/debian:trixie' 'the reference from the continuation'
+
+echo
+echo '── A bad DOCKER_PULL_ATTEMPTS falls back, bounded ───────'
+# A count the give-up test cannot compare would retry for ever, so each
+# run is under timeout: a regression fails here rather than hangs.
+for bad in many 0 -1; do
+    reset_stub 99
+    OUT="$(PATH="$WORK/bin:$PATH" DOCKER_PULL_SLEEP=0 DOCKER_PULL_ATTEMPTS="$bad" \
+        timeout 10 "$PULLER" "$WORK/one.Dockerfile" 2>&1)"
+    STATUS=$?
+    assert_status 1 "DOCKER_PULL_ATTEMPTS=$bad gives up"
+    assert_pulls 3 "DOCKER_PULL_ATTEMPTS=$bad falls back to three attempts"
+    assert_contains "DOCKER_PULL_ATTEMPTS='$bad' is not valid" "it warns about '$bad'"
+done
+reset_stub 0
+OUT="$(PATH="$WORK/bin:$PATH" DOCKER_PULL_SLEEP=soon \
+    timeout 10 "$PULLER" "$WORK/one.Dockerfile" 2>&1)"
+STATUS=$?
+assert_status 0 'a bad DOCKER_PULL_SLEEP still pulls'
+assert_contains "DOCKER_PULL_SLEEP='soon' is not valid" 'it warns about the bad sleep'
+
+echo
 echo '── A syntax directive below the header is a comment ─────'
 # Docker reads directives only before the first comment, blank line or
 # instruction; one further down is prose, and pulling it would fail.
@@ -292,6 +334,37 @@ run_puller "$REPO_ROOT/.devcontainer/Dockerfile"
 assert_status 0 'the devcontainer Dockerfile'
 assert_pulled 'mcr.microsoft.com/devcontainers/base:debian' 'its base image'
 assert_pulled 'docker/dockerfile:1' 'its syntax frontend'
+
+echo
+echo '── The real rdp-smoke Dockerfile parses ─────────────────'
+reset_stub 0
+run_puller "$REPO_ROOT/tools/rdp-smoke/Dockerfile"
+assert_status 0 'the rdp-smoke Dockerfile'
+assert_pulls 1 'one image is pulled'
+assert_pulled 'debian:13' 'its base image'
+
+echo
+echo '── Both Makefile targets still pull through the retry ───'
+# Everything above is moot if a target stops calling the wrapper, and
+# that reads exactly like the single-attempt build it replaced.
+assert_target_pulls() {
+    local target="$1" dockerfile="$2"
+    if awk -v target="$target:" -v want="tools/docker-pull-retry.sh $dockerfile" '
+            $1 == target { in_target = 1; next }
+            in_target && !/^\t/ { in_target = 0 }
+            in_target && index($0, want) { found = 1 }
+            in_target && found && /docker build/ { ok = 1 }
+            END { exit !ok }' "$REPO_ROOT/Makefile"; then
+        green "ok: make $target pulls $dockerfile's images before building"
+    else
+        red "FAIL: make $target no longer runs tools/docker-pull-retry.sh"
+        red "      $dockerfile ahead of its docker build"
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+# shellcheck disable=SC2016
+assert_target_pulls devcontainer '$(DEVCONTAINER_DIR)/Dockerfile'
+assert_target_pulls rdp-smoke-image tools/rdp-smoke/Dockerfile
 
 echo
 if [ "$FAILURES" -eq 0 ]; then

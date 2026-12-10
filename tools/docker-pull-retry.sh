@@ -2,16 +2,10 @@
 # docker-pull-retry.sh — pull the external images a Dockerfile needs,
 # retrying a pull that failed in transit.
 #
-# Every `sfcbr` CI runner is ephemeral, so it starts with a cold Docker
-# image store and re-pulls the devcontainer's base image from an
-# external registry on every job that touches a `make` target. A single
-# truncated or corrupted layer blob is then a hard job failure: `docker
-# build` reports `failed to register layer: archive/tar: invalid tar
-# header` in `Step 1/11`, twenty-five seconds in, and every step after
-# it is skipped. That happened to a lockfile-only pull request on the
-# merge queue and ejected it (#364). Nothing in a diff can influence a
-# base-image pull, so the retry belongs here rather than in whatever
-# called make.
+# A CI runner starts with a cold image store, so a truncated layer blob
+# from an external registry fails the job on a change that could not
+# have caused it. Why, and what this deliberately does not do: "The
+# base image pull is retried" in docs/ci.md.
 #
 # What it does, in order, for each image the Dockerfile names:
 #
@@ -25,8 +19,12 @@
 #     `FROM quay.io/pypa/manylinux_2_28_${ARCH}` is one. It says so on
 #     stderr rather than guessing, and the caller keeps whatever
 #     arrangement it had;
-#   * otherwise pulls it, up to DOCKER_PULL_ATTEMPTS times, sleeping
-#     DOCKER_PULL_SLEEP seconds and then twice that between tries.
+#   * otherwise pulls it, up to DOCKER_PULL_ATTEMPTS times (default 3),
+#     sleeping DOCKER_PULL_SLEEP seconds (default 5) and then twice
+#     that between tries. An attempt count that is not a positive
+#     whole number, or a sleep that is not a whole number, falls back
+#     to its default with a warning: a bad count would otherwise make
+#     the give-up test fail and retry for ever.
 #
 # The images are the `FROM` lines and, when the file carries one, the
 # `# syntax=` directive's frontend image: BuildKit fetches that from a
@@ -40,7 +38,12 @@
 # stage of the same build (`FROM builder`, after `AS builder`) is the
 # exception, and is skipped: there is no such image to pull, and
 # treating one as an image would fail the first multi-stage Dockerfile
-# this is pointed at. So is `FROM scratch`.
+# this is pointed at. So is `FROM scratch`. A Dockerfile whose every
+# FROM is one of those needs nothing pulled, and succeeds.
+#
+# A FROM continued over a backslash is joined before it is read. A
+# FROM line inside a `RUN <<EOF` heredoc is not told apart from an
+# instruction; no Dockerfile this is pointed at has one.
 #
 # Only the devcontainer and rdp-smoke Makefile targets call this.
 # `.devcontainer/wheel/Dockerfile` and `tools/kasm/Dockerfile` take
@@ -55,8 +58,20 @@
 
 set -uo pipefail
 
-ATTEMPTS="${DOCKER_PULL_ATTEMPTS:-3}"
-SLEEP="${DOCKER_PULL_SLEEP:-5}"
+# The variable named $1 if it matches the pattern $3, else the default
+# $2 with a warning.
+setting() {
+    local name="$1" default="$2" pattern="$3" value
+    value="${!name:-$default}"
+    if ! [[ "$value" =~ $pattern ]]; then
+        echo "docker-pull-retry: $name='$value' is not valid here; using $default" >&2
+        value="$default"
+    fi
+    echo "$value"
+}
+
+ATTEMPTS="$(setting DOCKER_PULL_ATTEMPTS 3 '^[1-9][0-9]*$')"
+SLEEP="$(setting DOCKER_PULL_SLEEP 5 '^[0-9]+$')"
 
 if [ "$#" -eq 0 ]; then
     echo "usage: $0 <dockerfile> [<dockerfile> ...]" >&2
@@ -66,10 +81,11 @@ fi
 # The images one Dockerfile names, in the order BuildKit needs them:
 # the syntax frontend first, then each FROM. `--platform=` and any
 # other flag between FROM and the reference is dropped, as is a
-# trailing `AS <name>`. Two FROM references are not images and are
-# left out: a stage an earlier AS declared, matched case-insensitively
-# because Docker lowercases stage names, and `scratch`, which is
-# reserved and cannot be pulled.
+# trailing `AS <name>`. Two FROM references are not images, and print
+# an empty line so the caller can still count the FROM: a stage an
+# earlier AS declared, matched case-insensitively because Docker
+# lowercases stage names, and `scratch`, which is reserved and cannot
+# be pulled.
 images_in() {
     awk '
         # Parser directives are honoured only in the leading run of
@@ -89,6 +105,15 @@ images_in() {
         }
         { in_body = 1 }
         /^[ \t]*#/ { next }
+        /\\[ \t]*$/ {
+            sub(/\\[ \t]*$/, "")
+            held = held $0 " "
+            next
+        }
+        held != "" {
+            $0 = held $0
+            held = ""
+        }
         tolower($1) == "from" {
             # Skip FROM and any --flag before the reference.
             i = 2
@@ -103,7 +128,9 @@ images_in() {
             if (i + 2 <= NF && tolower($(i + 1)) == "as") {
                 stage[tolower($(i + 2))] = 1
             }
-            if (ref != "scratch" && !(ref in stage)) {
+            if (ref == "scratch" || (ref in stage)) {
+                print ""
+            } else {
                 print $i
             }
         }
@@ -146,8 +173,8 @@ for file in "$@"; do
 
     FOUND=0
     while IFS= read -r image; do
-        [ -n "$image" ] || continue
         FOUND=$((FOUND + 1))
+        [ -n "$image" ] || continue
         case "$image" in
             *'$'*)
                 echo "docker-pull-retry: skipping $image in $file: it holds a build argument" >&2

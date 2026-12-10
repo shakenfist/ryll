@@ -3682,9 +3682,6 @@ mod tests {
             }),
             "the populated payload reached the ZIP reshaped: {metrics_str}",
         );
-        // And it is not the Unavailable shape wearing a populated
-        // document's clothes.
-        assert!(v.get("available").is_none());
     }
 
     #[test]

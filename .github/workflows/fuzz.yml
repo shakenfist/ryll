@@ -328,13 +328,14 @@ jobs:
     # filing its own. A branch dispatch still runs the fuzz job and
     # still uploads its logs; it just does not speak.
     #
-    # `cancelled` is not excluded: GitHub documents a job held past the
-    # 24-hour queue limit as failed on one page and cancelled on
-    # another, and a night starved of `l` runners has to be heard under
-    # either reading. tools/report-fuzz-run.sh tells a starved run from
-    # a superseded dispatch by the run's age, and that also covers a
-    # `timeout-minutes` kill arriving as `cancelled`. See "The 24-hour
-    # queue limit" in docs/ci.md.
+    # This runs for a cancelled fuzz job as well as a failed one:
+    # GitHub documents a job held past the 24-hour queue limit as failed
+    # on one page and cancelled on another, and a night starved of `l`
+    # runners has to be heard under either reading.
+    # tools/report-fuzz-run.sh tells a starved run from a superseded
+    # dispatch by the run's age, which also covers a `timeout-minutes`
+    # kill arriving as `cancelled`. See "The 24-hour queue limit" in
+    # docs/ci.md.
     #
     # `always()` schedules this job after a cancellation but does not
     # exempt it from one, so a run-level cancellation can take it down

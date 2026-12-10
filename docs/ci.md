@@ -582,8 +582,8 @@ Six details in the arrangement are load-bearing:
   either checkout itself failed — it is the one step ahead of the
   marker, and the `--no-artifact` body names it first — or the
   logs never arrived at all; both leave the fuzz job's own
-  failure unread, so both are `--no-artifact` — unless the fuzz
-  job was cancelled after waiting out the queue limit, when it is
+  failure unread, so both are `--no-artifact` — unless the run
+  is old enough to have waited out the queue limit, when it is
   `--queue-limit` (see ["The 24-hour queue
   limit"](#the-24-hour-queue-limit)). The
   modes are separate because they are different bugs with
@@ -1329,7 +1329,7 @@ pull request from the merge queue
 
 `make devcontainer` and `make rdp-smoke-image` therefore pull their
 base images through `tools/docker-pull-retry.sh` before building,
-which retries a failed pull three times with a widening gap. Two
+which retries a failed pull three times with a widening gap. Three
 things it deliberately does not do:
 
 - it does not pull an image the local store already has, so a warm
@@ -1529,25 +1529,25 @@ not read either sentence as settled. Concretely:
 
 Settling it would need an observation, not another reading of the
 docs: register a job against a token no runner advertises, leave
-it, and record the `conclusion` it ends with. Nothing now waits on
-that, because the fuzz lane no longer asks the question. Its report
-job runs for a `cancelled` fuzz job as well as a failed one, and
-`tools/report-fuzz-run.sh` decides what to do with the
-cancellation by asking something this repository *can* observe:
-how old the run is.
+it, and record the `conclusion` it ends with. The fuzz lane does
+not depend on the answer. Its report job runs for a `cancelled` fuzz
+job as well as a failed one, and `tools/report-fuzz-run.sh` asks
+something this repository *can* observe instead: how old the run is.
 
 | Fuzz job ended | How old the run was | What the lane does |
 |---|---|---|
-| `failure` | any | reports, as it always did |
-| `cancelled` | 20 hours or more | reports `--queue-limit` ("Nightly fuzz run never got a runner"): it waited out the queue limit |
+| `failure`, artifact arrived | not read | reports from the markers |
+| `failure`, no artifact | 20 hours or more | reports `--queue-limit` ("Nightly fuzz run never got a runner"): it waited out the queue limit |
+| `failure`, no artifact | under 20 hours, or could not be read | reports `--no-artifact` |
+| `cancelled` | 20 hours or more | reports `--queue-limit` when no artifact arrived |
 | `cancelled` | under 20 hours | says nothing: a manual dispatch superseded it, or someone stopped it |
 | `cancelled` | could not be read | reports `--no-artifact`, with the query's error in the warning |
 
 `--queue-limit` has its own title and a body that sends the reader
 to the `l` runner pool rather than to the artifact steps, so a
 starved night and a lost artifact do not dedup onto one thread. It
-applies only when no artifact arrived; a cancelled run that did
-upload its markers is reported from them as usual.
+applies only when no artifact arrived; a run that did upload its
+markers is reported from them as usual.
 
 Reading the age needs `actions: read`, which the report job grants
 itself: job-level permissions replace the workflow's, which grant
@@ -1566,8 +1566,8 @@ wrong reason rather than a wrong one.
 One thing this cannot reach. `always()` schedules the report job
 after a cancellation but does not exempt it from one, so a
 run-level cancellation may take the job with it before it files.
-The queue-limit report is therefore best-effort, which is still
-better than not running the job for a cancellation at all.
+The queue-limit report for a cancelled run is therefore
+best-effort.
 
 ## Build network isolation
 
