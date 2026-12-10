@@ -320,6 +320,21 @@ assert_status 1 'a file the parse read no FROM from'
 assert_contains 'read no FROM line' 'it says the parse found nothing'
 
 echo
+printf '# syntax=docker/dockerfile:1\nRUN true\n' > "$WORK/syntax-only.Dockerfile"
+reset_stub 0
+run_puller "$WORK/syntax-only.Dockerfile"
+assert_status 1 'a syntax directive is not a FROM'
+assert_contains 'read no FROM line' 'it says the parse found no FROM there either'
+
+echo
+echo '── A FROM in a trailing continuation is still read ──────'
+printf 'FROM docker.io/library/debian:trixie \\\n' > "$WORK/dangling.Dockerfile"
+reset_stub 0
+run_puller "$WORK/dangling.Dockerfile"
+assert_status 0 'a Dockerfile ending in a backslash'
+assert_pulled 'docker.io/library/debian:trixie' 'the FROM the continuation held'
+
+echo
 echo '── A missing file is an error ───────────────────────────'
 reset_stub 0
 run_puller "$WORK/not-here.Dockerfile"
@@ -328,7 +343,8 @@ assert_status 1 'a Dockerfile that does not exist'
 echo
 echo '── The real devcontainer Dockerfile parses ──────────────'
 # The fixtures above cannot catch a parse that works on them and not on
-# the file the Makefile actually passes.
+# the file the Makefile actually passes. The literals are that file's
+# images, so a base-image bump updates them here too.
 reset_stub 0
 run_puller "$REPO_ROOT/.devcontainer/Dockerfile"
 assert_status 0 'the devcontainer Dockerfile'

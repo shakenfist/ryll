@@ -1475,8 +1475,9 @@ stays starved, in precisely the condition it was written for.
 Left to queue, night N is ended by GitHub's job-queue limit after
 24 hours instead, and the walk reads that by the run's age and
 files it: see ["The 24-hour queue limit"](#the-24-hour-queue-limit).
-The only young cancellation left is a dispatch superseding a
-nightly, which is the one the walk is right to ignore.
+The only young cancellation the lane makes itself is a dispatch
+superseding a nightly, and the walk is right to file nothing about
+that run beyond the markers it uploaded.
 
 `rdp-smoke.yml` has the same problem with a third event: it also
 runs on `pull_request`, where the general rule wants superseded runs
@@ -1540,7 +1541,7 @@ something this repository *can* observe instead: how old the run is.
 | `failure`, no artifact | 20 hours or more | reports `--queue-limit` ("Nightly fuzz run never got a runner"): it waited out the queue limit |
 | `failure`, no artifact | under 20 hours, or could not be read | reports `--no-artifact` |
 | `cancelled` | 20 hours or more | reports `--queue-limit` when no artifact arrived |
-| `cancelled` | under 20 hours | says nothing: a manual dispatch superseded it, or someone stopped it |
+| `cancelled` | under 20 hours | reports from any markers it uploaded, and files nothing about the run itself: a manual dispatch superseded it, or someone stopped it |
 | `cancelled` | could not be read | reports `--no-artifact`, with the query's error in the warning |
 
 `--queue-limit` has its own title and a body that sends the reader
@@ -1549,6 +1550,16 @@ starved night and a lost artifact do not dedup onto one thread. It
 applies only when no artifact arrived; a run that did upload its
 markers is reported from them as usual.
 
+A young cancellation explains why the run ended, not a target that
+had already failed before it: the upload is `if: always()`, so a
+nightly superseded part way through its loop still brings its
+markers, and they are filed. What it suppresses is the run-level
+issue for the loop it cut short. A job killed by `timeout-minutes`
+is young as well, and if GitHub reports that as `cancelled` the
+truncation itself goes unfiled; telling it from a supersession
+needs evidence the run's age does not carry
+([#906](https://github.com/shakenfist/ryll/issues/906)).
+
 Reading the age needs `actions: read`, which the report job grants
 itself: job-level permissions replace the workflow's, which grant
 only `contents: read`. `tools/test-report-fuzz-run.sh` checks the
@@ -1556,9 +1567,10 @@ grant is there, since its stub `gh` answers regardless of scope.
 
 The threshold is `FUZZ_STARVED_HOURS`, 20 by default: comfortably
 under the limit it stands in for, and far above the minutes a
-superseding dispatch takes to arrive. A value that is not a whole
-number falls back to 20 with a warning, rather than to a failed
-comparison that would read every cancellation as young. A dispatch that happens to
+superseding dispatch takes to arrive. A value that is not a
+positive whole number falls back to 20 with a warning, rather than
+to a failed comparison that would read every cancellation as young,
+or to a zero that would read every one as starved. A dispatch that happens to
 supersede a nightly in the twentieth hour files an issue about a
 night that was genuinely starved, which is the right answer for the
 wrong reason rather than a wrong one.

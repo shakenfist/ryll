@@ -87,9 +87,11 @@ jobs:
     # (#329), so a nightly can still be sitting unstarted when the next
     # one is created -- and cancel-in-progress cancels pending members
     # of a group as well as running ones. With a flat `true`, night N
-    # would be cancelled by night N+1, the report job skips `cancelled`,
-    # and the lane goes silent in precisely the runner-starvation
-    # condition it was written for, every night the pool stays starved.
+    # would be cancelled by night N+1, tools/report-fuzz-run.sh reads a
+    # cancellation that young as a superseded run and files nothing
+    # about the run itself, and the lane goes silent in precisely the
+    # runner-starvation condition it was written for, every night the
+    # pool stays starved.
     # Left to queue instead, night N is ended by GitHub's job-queue
     # limit after 24h, which is at worst no worse -- and a day later.
     # Whether that ending arrives as `failure` or as `cancelled` is
@@ -333,9 +335,9 @@ jobs:
     # on one page and cancelled on another, and a night starved of `l`
     # runners has to be heard under either reading.
     # tools/report-fuzz-run.sh tells a starved run from a superseded
-    # dispatch by the run's age, which also covers a `timeout-minutes`
-    # kill arriving as `cancelled`. See "The 24-hour queue limit" in
-    # docs/ci.md.
+    # dispatch by the run's age. A `timeout-minutes` kill arriving as
+    # `cancelled` is young too, so only its markers are reported
+    # (#906). See "The 24-hour queue limit" in docs/ci.md.
     #
     # `always()` schedules this job after a cancellation but does not
     # exempt it from one, so a run-level cancellation can take it down

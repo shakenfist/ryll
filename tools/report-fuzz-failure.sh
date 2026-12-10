@@ -41,8 +41,8 @@
 #
 # The third form is for the case where the report job could not read
 # the fuzz job's logs at all, and the fourth for the one case where
-# that is expected: the job was cancelled after waiting out GitHub's
-# 24-hour queue limit, so it never started. tools/report-fuzz-run.sh
+# that is expected: the job waited out GitHub's 24-hour queue limit,
+# so it never started. tools/report-fuzz-run.sh
 # tells those two apart by the run's age.
 #
 # The last is for `make fuzz-fmt-check`. It gets its own mode because
@@ -300,11 +300,12 @@ case "${MODE}" in
         ;;
     queue-limit)
         {
-            printf 'The nightly fuzz job was cancelled without ever '
-            printf 'starting: it waited for a runner carrying the `l` '
-            printf 'label until GitHub ended it at its 24-hour job-queue '
-            printf 'limit. No target was built or fuzzed, and there are '
-            printf 'no logs, because there was no job to write them.\n\n'
+            printf 'The nightly fuzz job ended without ever starting: '
+            printf 'it waited for a runner carrying the `l` label until '
+            printf 'GitHub ended it at its 24-hour job-queue limit, which '
+            printf 'GitHub reports as a failure or as a cancellation. No '
+            printf 'target was built or fuzzed, and there are no logs, '
+            printf 'because there was no job to write them.\n\n'
             printf 'Run: %s\n\n' "${WORKFLOW_URL:-unknown}"
             printf 'This is not a bug in the fuzz targets or in this '
             printf 'repository. Start from the runner pool: whether `l` '
@@ -312,11 +313,11 @@ case "${MODE}" in
             printf 'else was holding them. The pool is shared across '
             printf 'every repository, and this job asks for one runner '
             printf 'for up to ninety minutes.\n\n'
-            printf 'The lane reads a cancellation as starvation when the '
-            printf 'run was at least `FUZZ_STARVED_HOURS` (20 by default) '
-            printf 'old. If the run log shows the job did start, it was '
-            printf 'cancelled some other way, and the artifact steps are '
-            printf 'the place to look instead.\n\n'
+            printf 'The lane reads a run with no artifact as starved when '
+            printf 'it was at least `FUZZ_STARVED_HOURS` (20 by default) '
+            printf 'old. If the run log shows the job did start, it ended '
+            printf 'some other way, and the artifact steps are the place '
+            printf 'to look instead.\n\n'
             footer
         } > "${BODY_FILE}"
         ;;

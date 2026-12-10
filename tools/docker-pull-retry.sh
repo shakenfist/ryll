@@ -78,16 +78,41 @@ if [ "$#" -eq 0 ]; then
     exit 1
 fi
 
-# The images one Dockerfile names, in the order BuildKit needs them:
-# the syntax frontend first, then each FROM. `--platform=` and any
-# other flag between FROM and the reference is dropped, as is a
-# trailing `AS <name>`. Two FROM references are not images, and print
-# an empty line so the caller can still count the FROM: a stage an
-# earlier AS declared, matched case-insensitively because Docker
-# lowercases stage names, and `scratch`, which is reserved and cannot
-# be pulled.
+# The images one Dockerfile names, in the order BuildKit needs them,
+# one `<kind><TAB><ref>` record each: `syntax` for the frontend, then
+# `from` for each FROM. The kinds are separate so the caller counts
+# FROM lines alone; a directive is not evidence the parse read any.
+# `--platform=` and any other flag between FROM and the reference is
+# dropped, as is a trailing `AS <name>`. Two FROM references are not
+# images and carry an empty ref, so the caller can still count the
+# FROM: a stage an earlier AS declared, matched case-insensitively
+# because Docker lowercases stage names, and `scratch`, which is
+# reserved and cannot be pulled.
 images_in() {
     awk '
+        function from_line(    i, ref) {
+            if (tolower($1) != "from") {
+                return
+            }
+            # Skip FROM and any --flag before the reference.
+            i = 2
+            while (i <= NF && substr($i, 1, 2) == "--") {
+                i++
+            }
+            if (i > NF) {
+                return
+            }
+            ref = tolower($i)
+            # `AS <name>` declares a stage this build can name later.
+            if (i + 2 <= NF && tolower($(i + 1)) == "as") {
+                stage[tolower($(i + 2))] = 1
+            }
+            if (ref == "scratch" || (ref in stage)) {
+                print "from\t"
+            } else {
+                print "from\t" $i
+            }
+        }
         # Parser directives are honoured only in the leading run of
         # `# key=value` lines; anything else -- a plain comment, a
         # blank line, an instruction -- ends it, so a `# syntax=`
@@ -98,7 +123,7 @@ images_in() {
                 sub(/^#[ \t]*[Ss][Yy][Nn][Tt][Aa][Xx][ \t]*=[ \t]*/, "", line)
                 sub(/[ \t].*$/, "", line)
                 if (line != "") {
-                    print line
+                    print "syntax\t" line
                 }
             }
             next
@@ -114,24 +139,13 @@ images_in() {
             $0 = held $0
             held = ""
         }
-        tolower($1) == "from" {
-            # Skip FROM and any --flag before the reference.
-            i = 2
-            while (i <= NF && substr($i, 1, 2) == "--") {
-                i++
-            }
-            if (i > NF) {
-                next
-            }
-            ref = tolower($i)
-            # `AS <name>` declares a stage this build can name later.
-            if (i + 2 <= NF && tolower($(i + 1)) == "as") {
-                stage[tolower($(i + 2))] = 1
-            }
-            if (ref == "scratch" || (ref in stage)) {
-                print ""
-            } else {
-                print $i
+        { from_line() }
+        # A last line ending in a backslash continues into nothing,
+        # and the FROM held in it still counts.
+        END {
+            if (held != "") {
+                $0 = held
+                from_line()
             }
         }
     ' "$1"
@@ -172,8 +186,10 @@ for file in "$@"; do
     fi
 
     FOUND=0
-    while IFS= read -r image; do
-        FOUND=$((FOUND + 1))
+    while IFS=$'\t' read -r kind image; do
+        if [ "$kind" = from ]; then
+            FOUND=$((FOUND + 1))
+        fi
         [ -n "$image" ] || continue
         case "$image" in
             *'$'*)

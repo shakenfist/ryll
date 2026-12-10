@@ -438,6 +438,22 @@ assert_not_called "--no-artifact" "no starved-night issue"
 assert_summary_contains "superseded rather" "the summary says why it kept quiet"
 
 echo
+echo "== a superseded run that had already found a crash =="
+# The upload is `if: always()`, so a nightly cancelled part way through
+# the loop still brings its markers. The supersession explains the run
+# ending; it does not explain a target that failed before it.
+markers "$WORK/superseded-crash" info target:fuzz_alpha fmt
+FUZZ_RESULT=cancelled GH_CREATED_AT="$(hours_ago 1)" \
+    run_walker "$WORK/superseded-crash"
+assert_status 0 "a young cancellation with markers"
+assert_called "fuzz_alpha $WORK/superseded-crash/fuzz_alpha.log" \
+    "the target that failed is reported"
+assert_called "--fmt-failure $WORK/superseded-crash/fmt/check.log" \
+    "so is the format check"
+assert_not_called "--run-failure" "the cut-short loop is not, being explained"
+assert_call_count 2 "and nothing else is"
+
+echo
 echo "== a cancellation whose age cannot be read =="
 # Silence is the failure this script exists to prevent, so an
 # unreadable age reports rather than assumes.
@@ -481,10 +497,23 @@ markers "$WORK/knob-bad"
 FUZZ_RESULT=cancelled FUZZ_STARVED_HOURS=twenty GH_CREATED_AT="$(hours_ago 23)" \
     run_walker "$WORK/knob-bad"
 assert_called "--queue-limit" "a bad threshold falls back to the default, and reports"
-if [[ "$OUT" == *"FUZZ_STARVED_HOURS='twenty' is not a whole number"* ]]; then
+if [[ "$OUT" == *"FUZZ_STARVED_HOURS='twenty' is not a positive whole number"* ]]; then
     green "ok: it warns about the bad threshold"
 else
     red "FAIL: no warning about FUZZ_STARVED_HOURS='twenty':"
+    printf '%s\n' "$OUT" | sed 's/^/    /' >&2
+    FAILURES=$((FAILURES + 1))
+fi
+# Zero is the opposite failure: every cancellation is at least zero
+# hours old, so a superseding dispatch would be filed as starved.
+markers "$WORK/knob-zero"
+FUZZ_RESULT=cancelled FUZZ_STARVED_HOURS=0 GH_CREATED_AT="$(hours_ago 1)" \
+    run_walker "$WORK/knob-zero"
+assert_call_count 0 "a zero threshold falls back, and an hour-old cancellation stays young"
+if [[ "$OUT" == *"FUZZ_STARVED_HOURS='0' is not a positive whole number"* ]]; then
+    green "ok: it warns about the zero threshold"
+else
+    red "FAIL: no warning about FUZZ_STARVED_HOURS='0':"
     printf '%s\n' "$OUT" | sed 's/^/    /' >&2
     FAILURES=$((FAILURES + 1))
 fi
