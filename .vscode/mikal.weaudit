@@ -264,10 +264,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/test-report-fuzz-failure.sh",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/web/assets/index.html",
       "author": "mikal"
     },
@@ -600,10 +596,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/report-fuzz-failure.sh",
-      "author": "mikal"
-    },
-    {
       "path": "tools/review-tracking.sh",
       "author": "mikal"
     },
@@ -856,10 +848,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/fuzz.yml",
-      "author": "mikal"
-    },
-    {
       "path": ".github/actions/cargo-cache/action.yml",
       "author": "mikal"
     },
@@ -877,10 +865,6 @@
     },
     {
       "path": ".github/workflows/manual-build.yml",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
       "author": "mikal"
     },
     {

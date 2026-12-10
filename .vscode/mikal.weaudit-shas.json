@@ -33,17 +33,9 @@
       "sha": "55c965c127be1f6fb342d431401c90f799ae0ddc",
       "date": "2026-12-09"
     },
-    ".github/workflows/ci.yml": {
-      "sha": "41dc3467cf2cf14cb506695f0927422b97daf108",
-      "date": "2026-12-09"
-    },
     ".github/workflows/export-repo-config.yml": {
       "sha": "b9b3936053b8685ef0ae47f656b2f35aa62ba637",
       "date": "2026-10-05"
-    },
-    ".github/workflows/fuzz.yml": {
-      "sha": "7172846eb80e4becae3ac4ff087f35c26ec57783",
-      "date": "2026-12-09"
     },
     ".github/workflows/manual-build.yml": {
       "sha": "2140c87622ed3f29a943753d7e8bcdaf65f4537f",
@@ -797,10 +789,6 @@
       "sha": "972d2995fc2c2f6f194b383e4a0ace205aa7d9c8",
       "date": "2026-11-08"
     },
-    "tools/report-fuzz-failure.sh": {
-      "sha": "3d150ad6d5fffff3521927d219e644b0d445550d",
-      "date": "2026-11-08"
-    },
     "tools/review-tracking.sh": {
       "sha": "fcadd30b9cea7aec8c747c7f43ef1864bc01bbef",
       "date": "2026-11-08"
@@ -840,10 +828,6 @@
     "tools/test-rdp-smoke.py": {
       "sha": "6e1373befc811e7f3c4e965bcbe58d2f56ffa5ff",
       "date": "2026-11-08"
-    },
-    "tools/test-report-fuzz-failure.sh": {
-      "sha": "ba73b4de0f35e2c98b37fc9c2e7e7fcf23c3b60f",
-      "date": "2026-09-23"
     },
     "tools/test-usb-disk.sh": {
       "sha": "6291194d54fb64259540757263974c4afc7c89e0",
