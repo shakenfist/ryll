@@ -14,7 +14,15 @@ impl RyllApp {
     pub(in crate::app) fn gate_keyboard_focus(&mut self, ctx: &egui::Context) {
         // The bug report dialog's description box is the one widget that
         // takes typing; input forwarding is off while it is open.
-        if !self.show_bug_dialog {
+        //
+        // The open menu is the other case, and it is why F10 is a
+        // usable mnemonic rather than a key that opens a menu nobody
+        // can move around in: egui walks a menu's entries with the
+        // arrow keys and activates one with Enter or Space, and this
+        // guard drops the focus those need on every pass. So while the
+        // menu is open the guest does not get the keyboard and egui
+        // does.
+        if !self.show_bug_dialog && !self.menu_keyboard.has_keyboard(ctx) {
             keep_keyboard_for_guest(ctx);
         }
     }
@@ -54,6 +62,18 @@ impl RyllApp {
             let f8_pressed = ctx.input(|i| i.key_pressed(HostShortcut::Screenshot.key()));
             if f8_pressed {
                 self.screenshot_requested = true;
+            }
+        }
+
+        // F10 opens the menu, except during region selection (the
+        // entries it would reach are disabled then anyway) and while
+        // the bug report dialog is up, which owns the keyboard: the
+        // menu would take focus from the description box being typed
+        // into.
+        if !self.region_select_active && !self.show_bug_dialog {
+            let f10_pressed = ctx.input(|i| i.key_pressed(HostShortcut::Menu.key()));
+            if f10_pressed {
+                self.menu_keyboard.request_open();
             }
         }
 
@@ -112,9 +132,14 @@ impl RyllApp {
     }
 
     fn handle_input(&mut self, ctx: &egui::Context) {
-        // Don't forward input to the SPICE server when
-        // the bug report dialog or region selection is active.
-        if self.show_bug_dialog || self.region_select_active {
+        // Don't forward input to the SPICE server when the bug report
+        // dialog or region selection is active, or while the menu has
+        // the keyboard: the arrows and Enter that walk its entries
+        // would otherwise reach the guest as well, which is both a
+        // keystroke the user did not mean to send and, for Enter, one
+        // that is hard to undo.
+        if self.show_bug_dialog || self.region_select_active || self.menu_keyboard.has_keyboard(ctx)
+        {
             self.release_guest_keys();
             return;
         }
@@ -169,7 +194,7 @@ impl RyllApp {
 /// slider (#535). Called at the start of each pass, after egui has read this
 /// pass's Tab and arrow presses, it cancels the move they asked for and
 /// drops any focus already held.
-fn keep_keyboard_for_guest(ctx: &egui::Context) {
+pub(in crate::app) fn keep_keyboard_for_guest(ctx: &egui::Context) {
     ctx.memory_mut(|m| {
         m.move_focus(egui::FocusDirection::None);
         if let Some(id) = m.focused() {

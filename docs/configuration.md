@@ -349,9 +349,18 @@ by ryll and not forwarded to the guest VM.
 | Shortcut | Action |
 |----------|--------|
 | F8 | Save the current display as PNG(s) via a native file dialog |
+| F10 | Open the ☰ menu and give it the keyboard |
 | F11 | Toggle the live traffic viewer side panel |
 | F12 | Open / close the bug report dialog |
-| Escape | Close the bug report dialog, or skip region selection |
+| Escape | Close the ☰ menu or the bug report dialog, or skip region selection |
+
+F10 is the only keyboard route to the menu entries that have no
+shortcut of their own — **Obey guest size hints**, **USB**,
+**Folders** and **Protocol gaps**. While the menu is open the arrow
+keys walk its entries and Enter or Space activates one, and none of
+those keys reaches the guest: ryll stops forwarding input for as long
+as the menu has the keyboard, exactly as it does for the bug report
+dialog. Escape closes the menu and hands the keyboard back.
 
 On macOS, Cmd chords belong to the host: a key pressed while Cmd is
 held (Cmd+Q, Cmd+W, Cmd+C and so on) is not forwarded to the guest,

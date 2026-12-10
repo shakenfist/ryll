@@ -140,13 +140,22 @@ pub enum HostShortcut {
     TrafficViewer,
     /// Open or close the bug report dialog.
     BugReport,
+    /// Open the `☰` menu and hand it the keyboard.
+    ///
+    /// This is a mnemonic for the menu rather than a shortcut for one
+    /// of its entries, because the menu has grown from five entries to
+    /// eight since it was introduced and a per-entry key has to be
+    /// added again for each new one (#693). F10 is what a GTK or Qt
+    /// application opens its menu bar with.
+    Menu,
 }
 
 impl HostShortcut {
-    pub const ALL: [HostShortcut; 3] = [
+    pub const ALL: [HostShortcut; 4] = [
         HostShortcut::Screenshot,
         HostShortcut::TrafficViewer,
         HostShortcut::BugReport,
+        HostShortcut::Menu,
     ];
 
     /// The key that triggers this shortcut.
@@ -155,6 +164,7 @@ impl HostShortcut {
             HostShortcut::Screenshot => egui::Key::F8,
             HostShortcut::TrafficViewer => egui::Key::F11,
             HostShortcut::BugReport => egui::Key::F12,
+            HostShortcut::Menu => egui::Key::F10,
         }
     }
 

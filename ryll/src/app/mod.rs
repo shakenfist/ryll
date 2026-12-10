@@ -60,7 +60,7 @@ use reconnect::{forbid_retry_modal, ReconnectState};
 use resize::{resolution_notification_due, RESOLUTION_NOTIFY_DEBOUNCE};
 use stats::{BandwidthTracker, LatencyTracker, Statistics};
 use trigger_snapshot::{RegionSelectEnd, TriggerSnapshot, WindowShot};
-use ui::{TrafficViewer, UsbPanel, WebdavPanel};
+use ui::{MenuKeyboard, TrafficViewer, UsbPanel, WebdavPanel};
 use ui_state::UiStateTracker;
 
 /// Channel buffer sizes
@@ -316,6 +316,10 @@ pub struct RyllApp {
 
     /// Whether the "Protocol gaps" floating window is currently open.
     gaps_popup_open: bool,
+
+    /// Keyboard access to the `☰` menu: its popup id and a
+    /// pending request from the F10 mnemonic.
+    menu_keyboard: MenuKeyboard,
 
     // Notifications panel state
     show_notifications_panel: bool,
@@ -755,6 +759,7 @@ impl RyllApp {
             webdav: WebdavPanel::new(webdav_tx),
             traffic_viewer: TrafficViewer::new(),
             gaps_popup_open: false,
+            menu_keyboard: MenuKeyboard::default(),
             show_notifications_panel: false,
             notifications_panel_was_open_last_frame: false,
             enable_paste,

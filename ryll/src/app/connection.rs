@@ -181,6 +181,10 @@ impl RyllApp {
             enable_paste: _,
             paste_char_delay_ms: _,
             gaps_popup_open: _,
+            // Keyboard state for the menu. A reconnect neither opens
+            // nor closes it, and the popup id belongs to the widget,
+            // not to the session.
+            menu_keyboard: _,
             show_notifications_panel: _,
             notifications_panel_was_open_last_frame: _,
             traffic_viewer: _,
