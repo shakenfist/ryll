@@ -280,7 +280,8 @@ The derivation is **open-loop**: nothing feeds the receiver's
 bandwidth estimate (REMB/TWCC) back into the encoder, because
 `EncoderControl` carries only keyframe and stop. On a constrained
 link the encoder overshoots the path and the browser sees loss
-rather than a softer picture.
+rather than a softer picture. Tracked as
+[#550](https://github.com/shakenfist/ryll/issues/550).
 
 ### `EncoderTask`
 
@@ -644,18 +645,40 @@ Opus at 50 fps (20 ms per frame, 960 samples at 48 kHz), through
 the same `TrackLocalStaticRTP` consumer interface the real audio
 path uses.
 
-### Keyframe-on-attach
+### Keyframes: on attach, and on request
 
 The bridge sends `EncoderControl::RequestKeyframe` when the peer
 connection transitions to the `Connected` state, so the first
-frame the browser sees is always a full IDR. There is currently
-no RTCP PLI (Picture Loss Indication) handler requesting a
-keyframe on a viewer-initiated refresh: `bridge.rs` registers no
-`on_rtcp_packet`-equivalent handling, so a browser that loses the
-IDR has no way to ask for another one and must reconnect. The
-WebRTC bring-up explicitly allowed stubbing this. Routing an
-incoming PLI to `EncoderControl::RequestKeyframe` would close the
-gap, and is tracked as [#789](https://github.com/shakenfist/ryll/issues/789).
+frame the browser sees is always a full IDR.
+
+It also answers a viewer that asks for one. Every answer the bridge
+sends has advertised `nack pli` since the 0.21 port —
+`configure_nack` registers that feedback type on the media engine —
+so a browser that loses the IDR says so with an RTCP Picture Loss
+Indication rather than reconnecting. Three pieces carry the request
+from the wire to the encoder:
+
+- `KeyframeRequestForwarder` (`shakenfist-spice-webrtc/src/rtcp.rs`)
+  sits application-most on the interceptor chain and marks inbound
+  PLI and FIR with `Attribute::DeliverToApplication`, dropping every
+  other inbound RTCP packet. The mark is necessary: inbound RTCP
+  stops at the end of the chain unless an interceptor vouches for a
+  packet, and the rest of it — receiver reports, NACK, transport-wide
+  feedback — is for the interceptors rather than for this crate.
+- `run_video_rtcp_pump` (`bridge.rs`) polls the video track for
+  `TrackLocalEvent::OnRtcpPacket` and turns a marked keyframe request
+  into `EncoderControl::RequestKeyframe`. Its join handle joins the
+  same list as the datachannel pumps, so `close()` reaps it.
+- `BridgeEvents::request_keyframe` is the one place a request is
+  made, shared with the `Connected` path, so a full channel is
+  accounted and rate-limit-logged identically whichever asked.
+
+`ccm fir` is deliberately *not* advertised. The pump honours a FIR
+that arrives anyway — once a request has arrived the encoder cannot
+tell the two apart — but nothing here asks a viewer to send one.
+
+The loopback test `a_viewers_keyframe_request_reaches_the_encoder`
+drives the whole path with a real PLI from the client peer.
 
 ### webrtc-rs convention: handler methods must never block
 

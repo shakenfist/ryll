@@ -28,6 +28,7 @@ mod bridge;
 mod gathering;
 mod offer;
 mod pcm_opus;
+mod rtcp;
 mod sticky;
 
 #[cfg(any(test, feature = "test-support"))]

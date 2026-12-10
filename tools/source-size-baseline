@@ -33,4 +33,4 @@
 1664 shakenfist-spice-renderer/src/metrics.rs
 1925 shakenfist-spice-renderer/src/session.rs
 2681 shakenfist-spice-renderer/tests/control_socket.rs
-3324 shakenfist-spice-webrtc/src/bridge.rs
+3406 shakenfist-spice-webrtc/src/bridge.rs

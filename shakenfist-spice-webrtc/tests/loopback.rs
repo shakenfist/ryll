@@ -35,6 +35,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use bytes::BytesMut;
+use rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use rtc::rtp_transceiver::rtp_sender::RtpCodecKind;
 use shakenfist_spice_renderer::{EncoderControl, EncoderTask, H264Encoder, SyntheticFrameSource};
 use tokio::sync::mpsc;
@@ -737,4 +738,141 @@ async fn both_browser_h264_profiles_negotiate_video() {
         client.close().await.expect("client close");
         bridge.close().await.expect("bridge close");
     }
+}
+
+/// A viewer's RTCP keyframe request reaches the encoder.
+///
+/// The bridge has always advertised `nack pli` in its answer —
+/// `configure_nack` registers it on the media engine — and until
+/// #789 nothing read the feedback, so a viewer that lost its IDR had
+/// no way back to a picture but to reconnect. This drives the whole
+/// path: the client writes a real PLI about the stream it is
+/// receiving, the forwarder on the server's interceptor chain marks
+/// it for the application, the bridge's RTCP pump sees it on
+/// `TrackLocalEvent::OnRtcpPacket`, and an `EncoderControl::
+/// RequestKeyframe` arrives at the encoder.
+///
+/// The count is read in two steps rather than against a fixed
+/// threshold, because the bridge also requests a keyframe when the
+/// peer connection reaches `Connected`. The first wait absorbs that
+/// one, and the assertion is on a *further* request arriving while
+/// the client keeps sending PLIs — so the test cannot pass on the
+/// `Connected` request alone, which is the whole point. With the
+/// pump removed, the second wait times out.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_viewers_keyframe_request_reaches_the_encoder() {
+    // The bridge's control channel is teed: the test counts what goes
+    // past and forwards it to the real `EncoderTask`, which has to
+    // keep running because RTP has to keep flowing for the client to
+    // have a stream to ask about.
+    let (bridge_enc_tx, mut teed_rx) = mpsc::channel::<EncoderControl>(4);
+    let (encoder_enc_tx, encoder_enc_rx) = mpsc::channel::<EncoderControl>(4);
+    let keyframe_requests = Arc::new(AtomicUsize::new(0));
+    let _tee = tokio::spawn({
+        let keyframe_requests = keyframe_requests.clone();
+        async move {
+            while let Some(message) = teed_rx.recv().await {
+                if matches!(message, EncoderControl::RequestKeyframe) {
+                    keyframe_requests.fetch_add(1, Ordering::Relaxed);
+                }
+                if encoder_enc_tx.send(message).await.is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    let server = WebrtcBridge::new(WebrtcBridgeConfig::for_tests(bridge_enc_tx))
+        .await
+        .expect("server bridge");
+
+    // The client asks for a keyframe about the video stream it
+    // receives, repeatedly: one PLI could race the server's track
+    // binding, and a viewer that has lost its IDR asks again anyway.
+    // The hook returns immediately and leaves a task behind, for the
+    // reason the first test's `on_track` hook gives.
+    let client = TestPeer::builder()
+        .seed_control_channel()
+        .on_track_hook(Box::new(move |track: Arc<dyn TrackRemote>| {
+            Box::pin(async move {
+                if track.kind().await != RtpCodecKind::Video {
+                    return;
+                }
+                let media_ssrc = track.ssrcs().await.first().copied();
+                tokio::spawn(async move {
+                    let Some(media_ssrc) = media_ssrc else {
+                        return;
+                    };
+                    loop {
+                        let pli = PictureLossIndication {
+                            sender_ssrc: 0,
+                            media_ssrc,
+                        };
+                        if track.write_rtcp(vec![Box::new(pli)]).await.is_err() {
+                            break;
+                        }
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                });
+            })
+        }))
+        .build()
+        .await
+        .expect("client peer");
+
+    let offer_sdp = client.offer_and_gather().await.expect("client offer");
+    let answer_sdp = server.accept_offer(offer_sdp).await.expect("server accept");
+    client
+        .set_remote_answer(answer_sdp)
+        .await
+        .expect("client rsd");
+    client
+        .wait_until_connected(Duration::from_secs(20))
+        .await
+        .expect("client PC did not reach Connected");
+
+    // 64x64 keeps openh264 cheap in debug builds, as in the first
+    // test: the stream only has to exist for the client to have
+    // something to ask about.
+    let encoder = H264Encoder::new(64, 64, 30).expect("encoder init");
+    let source = SyntheticFrameSource::new(64, 64);
+    let (frame_tx, frame_rx) = mpsc::channel(32);
+    let _enc_handle = EncoderTask::spawn(encoder, source, frame_tx, encoder_enc_rx, 30);
+    let _video_pump = server.spawn_video_pump(frame_rx);
+
+    let connected_request = wait_for_requests(&keyframe_requests, 1, Duration::from_secs(20)).await;
+    assert!(
+        connected_request,
+        "the bridge requests a keyframe when the peer connection reaches Connected; \
+         none arrived, so this test cannot tell a PLI-driven request from that one"
+    );
+
+    let baseline = keyframe_requests.load(Ordering::Relaxed);
+    let answered =
+        wait_for_requests(&keyframe_requests, baseline + 1, Duration::from_secs(15)).await;
+    assert!(
+        answered,
+        "no keyframe request followed the client's PLIs (still {} after the \
+         Connected one): inbound RTCP is not reaching the encoder",
+        keyframe_requests.load(Ordering::Relaxed)
+    );
+
+    server.close().await.expect("server close");
+    client.close().await.expect("client close");
+}
+
+/// Wait until `counter` reaches `target`, or `timeout` elapses.
+///
+/// Returns whether it got there. Polled rather than signalled: the
+/// counter is incremented by the tee task above, and a 50 ms poll is
+/// well inside the 200 ms PLI cadence it is watching for.
+async fn wait_for_requests(counter: &AtomicUsize, target: usize, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    while std::time::Instant::now() < deadline {
+        if counter.load(Ordering::Relaxed) >= target {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    counter.load(Ordering::Relaxed) >= target
 }

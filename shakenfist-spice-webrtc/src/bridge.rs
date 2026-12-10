@@ -37,6 +37,7 @@ use tokio::task::JoinHandle;
 
 use crate::bind_addrs::UdpBindPolicy;
 use crate::gathering::GATHER_TIMEOUT;
+use crate::rtcp::{asks_for_keyframe, KeyframeRequestForwarder, KEYFRAME_FORWARDER_SLOT};
 use crate::sticky::StickySignal;
 
 // The protocol-level types come from `rtc`, the sans-io core, because
@@ -47,6 +48,7 @@ use crate::sticky::StickySignal;
 // version of that type, it is a different type entirely. Note the
 // module is `codec`, singular, where the old crate had `codecs`.
 use rtc::ice::mdns::MulticastDnsMode;
+use rtc::interceptor::Slot;
 use rtc::peer_connection::configuration::media_engine::{MIME_TYPE_H264, MIME_TYPE_OPUS};
 use rtc::rtp::codec::h264::H264Payloader;
 use rtc::rtp::codec::opus::OpusPayloader;
@@ -58,7 +60,7 @@ use rtc::rtp_transceiver::rtp_sender::{
 };
 use webrtc::data_channel::{DataChannel, DataChannelEvent, RTCDataChannelInit};
 use webrtc::media_stream::track_local::static_rtp::TrackLocalStaticRTP;
-use webrtc::media_stream::track_local::TrackLocal;
+use webrtc::media_stream::track_local::{TrackLocal, TrackLocalEvent};
 use webrtc::media_stream::MediaStreamTrack;
 use webrtc::peer_connection::{
     register_default_interceptors, MediaEngine, PeerConnection, PeerConnectionBuilder,
@@ -297,18 +299,20 @@ struct BridgeEvents {
     /// counter, not a synchronisation point, so it needs no ordering
     /// guarantee beyond atomicity. See [`LOG_EVERY_N_DROPS`].
     dropped_keyframe_requests: AtomicU64,
-    /// Join handles for the datachannel poll loops, shared with the
-    /// [`WebrtcBridge`] that owns them so [`WebrtcBridge::close`] can
-    /// abort any that are still running. Written here by
+    /// Join handles for the poll loops this bridge spawned, shared
+    /// with the [`WebrtcBridge`] that owns them so
+    /// [`WebrtcBridge::close`] can abort any that are still running.
+    /// Written here by
     /// [`PeerConnectionEventHandler::on_data_channel`], one entry per
     /// datachannel the remote peer opens; `new` adds the one for the
-    /// control DC we create ourselves.
+    /// control DC we create ourselves, and the one for the video
+    /// track's inbound RTCP.
     ///
     /// A plain `std::sync::Mutex` because the guard is only ever held
     /// across a `push` or a `drain` and never across an await — which
     /// matters here more than usual, since one of the writers runs
     /// inline in the driver event loop.
-    dc_pumps: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    pumps: Arc<Mutex<Vec<JoinHandle<()>>>>,
 }
 
 impl BridgeEvents {
@@ -352,41 +356,7 @@ impl BridgeEvents {
             // slow encoder must degrade the keyframe request, not the
             // whole connection.
             RTCPeerConnectionState::Connected => {
-                match self
-                    .encoder_control
-                    .try_send(EncoderControl::RequestKeyframe)
-                {
-                    Ok(()) => {
-                        tracing::debug!("WebrtcBridge: requested keyframe on Connected");
-                    }
-                    // The receiver was dropped — same failure and
-                    // wording as the pre-`try_send` code path.
-                    Err(err @ TrySendError::Closed(_)) => {
-                        tracing::warn!(
-                            error = %err,
-                            "WebrtcBridge: failed to request keyframe on Connected",
-                        );
-                    }
-                    // The channel is full: the encoder is behind and
-                    // did not drain the last request in time. Dropping
-                    // this one silently would leave a viewer looking
-                    // at a stale or corrupt frame until the next
-                    // periodic IDR, which nobody would be able to
-                    // explain from logs alone, so this is `warn!`
-                    // rather than `debug!`. Rate-limited via
-                    // `note_drop` so a stuck encoder does not turn
-                    // into a log line per `Connected` transition.
-                    Err(TrySendError::Full(_)) => {
-                        if let Some(dropped) = Self::note_drop(&self.dropped_keyframe_requests) {
-                            tracing::warn!(
-                                dropped,
-                                "WebrtcBridge: encoder_control channel full, dropped keyframe \
-                                 request — encoder is not keeping up, viewer may see a stale \
-                                 or corrupt frame until the next periodic IDR",
-                            );
-                        }
-                    }
-                }
+                self.request_keyframe("Connected");
             }
             // The guard has a deliberate side effect: `raise()`
             // raises the dead signal on every terminal transition,
@@ -403,6 +373,59 @@ impl BridgeEvents {
                 );
             }
             _ => {}
+        }
+    }
+
+    /// Ask the encoder for an IDR keyframe, accounting for a
+    /// consumer that is behind.
+    ///
+    /// `reason` names what asked, and appears in the log line: a
+    /// viewer reaching `Connected`, or a viewer's RTCP telling us it
+    /// lost the one it had.
+    ///
+    /// `try_send`, not `send().await`: both callers run where
+    /// blocking is not available to them. `on_state_change` is
+    /// awaited inline in webrtc-rs's peer-connection driver loop (see
+    /// [`BridgeEvents`]), and the RTCP pump must stay ready for the
+    /// next feedback packet rather than wait on the encoder. A slow
+    /// encoder must degrade the keyframe request, not the connection
+    /// carrying it.
+    fn request_keyframe(&self, reason: &'static str) {
+        match self
+            .encoder_control
+            .try_send(EncoderControl::RequestKeyframe)
+        {
+            Ok(()) => {
+                tracing::debug!(reason, "WebrtcBridge: requested keyframe");
+            }
+            // The receiver was dropped — same failure and wording as
+            // the pre-`try_send` code path.
+            Err(err @ TrySendError::Closed(_)) => {
+                tracing::warn!(
+                    error = %err,
+                    reason,
+                    "WebrtcBridge: failed to request keyframe",
+                );
+            }
+            // The channel is full: the encoder is behind and did not
+            // drain the last request in time. Dropping this one
+            // silently would leave a viewer looking at a stale or
+            // corrupt frame until the next periodic IDR, which nobody
+            // would be able to explain from logs alone, so this is
+            // `warn!` rather than `debug!`. Rate-limited via
+            // `note_drop` so a stuck encoder does not turn into a log
+            // line per request.
+            Err(TrySendError::Full(_)) => {
+                if let Some(dropped) = Self::note_drop(&self.dropped_keyframe_requests) {
+                    tracing::warn!(
+                        dropped,
+                        reason,
+                        "WebrtcBridge: encoder_control channel full, dropped keyframe \
+                         request — encoder is not keeping up, viewer may see a stale \
+                         or corrupt frame until the next periodic IDR",
+                    );
+                }
+            }
         }
     }
 
@@ -506,7 +529,7 @@ impl PeerConnectionEventHandler for BridgeHandler {
     /// in the driver event loop, so looping on `poll()` here would wedge
     /// the connection permanently. The `Arc<dyn DataChannel>` is the only
     /// handle on the channel, so the spawned task owns it, and the join
-    /// handle goes into the shared `dc_pumps` list for
+    /// handle goes into the shared `pumps` list for
     /// [`WebrtcBridge::close`] to abort.
     async fn on_data_channel(&self, dc: Arc<dyn DataChannel>) {
         let events = self.0.clone();
@@ -517,7 +540,7 @@ impl PeerConnectionEventHandler for BridgeHandler {
         // handle here would silently opt this pump out of cancellation.
         let mut pumps = self
             .0
-            .dc_pumps
+            .pumps
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         // Drop the handles of pumps that have already exited. Nothing
@@ -568,6 +591,38 @@ async fn run_dc_pump(dc: Arc<dyn DataChannel>, events: Arc<BridgeEvents>, source
             // set no thresholds and do not implement send back-pressure,
             // so none of them is actionable here.
             _ => {}
+        }
+    }
+}
+
+/// Answer the viewer's keyframe requests until the track stops
+/// yielding events.
+///
+/// A viewer that has lost its IDR — a packet NACK could not recover,
+/// a backgrounded tab, a decoder reset — says so with RTCP, and the
+/// only thing that can answer is the encoder behind this bridge.
+/// Before this pump existed ryll advertised `nack pli` in every
+/// answer (`configure_nack` registers it on the media engine) and
+/// read none of it, so a viewer's only way back to a picture was to
+/// reconnect (#789).
+///
+/// `OnRtcpPacket` only fires for packets an interceptor marked
+/// [`Attribute::DeliverToApplication`](rtc::interceptor::Attribute),
+/// which is [`KeyframeRequestForwarder`]'s job: silence here means
+/// nothing vouched for a packet, not that the viewer sent none.
+///
+/// Returns when `poll()` yields `None`, which is what `pc.close()`
+/// causes — the same exit `run_dc_pump` has, and the reason
+/// `close()` aborts the handles only as a backstop.
+async fn run_video_rtcp_pump(track: Arc<TrackLocalStaticRTP>, events: Arc<BridgeEvents>) {
+    while let Some(event) = track.poll().await {
+        // `TrackLocalEvent` is `#[non_exhaustive]`, and a variant
+        // this bridge has no answer for is not an error.
+        let TrackLocalEvent::OnRtcpPacket(packets) = event else {
+            continue;
+        };
+        if asks_for_keyframe(&packets) {
+            events.request_keyframe("rtcp keyframe request");
         }
     }
 }
@@ -692,17 +747,18 @@ pub struct WebrtcBridge {
     /// waiter returns immediately. Awaited by
     /// [`WebrtcBridge::wait_for_gathering`].
     gathered: Arc<StickySignal>,
-    /// Join handles for the datachannel poll loops, shared with
-    /// [`BridgeEvents`] so that both the control DC created here and
-    /// every DC the remote peer opens land in one list.
+    /// Join handles for the poll loops this bridge spawned, shared
+    /// with [`BridgeEvents`] so that the control DC created here,
+    /// every DC the remote peer opens, and the video track's inbound
+    /// RTCP loop land in one list.
     ///
     /// This crate owns its own task hygiene on 0.20: dropping a peer
     /// connection *detaches* its driver task rather than stopping it,
     /// so a bridge that is dropped without `close()` would leak the
-    /// driver plus one task per datachannel. [`WebrtcBridge::close`]
+    /// driver plus one task per pump. [`WebrtcBridge::close`]
     /// aborts these; see there for why the abort is a backstop rather
     /// than the primary mechanism.
-    dc_pumps: Arc<Mutex<Vec<JoinHandle<()>>>>,
+    pumps: Arc<Mutex<Vec<JoinHandle<()>>>>,
     /// The SSRCs advertised for the two tracks, handed to the pumps so
     /// the RTP headers they stamp match. Not cosmetic: 0.20's
     /// `write_rtp` rejects any packet whose SSRC is not one of the
@@ -746,7 +802,7 @@ impl Drop for WebrtcBridge {
 
         let pumps = {
             let mut guard = self
-                .dc_pumps
+                .pumps
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             std::mem::take(&mut *guard)
@@ -788,6 +844,14 @@ impl WebrtcBridge {
         register_sendable_codecs(&mut media_engine)?;
 
         let registry = register_default_interceptors(Registry::new(), &mut media_engine)?;
+        // Inbound RTCP stops at the end of the chain unless something
+        // on the chain vouches for a packet. This is what lets the
+        // keyframe requests the answer advertises reach
+        // `run_video_rtcp_pump`; see `crate::rtcp`.
+        let registry = registry.with(
+            Slot::from(KEYFRAME_FORWARDER_SLOT),
+            KeyframeRequestForwarder::new(),
+        );
 
         // Bridge lifecycle signal, raised once when the PC reaches a terminal
         // state (`Failed` / `Disconnected` / `Closed`). The reaper task waits
@@ -814,7 +878,7 @@ impl WebrtcBridge {
 
         let state = Arc::new(Mutex::new(RTCPeerConnectionState::New));
         let gathered = Arc::new(StickySignal::new());
-        let dc_pumps = Arc::new(Mutex::new(Vec::new()));
+        let pumps = Arc::new(Mutex::new(Vec::new()));
         let events = Arc::new(BridgeEvents {
             encoder_control: config.encoder_control.clone(),
             dead: dead.clone(),
@@ -822,7 +886,7 @@ impl WebrtcBridge {
             state: state.clone(),
             gathered: gathered.clone(),
             dropped_keyframe_requests: AtomicU64::new(0),
-            dc_pumps: dc_pumps.clone(),
+            pumps: pumps.clone(),
         });
 
         // Which local addresses to bind the ICE sockets to. 0.20 makes this the
@@ -998,7 +1062,20 @@ impl WebrtcBridge {
         // `close` has one place to look.
         {
             let handle = tokio::spawn(run_dc_pump(control_dc.clone(), events.clone(), "local-dc"));
-            dc_pumps
+            pumps
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .push(handle);
+        }
+
+        // The viewer's feedback about the video it is receiving, for
+        // the one piece of it only this side can answer: a request for
+        // a keyframe. Spawned here rather than on `Connected` because
+        // a track is polled from the moment it is bound, and because
+        // the handle belongs in the same list as the others.
+        {
+            let handle = tokio::spawn(run_video_rtcp_pump(video_track.clone(), events.clone()));
+            pumps
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner())
                 .push(handle);
@@ -1017,7 +1094,7 @@ impl WebrtcBridge {
             dead,
             state,
             gathered,
-            dc_pumps,
+            pumps,
             video_ssrc,
             audio_ssrc,
             video_payload_type: Arc::new(AtomicU8::new(H264_PAYLOAD_TYPE)),
@@ -1403,7 +1480,7 @@ impl WebrtcBridge {
 
         let pumps = {
             let mut guard = self
-                .dc_pumps
+                .pumps
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             std::mem::take(&mut *guard)
@@ -1557,11 +1634,16 @@ fn nonzero_random_ssrc() -> u32 {
 /// No RTCP feedback is registered. The feedback the answer carries —
 /// `nack`, `nack pli`, `transport-cc` — comes from
 /// `register_default_interceptors`, which is where the
-/// implementations are. Adding `goog-remb` and `ccm fir` here, as
-/// `register_default_codecs` did, would ask browsers for a bandwidth
-/// estimate this bridge does not read (#550) and full-intra-requests
-/// it does not answer (#789) — the same promise-without-delivery that
-/// the RTX entries were making.
+/// implementations are, and `nack pli` is answered by
+/// [`crate::rtcp`] plus `run_video_rtcp_pump`. Adding `goog-remb`
+/// here, as `register_default_codecs` did, would ask browsers for a
+/// bandwidth estimate this bridge does not read (#550) — the same
+/// promise-without-delivery that the RTX entries were making, and
+/// that the unanswered PLI was until #789.
+///
+/// `ccm fir` stays unregistered for the same reason in reverse: the
+/// pump honours a FIR that arrives, because a keyframe request is a
+/// keyframe request, but nothing here asks a viewer to send one.
 ///
 /// The payload types are the ones webrtc-rs's defaults gave these
 /// codecs (102 for H.264, 111 for Opus), and are a starting point
@@ -2299,7 +2381,7 @@ mod tests {
             state: Arc::new(Mutex::new(RTCPeerConnectionState::New)),
             gathered: Arc::new(StickySignal::new()),
             dropped_keyframe_requests: AtomicU64::new(0),
-            dc_pumps: Arc::new(Mutex::new(Vec::new())),
+            pumps: Arc::new(Mutex::new(Vec::new())),
         };
         (events, enc_rx, inc_rx)
     }
@@ -3247,7 +3329,7 @@ mod tests {
             .await
             .expect("bridge constructs");
 
-        let pumps = bridge.dc_pumps.clone();
+        let pumps = bridge.pumps.clone();
         assert!(
             !pumps.lock().unwrap_or_else(|p| p.into_inner()).is_empty(),
             "the control datachannel pump should be running before close"
@@ -3278,7 +3360,7 @@ mod tests {
             .await
             .expect("bridge constructs");
 
-        let pumps = bridge.dc_pumps.clone();
+        let pumps = bridge.pumps.clone();
         assert!(
             !pumps.lock().unwrap_or_else(|p| p.into_inner()).is_empty(),
             "the control datachannel pump should be running before the drop"
