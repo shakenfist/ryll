@@ -34,7 +34,8 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use shakenfist_spice_renderer::{
-    even_dimensions, make_scancode, InputEvent, PointerTranslator, SurfaceMirror, WheelAccumulator,
+    even_dimensions, make_scancode, InputEvent, LockKeys, PointerTranslator, SurfaceMirror,
+    WheelAccumulator,
 };
 use tokio::sync::{mpsc, watch, Mutex};
 use tracing::{debug, info, warn};
@@ -70,6 +71,16 @@ enum BrowserMsg {
         x_norm: f32,
         y_norm: f32,
     },
+
+    /// The browser's lock-key state, from
+    /// `KeyboardEvent.getModifierState`, sent when it changes.
+    ///
+    /// A browser cannot be asked outside a key event, so the shell
+    /// reports this on each key rather than at connect; until the
+    /// first key arrives the session keeps the lock state the inputs
+    /// channel asserted when it opened.
+    #[serde(rename = "lock-keys")]
+    LockKeys { caps: bool, num: bool, scroll: bool },
 
     /// Mouse wheel movement, as the browser reported it: `delta_y`
     /// is `WheelEvent.deltaY` and `mode` is its `deltaMode`.
@@ -253,6 +264,23 @@ pub async fn run_input_relay(
                         warn!("web inputs: input_tx receiver dropped; relay exiting");
                         return;
                     }
+                }
+            }
+
+            BrowserMsg::LockKeys { caps, num, scroll } => {
+                let locks = LockKeys {
+                    caps_lock: caps,
+                    num_lock: num,
+                    scroll_lock: scroll,
+                };
+                debug!("web inputs: lock keys {:?}", locks);
+                if input_tx
+                    .send(InputEvent::KeyModifiers(locks.to_modifiers()))
+                    .await
+                    .is_err()
+                {
+                    warn!("web inputs: input_tx receiver dropped; relay exiting");
+                    return;
                 }
             }
 
@@ -674,6 +702,77 @@ mod tests {
         assert_eq!(denormalise(1.0, 1.0, 0, 0), (0, 0));
         assert_eq!(denormalise(1.0, 1.0, 1, 1), (0, 0));
         assert_eq!(denormalise(f32::NAN, f32::NAN, 0, 0), (0, 0));
+    }
+
+    /// The browser's lock state has to reach the guest as a
+    /// `KEY_MODIFIERS` bitmask, which is how the SPICE server learns
+    /// that the viewer's Caps Lock is on.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn browser_lock_keys_become_key_modifiers() {
+        let mirror = primary_mirror(1920, 1080).await;
+        let (tx, mut input_rx, _resize_rx, _h) = spawn_relay(mirror);
+
+        tx.send(br#"{"type":"lock-keys","caps":true,"num":false,"scroll":false}"#.to_vec())
+            .await
+            .expect("send");
+
+        let event = tokio::time::timeout(Duration::from_secs(1), input_rx.recv())
+            .await
+            .expect("timeout")
+            .expect("relay should send");
+        match event {
+            InputEvent::KeyModifiers(modifiers) => assert_eq!(
+                modifiers,
+                shakenfist_spice_protocol::keyboard_modifiers::CAPS_LOCK,
+                "Caps on, Num off: Num must not be asserted for the viewer"
+            ),
+            other => panic!("expected KeyModifiers, got {:?}", other),
+        }
+    }
+
+    /// Each lock on its own, and all three together, so that none is
+    /// dropped or transposed on the way from the browser's JSON to
+    /// the wire bitmask. One lock at a time is the part that matters:
+    /// with every flag set, two fields swapped look identical.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_browser_lock_reaches_its_own_bit() {
+        use shakenfist_spice_protocol::keyboard_modifiers as km;
+
+        let cases = [
+            (
+                r#"{"type":"lock-keys","caps":true,"num":false,"scroll":false}"#,
+                km::CAPS_LOCK,
+            ),
+            (
+                r#"{"type":"lock-keys","caps":false,"num":true,"scroll":false}"#,
+                km::NUM_LOCK,
+            ),
+            (
+                r#"{"type":"lock-keys","caps":false,"num":false,"scroll":true}"#,
+                km::SCROLL_LOCK,
+            ),
+            (
+                r#"{"type":"lock-keys","caps":true,"num":true,"scroll":true}"#,
+                km::CAPS_LOCK | km::NUM_LOCK | km::SCROLL_LOCK,
+            ),
+        ];
+
+        for (payload, want) in cases {
+            let mirror = primary_mirror(1920, 1080).await;
+            let (tx, mut input_rx, _resize_rx, _h) = spawn_relay(mirror);
+            tx.send(payload.as_bytes().to_vec()).await.expect("send");
+
+            let event = tokio::time::timeout(Duration::from_secs(1), input_rx.recv())
+                .await
+                .expect("timeout")
+                .expect("relay should send");
+            match event {
+                InputEvent::KeyModifiers(modifiers) => {
+                    assert_eq!(modifiers, want, "for {}", payload)
+                }
+                other => panic!("expected KeyModifiers for {}, got {:?}", payload, other),
+            }
+        }
     }
 
     /// A browser reports one wheel notch in whichever unit it

@@ -369,6 +369,28 @@ Super / Windows key, so there is currently no way to send a Super
 chord to the guest from the macOS GUI. A key that was already held
 when Cmd went down is still released in the guest normally.
 
+### Lock keys
+
+At connect, and whenever the ryll window takes keyboard focus, ryll
+tells the guest which of Caps Lock, Num Lock and Scroll Lock are lit
+on your own keyboard, so the guest's locks follow the physical
+keyboard rather than being overwritten with a guess. Caps Lock
+pressed while another application had the keyboard therefore carries
+over when you come back to ryll.
+
+The state is read per platform, with the libraries the GUI already
+links: `XkbGetIndicatorState` on X11 and XWayland, `GetKeyState` on
+Windows, and the `NSEvent` modifier flags on macOS, where only Caps
+Lock exists. A native Wayland session cannot be asked — the locked
+mask in `wl_keyboard.modifiers` is not exposed by the windowing
+library ryll uses — so there ryll keeps its old behaviour and asserts
+Num Lock on, Caps and Scroll Lock off. The same fallback applies to
+`--headless`, which has no keyboard of its own.
+
+In `--web` mode the browser reports its lock state on each keystroke,
+which is the only moment a browser can be asked; until you press a
+key, the session keeps the assertion above.
+
 On Linux and Windows, Ctrl+C, Ctrl+X and Ctrl+V go to the guest like
 any other Ctrl chord, so Ctrl+C interrupts a program in a guest
 terminal. They do not copy, cut or paste on the host, and Ctrl+V does

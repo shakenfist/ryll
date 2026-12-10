@@ -480,6 +480,9 @@ impl RyllApp {
                     vol_for_conn,
                     enable_paste,
                     log_config_clone,
+                    // The host keyboard's locks, so the guest's are
+                    // not overwritten with a guess at connect (#523).
+                    crate::lock_keys::host_lock_keys(),
                     cancel_for_conn,
                     clipboard,
                     shakenfist_spice_renderer::PlaybackOutput::Local,

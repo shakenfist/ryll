@@ -334,7 +334,38 @@
     // forever.
     const heldKeys = new Set();
 
+    // ---------------------------------------------------------------
+    // Lock keys. A browser only reveals them on a key event --
+    // getModifierState lives on KeyboardEvent and there is no
+    // standalone query -- so this is read on every key and sent when
+    // it changes. The guest's locks are set from the SPICE server's
+    // own record by toggling what differs, so sending an unchanged
+    // state is harmless but pointless, and sending a changed one is
+    // the only way the guest learns about a Caps Lock pressed before
+    // the page had focus.
+    //
+    // `null` until the first key event, because until then the page
+    // genuinely does not know.
+    // ---------------------------------------------------------------
+    let lastLockKeys = null;
+
+    const sendLockKeys = (e) => {
+        const locks = {
+            caps: e.getModifierState('CapsLock'),
+            num: e.getModifierState('NumLock'),
+            scroll: e.getModifierState('ScrollLock'),
+        };
+        const key = `${locks.caps}/${locks.num}/${locks.scroll}`;
+        if (key === lastLockKeys) {
+            return;
+        }
+        if (sendCtrl({ type: 'lock-keys', ...locks })) {
+            lastLockKeys = key;
+        }
+    };
+
     document.addEventListener('keydown', (e) => {
+        sendLockKeys(e);
         const sc = SCANCODE_TABLE[e.code];
         if (sc === undefined) {
             return;
@@ -354,6 +385,10 @@
     });
 
     document.addEventListener('keyup', (e) => {
+        // A lock key's new state is only visible on its release:
+        // during the keydown that toggled it, getModifierState still
+        // reports the old value in some browsers.
+        sendLockKeys(e);
         const sc = SCANCODE_TABLE[e.code];
         if (sc === undefined) {
             return;

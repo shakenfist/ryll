@@ -18,13 +18,12 @@ use shakenfist_spice_protocol::messages::{
     make_message, InputsInit, KeyEvent, KeyModifiers, MouseButton, MouseMotion, MousePosition,
     Notify as NotifyMessage, Ping, ReceiveBuffer, SetAck, WireType,
 };
-use shakenfist_spice_protocol::{
-    inputs_client, inputs_server, keyboard_modifiers, ChannelType, NotifySeverity,
-};
+use shakenfist_spice_protocol::{inputs_client, inputs_server, ChannelType, NotifySeverity};
 
 use super::{
     ChannelEvent, DisconnectReason, EventSink, InputEvent, PasteFailureKind, MAX_MESSAGE_BODY,
 };
+use crate::lock_keys::LockKeys;
 
 /// spice-gtk throttles motion messages to this many pending before an ACK
 const MOTION_ACK_BUNCH: u32 = 4;
@@ -270,6 +269,9 @@ pub struct InputsChannel {
     paste_state: Option<PasteState>,
     /// See `MainChannel::capture_dropped_count`.
     capture_dropped_count: u64,
+    /// The client keyboard's locks at connect, where the frontend
+    /// could read them. See the `KEY_MODIFIERS` send in `run_loop`.
+    initial_locks: Option<LockKeys>,
 }
 
 impl InputsChannel {
@@ -284,6 +286,7 @@ impl InputsChannel {
         snapshot: Arc<Mutex<InputsSnapshot>>,
         enable_paste: bool,
         log_config: LogConfig,
+        initial_locks: Option<LockKeys>,
     ) -> Self {
         let last_ack = (Instant::now(), byte_counter.total());
         InputsChannel {
@@ -322,6 +325,7 @@ impl InputsChannel {
             alt_held: false,
             paste_state: None,
             capture_dropped_count: 0,
+            initial_locks,
         }
     }
 
@@ -341,18 +345,23 @@ impl InputsChannel {
     async fn run_loop(&mut self) -> Result<()> {
         info!("inputs: channel started");
 
-        // Set the guest's locks once, at open: Num Lock on, Caps Lock
-        // and Scroll Lock off. spice-gtk sends the client machine's
-        // real lock state here instead; the renderer cannot read the
-        // host's locks (egui and winit expose none, and headless and
-        // web mode have no local keyboard), so this asserts the most
-        // common host state. A frontend that knows its client's lock
-        // state can send another with InputEvent::KeyModifiers. The
-        // server toggles each lock that differs from its own record,
-        // so ryll never restates the locks on its own: that could
-        // only undo a lock changed from inside the guest or by
-        // another client sharing the desktop.
-        self.send_key_modifiers(keyboard_modifiers::NUM_LOCK)
+        // Set the guest's locks once, at open, from the client
+        // keyboard's real state where the frontend could read it --
+        // which is what spice-gtk does, so that Caps Lock pressed
+        // while focus was in another host application carries over.
+        // A frontend that cannot find out (headless has no keyboard,
+        // a browser has not attached yet, Wayland does not surface
+        // the locked mask) passes `None`, and the most common PC
+        // state is asserted instead, as ryll always used to.
+        //
+        // The server toggles each lock that differs from its own
+        // record, so ryll never restates the locks on its own: that
+        // could only undo a lock changed from inside the guest or by
+        // another client sharing the desktop. Later changes come from
+        // the frontend as InputEvent::KeyModifiers -- on focus
+        // gained, where the host's locks may have moved while another
+        // application had the keyboard.
+        self.send_key_modifiers(LockKeys::initial_modifiers(self.initial_locks))
             .await?;
 
         loop {
@@ -2753,6 +2762,8 @@ mod tests {
             WireType,
         };
         use shakenfist_spice_protocol::{inputs_client, inputs_server, keyboard_modifiers};
+
+        use crate::lock_keys::LockKeys;
         use tokio::io::AsyncWriteExt;
         use tokio::sync::mpsc;
 
@@ -2763,6 +2774,28 @@ mod tests {
 
         async fn test_inputs_channel() -> (InputsChannel, TestChannelPeers) {
             test_inputs_channel_with_paste(false).await
+        }
+
+        /// A channel whose frontend reported `locks` as the client
+        /// keyboard's lock state at connect.
+        async fn test_inputs_channel_with_locks(
+            locks: Option<LockKeys>,
+        ) -> (InputsChannel, TestChannelPeers) {
+            let (stream, events, peers) = loopback().await;
+            let (_input_tx, input_rx) = mpsc::channel(1);
+            let channel = InputsChannel::new(
+                stream,
+                events,
+                input_rx,
+                None,
+                Arc::new(ByteCounter::new()),
+                Arc::new(NullTraffic::new()),
+                Arc::new(Mutex::new(InputsSnapshot::default())),
+                false,
+                LogConfig::default(),
+                locks,
+            );
+            (channel, peers)
         }
 
         /// A channel whose session was (or was not) started with
@@ -2782,6 +2815,7 @@ mod tests {
                 Arc::new(Mutex::new(InputsSnapshot::default())),
                 enable_paste,
                 LogConfig::default(),
+                None,
             );
             (channel, peers)
         }
@@ -2886,6 +2920,69 @@ mod tests {
         /// and never again. A periodic restatement (the old idle
         /// keepalive) undid locks changed from inside the guest or by
         /// another client (#517).
+        /// Read the lock bitmask from the channel's opening
+        /// `KEY_MODIFIERS`, which is the first thing it sends.
+        async fn opening_modifiers(locks: Option<LockKeys>) -> u16 {
+            let (channel, mut peers) = test_inputs_channel_with_locks(locks).await;
+            let _task = tokio::spawn(async move {
+                let mut channel = channel;
+                channel.run().await
+            });
+            let mut sent = ReceiveBuffer::new();
+            sent.extend_from_slice(
+                &peers
+                    .read_sent(MessageHeader::SIZE + KeyModifiers::SIZE)
+                    .await,
+            );
+            let opening = sent
+                .take_message(MAX_MESSAGE_BODY)
+                .expect("a well-formed message")
+                .expect("a whole message");
+            assert_eq!(opening.header.message_type, inputs_client::KEY_MODIFIERS);
+            KeyModifiers::decode(opening.payload()).unwrap().modifiers
+        }
+
+        /// The point of #523: the guest is told what the client's
+        /// keyboard actually shows, not a fixed guess. A client with
+        /// Caps on and Num off must not have Num asserted for it.
+        #[tokio::test]
+        async fn the_opening_locks_are_the_clients_own() {
+            let locks = LockKeys {
+                caps_lock: true,
+                num_lock: false,
+                scroll_lock: false,
+            };
+            assert_eq!(
+                opening_modifiers(Some(locks)).await,
+                keyboard_modifiers::CAPS_LOCK
+            );
+        }
+
+        /// A frontend that cannot read the locks -- headless, a
+        /// browser that has not attached, a Wayland session -- must
+        /// leave the guest exactly as ryll always did.
+        #[tokio::test]
+        async fn an_unreadable_lock_state_keeps_the_old_assertion() {
+            assert_eq!(opening_modifiers(None).await, keyboard_modifiers::NUM_LOCK);
+        }
+
+        /// All three locks on, to show nothing is dropped between the
+        /// frontend's answer and the wire.
+        #[tokio::test]
+        async fn every_lock_reaches_the_wire() {
+            let locks = LockKeys {
+                caps_lock: true,
+                num_lock: true,
+                scroll_lock: true,
+            };
+            assert_eq!(
+                opening_modifiers(Some(locks)).await,
+                keyboard_modifiers::CAPS_LOCK
+                    | keyboard_modifiers::NUM_LOCK
+                    | keyboard_modifiers::SCROLL_LOCK
+            );
+        }
+
         #[tokio::test(start_paused = true)]
         async fn an_idle_channel_sends_only_its_opening_key_modifiers() {
             let (channel, mut peers) = test_inputs_channel().await;
@@ -3006,6 +3103,7 @@ mod tests {
                 Arc::new(Mutex::new(InputsSnapshot::default())),
                 false,
                 LogConfig::default(),
+                None,
             );
             (channel, peers)
         }

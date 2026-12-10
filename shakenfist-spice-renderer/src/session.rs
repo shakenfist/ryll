@@ -48,6 +48,7 @@ use crate::channels::{
 use crate::clipboard::ClipboardBackend;
 use crate::device_config::{ShareDirConfig, VirtualDiskConfig};
 use crate::event_bus::EventBus;
+use crate::lock_keys::LockKeys;
 use crate::log_config::LogConfig;
 use crate::mm_clock::MmClock;
 use crate::notification::{NotificationEntry, NotificationSource};
@@ -249,6 +250,11 @@ pub async fn run_connection(
     volume_control: Arc<VolumeControl>,
     enable_paste: bool,
     log_config: LogConfig,
+    // The client keyboard's lock state at connect, or `None` where
+    // the frontend cannot read it -- a headless session, a browser
+    // that has not attached yet, an RDP client whose own lock state
+    // ryll does not yet consult. See `crate::lock_keys`.
+    initial_locks: Option<LockKeys>,
     cancel: Arc<AtomicBool>,
     clipboard: Option<Arc<dyn ClipboardBackend>>,
     playback: PlaybackOutput,
@@ -481,6 +487,7 @@ pub async fn run_connection(
                         snapshots.inputs.clone(),
                         enable_paste,
                         log_config,
+                        initial_locks,
                     );
                     handles.push((
                         ChannelType::Inputs,
@@ -953,6 +960,10 @@ pub async fn run_headless(
             VolumeControl::new(),
             enable_paste,
             log_config,
+            // Headless has no local keyboard, so there are no locks
+            // to report and the inputs channel asserts the usual PC
+            // state.
+            None,
             cancel_for_conn,
             clipboard_for_conn,
             // Headless plays the guest's audio on this host, as it always
@@ -1503,6 +1514,9 @@ mod tests {
             VolumeControl::new(),
             false,
             LogConfig::default(),
+            // No frontend and no keyboard: this attempt is cancelled
+            // before it dials, so there are no locks to assert.
+            None,
             cancel.clone(),
             None,
             PlaybackOutput::Local,

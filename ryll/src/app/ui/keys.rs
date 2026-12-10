@@ -1,5 +1,6 @@
 use eframe::egui;
 use shakenfist_spice_protocol::NotifySeverity;
+use shakenfist_spice_renderer::channels::InputEvent;
 
 use crate::app::agent_state::{mac_paste_chord, paste_hint};
 use crate::app::trigger_snapshot::RegionSelectEnd;
@@ -163,6 +164,24 @@ impl RyllApp {
                 let _ = input_tx.try_send(ev);
             }
         });
+    }
+
+    /// Tell the guest which locks are lit on the host keyboard, if
+    /// this platform can say.
+    ///
+    /// Sent at connect through `run_connection`, and again whenever
+    /// the window takes focus, since the locks can move while another
+    /// application has the keyboard. A platform that cannot answer
+    /// sends nothing at all rather than a guess: the server toggles
+    /// each lock that differs from its record, so a wrong answer
+    /// inverts a lock inside the guest.
+    pub(in crate::app) fn send_host_lock_keys(&mut self) {
+        let Some(locks) = crate::lock_keys::host_lock_keys() else {
+            return;
+        };
+        if let Some(tx) = &self.input_tx {
+            let _ = tx.try_send(InputEvent::KeyModifiers(locks.to_modifiers()));
+        }
     }
 
     /// Release every key the guest has been told is held: the keys in

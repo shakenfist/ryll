@@ -668,6 +668,9 @@ impl RyllApp {
                     vol_for_conn,
                     enable_paste,
                     log_config_clone,
+                    // The host keyboard's locks, so the guest's are
+                    // not overwritten with a guess at connect (#523).
+                    crate::lock_keys::host_lock_keys(),
                     cancel_for_conn,
                     clipboard,
                     shakenfist_spice_renderer::PlaybackOutput::Local,
@@ -960,8 +963,19 @@ impl eframe::App for RyllApp {
         // clipboard tick on the renderer side will see the
         // updated state.
         let focused = window_focused(ctx);
-        self.app_focused
-            .store(focused, std::sync::atomic::Ordering::Relaxed);
+        let was_focused = self
+            .app_focused
+            .swap(focused, std::sync::atomic::Ordering::Relaxed);
+
+        // Taking focus is the moment the host's locks may have moved
+        // without ryll seeing the keystroke: Caps Lock pressed while
+        // another application had the keyboard. spice-gtk re-sends
+        // KEY_MODIFIERS here for exactly that reason, and the server
+        // toggles only the locks that differ from its record, so a
+        // re-send that says nothing new costs nothing (#523).
+        if focused && !was_focused {
+            self.send_host_lock_keys();
+        }
 
         // Graceful shutdown on Ctrl+C: close capture session (flushes
         // the MP4 moov atom) then ask eframe to exit. Also flip the
