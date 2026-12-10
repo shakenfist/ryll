@@ -436,10 +436,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-protocol/README.md",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/input_egui.rs",
       "author": "mikal"
     },
@@ -504,15 +500,7 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-rdp/src/lib.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-rdp/src/display.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-rdp/README.md",
       "author": "mikal"
     },
     {
@@ -956,10 +944,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-protocol/Cargo.toml",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/messages/common.rs",
       "author": "mikal"
     },
@@ -976,14 +960,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-protocol/src/client.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-protocol/src/lib.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/logging.rs",
       "author": "mikal"
     },
@@ -997,30 +973,6 @@
     },
     {
       "path": "shakenfist-spice-protocol/src/proxy.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-protocol/src",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-rdp/src/tls.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-rdp/Cargo.toml",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-rdp/tests/loopback.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-rdp/tests",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-rdp/src/server.rs",
       "author": "mikal"
     }
   ],
