@@ -56,6 +56,16 @@ repos:
         pass_filenames: false
         files: ^tools/audit/
 
+      # The publish script cannot be tried for real: a release
+      # publishes once, and the failure the resume covers only shows
+      # up during one. Stubs cargo and curl; no network.
+      - id: publish-crates-test
+        name: crate publish resume smoke test
+        entry: ./tools/test-publish-crates.sh
+        language: script
+        pass_filenames: false
+        files: ^tools/(test-)?publish-crates\.sh$
+
       - id: wave1-style-test
         name: wave 1b style check smoke test
         entry: ./tools/audit/test-wave1-style.sh

@@ -28,8 +28,8 @@
 3210 shakenfist-spice-renderer/src/channels/inputs.rs
 4061 shakenfist-spice-renderer/src/channels/main_channel.rs
 2444 shakenfist-spice-renderer/src/channels/playback.rs
-2625 shakenfist-spice-renderer/src/channels/webdav.rs
+2892 shakenfist-spice-renderer/src/channels/webdav.rs
 1946 shakenfist-spice-renderer/src/control/server.rs
-1797 shakenfist-spice-renderer/src/session.rs
+1911 shakenfist-spice-renderer/src/session.rs
 2681 shakenfist-spice-renderer/tests/control_socket.rs
 3324 shakenfist-spice-webrtc/src/bridge.rs

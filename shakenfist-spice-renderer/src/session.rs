@@ -86,9 +86,11 @@ const SESSION_READY_TIMEOUT: Duration = Duration::from_secs(15);
 /// down once the session loop has stopped for some reason other
 /// than the task finishing (Ctrl+C, main-channel disconnect, the
 /// event stream closing). Once `run_connection` has spawned its
-/// channel tasks it notices the cancel flag within 100 ms; the
-/// grace only runs out when a cancel lands mid-setup, where
-/// nothing polls the flag, and the task is then aborted.
+/// channel tasks it notices the cancel flag within 100 ms, and
+/// during setup it checks the flag at each checkpoint (see
+/// [`cancelled_during_setup`]); the grace only runs out when a
+/// cancel lands inside one dial or handshake, where nothing polls
+/// the flag, and the task is then aborted.
 const CONNECTION_JOIN_GRACE: Duration = Duration::from_secs(2);
 
 /// Capacity of the per-headless broadcast bus that fans
@@ -305,6 +307,14 @@ pub async fn run_connection(
     let (session_init_tx, session_init_rx) = oneshot::channel();
     let (channels_avail_tx, channels_avail_rx) = oneshot::channel();
 
+    // The dial that costs the server a session. Checked here rather
+    // than left to the channel tasks' own poll: this is the only
+    // checkpoint that can keep a superseded attempt off the server
+    // altogether.
+    if cancelled_during_setup(&cancel, "before the main channel was dialled") {
+        return Ok(());
+    }
+
     let main_stream = client.connect_channel(0, ChannelType::Main, 0).await?;
 
     let events = EventSink::new(event_tx, repaint_notify);
@@ -358,6 +368,14 @@ pub async fn run_connection(
         channels.len()
     );
 
+    // The longest wait in setup -- `SESSION_READY_TIMEOUT` is 15 s --
+    // has just finished, so this is where a cancel raised during it
+    // lands. Returning drops `handles`, which aborts the main channel
+    // task and so closes the session's socket.
+    if cancelled_during_setup(&cancel, "while the session was being established") {
+        return Ok(());
+    }
+
     // Connect other channels
     let mut input_rx = Some(input_rx);
     #[cfg(feature = "usbredir")]
@@ -374,6 +392,12 @@ pub async fn run_connection(
     for (channel_type, channel_id, link) in plan_channel_links(&channels, &playback) {
         if main_only {
             continue;
+        }
+        // Once per channel, so a cancel raised part way through the
+        // secondary links costs at most the one link in flight rather
+        // than the whole list.
+        if cancelled_during_setup(&cancel, "while the secondary channels were linking") {
+            return Ok(());
         }
         if let ChannelLink::Skip(reason) = link {
             info!(
@@ -600,6 +624,32 @@ pub async fn run_connection(
     cancel_watcher.abort();
 
     Ok(())
+}
+
+/// Whether the host has cancelled this attempt, so that the rest of
+/// the setup should be abandoned.
+///
+/// Setup -- the main channel's dial and link handshake, the wait for
+/// `MAIN_INIT` and `CHANNELS_LIST`, and each secondary channel's own
+/// link -- has no cancellation point of its own: the cancel watcher
+/// cannot be armed until there are channel tasks to abort, and the
+/// channels' own 100 ms poll only runs once they are spawned. A
+/// superseded attempt therefore used to dial, complete its link
+/// handshake and register a session with the server, and only then
+/// notice that the host had given up on it. The server saw two full
+/// sessions per reconnect, the first of them acking nothing before the
+/// second displaced it, which is how a client with a bounded client
+/// cap can lock itself out (#810).
+///
+/// `run_connection` returns `Ok(())` when this is true, as it already
+/// does when the watcher fires: a cancelled attempt is not a failed
+/// one, and the host that raised the flag is not waiting to be told.
+fn cancelled_during_setup(cancel: &AtomicBool, stage: &str) -> bool {
+    if cancel.load(Ordering::Relaxed) {
+        info!("session: attempt cancelled {stage}; abandoning the setup");
+        return true;
+    }
+    false
 }
 
 /// A session's channel tasks, aborted if this is dropped before they
@@ -1404,6 +1454,70 @@ mod tests {
             .await
             .expect_err("no CHANNELS_LIST must time out");
         assert!(err.to_string().contains("CHANNELS_LIST"), "{err}");
+    }
+
+    /// A `reconnect()` that supersedes an attempt only raises the
+    /// cancel flag; nothing aborts the superseded task. Before the
+    /// setup checked that flag the attempt dialled anyway, so the
+    /// server was handed a second session that acked nothing and was
+    /// displaced a moment later (#810). The dial is what has to not
+    /// happen, so the test points the attempt at a port where nothing
+    /// is listening: a setup that dials returns the refusal as an
+    /// error, where one that checks the flag first returns `Ok`.
+    #[tokio::test]
+    async fn a_cancelled_attempt_does_not_dial() {
+        // Bound and dropped, so the port is one nothing answers on.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind a port to take its number");
+        let port = listener.local_addr().expect("local_addr").port();
+        drop(listener);
+
+        let (event_tx, _event_rx) = mpsc::channel(16);
+        let (_input_tx, input_rx) = mpsc::channel(16);
+        let (_usb_tx, usb_rx) = mpsc::channel(16);
+        let (_webdav_tx, webdav_rx) = mpsc::channel(16);
+        let (_resize_tx, resize_rx) = mpsc::channel(16);
+        let cancel = Arc::new(AtomicBool::new(true));
+
+        let result = run_connection(
+            ConnectionConfig {
+                host: "127.0.0.1".into(),
+                port,
+                ..Default::default()
+            },
+            event_tx,
+            SessionState::new(),
+            Arc::new(Notify::new()),
+            input_rx,
+            usb_rx,
+            webdav_rx,
+            Vec::new(),
+            None,
+            None,
+            Arc::new(ByteCounter::new()),
+            Arc::new(crate::channels::test_support::NullTraffic::new()),
+            ChannelSnapshots::new(),
+            1,
+            resize_rx,
+            VolumeControl::new(),
+            false,
+            LogConfig::default(),
+            cancel.clone(),
+            None,
+            PlaybackOutput::Local,
+            H264Offer::Off,
+            0,
+            0,
+            0,
+        )
+        .await;
+
+        assert!(
+            result.is_ok(),
+            "a cancelled attempt must abandon its setup, not dial: {:?}",
+            result.err()
+        );
     }
 
     #[tokio::test(start_paused = true)]

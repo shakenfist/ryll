@@ -1066,6 +1066,16 @@ pub struct WebdavSnapshot {
     /// closed before the guest finished sending its request, which is
     /// how a rejected PUT ends and not a client falling behind.
     pub mux_clients_dropped_backpressure: u64,
+    /// Cumulative count of mux clients closed because they carried no
+    /// bytes in either direction for five minutes. The SPICE channel
+    /// is to the SPICE server rather than to the guest's
+    /// `spice-webdavd`, so it outlives that daemon: a daemon that dies
+    /// mid-request leaves a client whose teardown paths can never run,
+    /// holding three tasks and one of the 64 concurrent-client slots
+    /// for the life of the channel. Non-zero means the sweep found
+    /// such a client, or closed a live connection that had been quiet
+    /// for five minutes, which costs the guest one reconnect.
+    pub mux_clients_reaped_idle: u64,
     /// Cumulative count of mux frames discarded because they named a
     /// client ryll had already closed. The guest keeps sending for a
     /// few frames after a close ryll sent, and those bytes are the
