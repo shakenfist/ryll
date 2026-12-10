@@ -78,6 +78,32 @@ impl RyllApp {
             }
         }
 
+        // F9, and Ctrl+Alt for people arriving from spice-gtk, hand
+        // the pointer back when server mouse mode has grabbed and
+        // hidden it. Without a way out, a grab takes the pointer away
+        // from the rest of the desktop for as long as ryll is
+        // focused. Clicking the surface takes it again.
+        //
+        // The chord fires when the modifiers are released, and only
+        // if nothing else was pressed while they were down, so
+        // Ctrl+Alt+V -- ryll's own paste-as-keystrokes -- and the
+        // guest's Ctrl+Alt chords leave the grab alone. See
+        // `PointerGrab::track_chord`.
+        let (chord_held, chord_dirtied) = ctx.input(|i| {
+            (
+                i.modifiers.ctrl && i.modifiers.alt,
+                crate::app::ui::hold_dirtied(i),
+            )
+        });
+        self.pointer_grab.track_chord(chord_held, chord_dirtied);
+
+        // Ungated on purpose: F9 means "give me the pointer" whatever
+        // else is on screen. `translate_key_events` already keeps it
+        // from the guest, as it does every `HostShortcut` key.
+        if ctx.input(|i| i.key_pressed(HostShortcut::ReleasePointer.key())) {
+            self.pointer_grab.release();
+        }
+
         // Escape closes the dialog
         if self.show_bug_dialog {
             let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));

@@ -349,9 +349,11 @@ by ryll and not forwarded to the guest VM.
 | Shortcut | Action |
 |----------|--------|
 | F8 | Save the current display as PNG(s) via a native file dialog |
+| F9 | Hand the pointer back when server mouse mode has grabbed it |
 | F10 | Open the ☰ menu and give it the keyboard |
 | F11 | Toggle the live traffic viewer side panel |
 | F12 | Open / close the bug report dialog |
+| Ctrl+Alt | As F9, for spice-gtk muscle memory; acts on release (see below) |
 | Escape | Close the ☰ menu or the bug report dialog, or skip region selection |
 
 F10 is the only keyboard route to the menu entries that have no
@@ -368,6 +370,36 @@ and neither is its release. ryll does not map Cmd to the guest's
 Super / Windows key, so there is currently no way to send a Super
 chord to the guest from the macOS GUI. A key that was already held
 when Cmd went down is still released in the guest normally.
+
+### The pointer in server mouse mode
+
+A guest with no vdagent leaves the session in server (relative) mouse
+mode, where ryll can only send pointer *movements* and the guest
+applies its own pointer acceleration to them. The two cursors
+therefore drift apart, and a host cursor that reaches the window edge
+stops producing movement in that direction while the guest cursor is
+still short of its target — so parts of the guest display become
+unreachable.
+
+While the pointer is over the guest display in that mode, ryll
+therefore grabs it, hides the host cursor (the guest draws its own)
+and warps it back to the middle of the display before it can reach an
+edge. A drag then keeps working however far the two cursors have
+diverged.
+
+Press **F9** to hand the pointer back to the rest of the desktop, and
+click on the guest display to take it again. **Ctrl+Alt** does the
+same, because that is what spice-gtk users reach for, with one
+difference worth knowing: it acts when you *let the modifiers go*, and
+only if you pressed nothing else while they were down. So Ctrl+Alt+V
+pastes without handing the pointer back, and a guest application's own
+Ctrl+Alt chords are unaffected. Holding Shift makes it somebody else's
+chord too. F9 has no such subtlety, which is why it is the documented
+route.
+
+Client mouse mode, which a guest with a vdagent negotiates, is
+unaffected throughout: there ryll sends absolute positions, which
+cannot drift, and the pointer is never grabbed.
 
 ### Lock keys
 

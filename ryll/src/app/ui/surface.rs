@@ -1,7 +1,9 @@
 use eframe::egui;
 use shakenfist_spice_renderer::InputEvent;
 
-use crate::app::RyllApp;
+use shakenfist_spice_protocol::MOUSE_MODE_SERVER;
+
+use crate::app::{window_focused, RyllApp};
 use crate::input_egui::mouse_button_to_spice;
 
 // Values the central panel produces that its caller needs. Both are
@@ -106,6 +108,19 @@ impl RyllApp {
         outcome: &SurfaceOutcome,
     ) {
         let input_suppressed = self.show_bug_dialog || self.region_select_active;
+
+        // Hold the pointer only where the drift it prevents can
+        // happen: server mouse mode, this window focused, the pointer
+        // over the surface, input not suppressed by a dialog, and the
+        // user not having asked for the pointer back (#592). Client
+        // mode sends absolute positions and cannot drift.
+        let want_grab = self.mouse_mode == MOUSE_MODE_SERVER
+            && window_focused(ctx)
+            && outcome.pointer_on_surface
+            && !input_suppressed
+            && !self.pointer_grab.released();
+        self.pointer_grab.apply(ctx, want_grab);
+
         if !input_suppressed {
             if let Some(tx) = &self.input_tx {
                 if let Some(pos) = response.hover_pos() {
@@ -116,6 +131,11 @@ impl RyllApp {
                     if let Some(event) = self.pointer.motion(self.mouse_mode, x, y) {
                         let _ = tx.try_send(event);
                     }
+
+                    // Then put the pointer back in the middle before
+                    // it can reach an edge and stop producing deltas.
+                    self.pointer_grab
+                        .after_motion(ctx, response.rect, pos, &mut self.pointer);
                 }
 
                 // Gate button-press / scroll-wheel forwarding on
@@ -139,6 +159,10 @@ impl RyllApp {
                     ] {
                         let spice_btn = mouse_button_to_spice(button);
                         if outcome.pointer_on_surface && i.pointer.button_pressed(button) {
+                            // Clicking back on the surface is how the
+                            // pointer is taken again after the release
+                            // chord handed it over.
+                            self.pointer_grab.regrab();
                             self.forwarded_buttons |= spice_btn;
                             for event in self.pointer.button(mode, spice_btn, true, None) {
                                 let _ = tx.try_send(event);

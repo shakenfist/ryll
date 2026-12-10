@@ -148,14 +148,23 @@ pub enum HostShortcut {
     /// added again for each new one (#693). F10 is what a GTK or Qt
     /// application opens its menu bar with.
     Menu,
+    /// Hand the host pointer back when server mouse mode has grabbed
+    /// and hidden it (#592).
+    ///
+    /// Ctrl+Alt does the same, because that is what spice-gtk users
+    /// reach for, but this is the documented route: it cannot collide
+    /// with a chord that merely starts with the same modifiers, and
+    /// it is consistent with every other key ryll keeps.
+    ReleasePointer,
 }
 
 impl HostShortcut {
-    pub const ALL: [HostShortcut; 4] = [
+    pub const ALL: [HostShortcut; 5] = [
         HostShortcut::Screenshot,
         HostShortcut::TrafficViewer,
         HostShortcut::BugReport,
         HostShortcut::Menu,
+        HostShortcut::ReleasePointer,
     ];
 
     /// The key that triggers this shortcut.
@@ -165,6 +174,7 @@ impl HostShortcut {
             HostShortcut::TrafficViewer => egui::Key::F11,
             HostShortcut::BugReport => egui::Key::F12,
             HostShortcut::Menu => egui::Key::F10,
+            HostShortcut::ReleasePointer => egui::Key::F9,
         }
     }
 
@@ -998,6 +1008,15 @@ mod tests {
             );
             assert!(events.is_empty(), "{shortcut:?} ({k:?}) was forwarded");
         }
+    }
+
+    /// Pin the release key by name as well as through
+    /// `HostShortcut::ALL`, the way F8 is: the shortcut is documented
+    /// in docs/configuration.md and in the menu, and a silent change
+    /// would leave both lying.
+    #[test]
+    fn the_release_key_is_f9() {
+        assert_eq!(HostShortcut::ReleasePointer.key(), egui::Key::F9);
     }
 
     #[test]

@@ -185,6 +185,9 @@ impl RyllApp {
             // nor closes it, and the popup id belongs to the widget,
             // not to the session.
             menu_keyboard: _,
+            // The grab follows the mouse mode and the pointer, both
+            // of which are re-established by the new session.
+            pointer_grab: _,
             show_notifications_panel: _,
             notifications_panel_was_open_last_frame: _,
             traffic_viewer: _,
