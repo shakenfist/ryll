@@ -607,10 +607,21 @@ jobs:
       - name: Test the nightly fuzz target list
         run: ./tools/test-fuzz-targets.sh
 
+      # And the retry in front of every external base-image pull, which
+      # every job in this tier that runs a make target depends on. A
+      # retry that does not retry reads as the single-attempt build it
+      # replaced, and only shows up as another ejected pull request.
+      - name: Test the base image pull retry
+        run: ./tools/test-docker-pull-retry.sh
+
   bidi-check:
     name: bidi and zero-width
     runs-on: [self-hosted, vm, debian-13, s]
     timeout-minutes: 15
+    # It only reads files from the checkout, so it needs none of the
+    # workflow-level write scopes.
+    permissions:
+      contents: read
     # Fork-guarded, unlike gitleaks above, because it runs
     # tools/check-bidi.sh from the checkout, which a fork can edit.
     if: >-
@@ -621,7 +632,12 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-bidi-check
       cancel-in-progress: true
     steps:
+      # Nothing here pushes, and the script runs from this checkout,
+      # where the token would otherwise sit in .git/config for the
+      # length of the job. The same holds for the two jobs below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Scan tree for bidi and zero-width characters
         run: ./tools/check-bidi.sh
@@ -636,10 +652,22 @@ jobs:
   # It does not consume check_paths, for the reason the hook is
   # always_run: a source file anywhere, docs/ included, or the baseline
   # or exclude file can change the verdict, and the job takes seconds.
+  #
+  # The merge_group exclusion is this repository's tier split, not drift
+  # from the template this job was adopted from: the smoke tier is what
+  # gates `Can enqueue`, and every other hook-run-as-a-job here -- the
+  # bidi scan above, the runner label contract below, shellcheck -- sits
+  # in it on the same reasoning. What the exclusion costs is recorded in
+  # "The two tiers" in docs/ci.md.
   source-size-ratchet:
     name: source size ratchet
     runs-on: [self-hosted, vm, debian-13, s]
     timeout-minutes: 15
+    # Read-only: the job runs a script from the checkout and needs no
+    # more. Job-level permissions replace the workflow-level ones, which
+    # include `pull-requests: write` and `issues: write`.
+    permissions:
+      contents: read
     # Fork-guarded for the same reason as the bidi scan above: it runs
     # tools/source-size-ratchet.py from the checkout, which a fork can
     # edit.
@@ -651,7 +679,10 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-source-size-ratchet
       cancel-in-progress: true
     steps:
+      # persist-credentials: as for the bidi scan above.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # -I (isolated mode) keeps tools/ off sys.path, so a module a pull
       # request plants beside the script cannot shadow the standard
@@ -684,7 +715,10 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-runner-labels
       cancel-in-progress: true
     steps:
+      # persist-credentials: as for the bidi scan above.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # -I for the same reason as the ratchet: tools/ stays off
       # sys.path, so a module planted beside the script cannot shadow

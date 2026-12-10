@@ -243,8 +243,12 @@ help:
 	@echo "  make test-qemu-desktop      - Start an XFCE desktop guest (vdagent, audio, cursor)"
 	@echo "  make test-qemu-stop         - Stop the test QEMU instance"
 
-# Build the devcontainer image
+# Build the devcontainer image. The base image is pulled through
+# tools/docker-pull-retry.sh, which retries a pull that fails in transit
+# and skips an image the local store already has: see "The base image
+# pull is retried" in docs/ci.md.
 devcontainer:
+	tools/docker-pull-retry.sh $(DEVCONTAINER_DIR)/Dockerfile
 	docker build -t $(RYLL_IMAGE) $(DEVCONTAINER_DIR)
 
 # Refuse a symlinked cargo cache, for the same reason target-dir
@@ -537,8 +541,10 @@ web-smoke-tls: release
 		tools/web-smoke.sh --tls target/release/ryll
 
 # The RDP smoke lane's image: Debian with QEMU, OVMF, Xvfb, FreeRDP,
-# xdotool and xwd. The build context is its directory alone.
+# xdotool and xwd. The build context is its directory alone. Its base
+# is pulled with the same retry as the devcontainer's.
 rdp-smoke-image:
+	tools/docker-pull-retry.sh tools/rdp-smoke/Dockerfile
 	docker build -t $(RDP_SMOKE_IMAGE) tools/rdp-smoke
 
 # Run the RDP smoke lane: tools/rdp-smoke.py, in the image above, drives

@@ -246,6 +246,26 @@ assert_absent "failed outside the fuzz targets" \
     "--no-artifact does not borrow the run-failure title"
 
 echo
+echo "== --queue-limit =="
+WORKFLOW_URL="https://example.invalid/run/5" \
+    run_reporter --queue-limit --dry-run
+assert_status 0 "--queue-limit reports"
+assert_contains "Nightly fuzz run never got a runner" \
+    "--queue-limit has its own title"
+assert_contains "https://example.invalid/run/5" \
+    "--queue-limit records the run URL"
+assert_contains "runner pool" \
+    "--queue-limit sends the reader to the runner pool"
+assert_contains "24-hour job-queue limit" \
+    "--queue-limit names the limit that ended the job"
+# A starved night and a lost artifact are different first moves, so
+# they must not share a title and dedup onto one thread.
+assert_absent "no log artifact" \
+    "--queue-limit does not borrow the no-artifact title"
+assert_absent "failed outside the fuzz targets" \
+    "--queue-limit does not borrow the run-failure title"
+
+echo
 echo "== --fmt-failure =="
 printf 'Diff in /workspace/x/parse.rs:12:\n-    let x=1;\n+    let x = 1;\n' \
     > "$WORK/fmt.log"
@@ -285,7 +305,7 @@ echo "== the lifecycle footer =="
 # fixes the failure, which means it has to be in every body.
 printf 'diff\n' > "$WORK/fmt-footer.log"
 for MODE_ARGS in "fuzz_footer $WORK/normal.log" "--run-failure" \
-        "--no-artifact" "--fmt-failure $WORK/fmt-footer.log"; do
+        "--no-artifact" "--queue-limit" "--fmt-failure $WORK/fmt-footer.log"; do
     # Deliberately unquoted: each entry is an argv, not one argument.
     # shellcheck disable=SC2086
     run_reporter $MODE_ARGS --dry-run
@@ -447,6 +467,20 @@ else
     assert_status 0 "--no-artifact dedups too"
     assert_called "issue comment 9" "--no-artifact comments on its own issue"
 
+    run_stubbed_reporter \
+        '[{"number":15,"title":"Nightly fuzz run never got a runner"}]' \
+        --queue-limit
+    assert_status 0 "--queue-limit dedups too"
+    assert_called "issue comment 15" "--queue-limit comments on its own issue"
+
+    # And not on the lost-artifact thread, which is the near miss.
+    run_stubbed_reporter \
+        '[{"number":9,"title":"Nightly fuzz run produced no log artifact"}]' \
+        --queue-limit
+    assert_not_called "issue comment 9" \
+        "--queue-limit does not comment on the no-artifact issue"
+    assert_called "issue create" "--queue-limit files its own issue"
+
     printf 'diff\n' > "$WORK/fmt-dedup.log"
     run_stubbed_reporter \
         '[{"number":11,"title":"Nightly fuzz: the fuzz workspace is misformatted"}]' \
@@ -473,6 +507,10 @@ run_reporter --fmt-failure a b --dry-run
 assert_status 2 "--fmt-failure with two positionals is a usage error"
 run_reporter --run-failure --no-artifact --dry-run
 assert_status 2 "two run-level modes together are a usage error"
+run_reporter --queue-limit --no-artifact --dry-run
+assert_status 2 "--queue-limit with another run-level mode is a usage error"
+run_reporter --queue-limit a --dry-run
+assert_status 2 "--queue-limit with a positional is a usage error"
 run_reporter --fmt-failure --run-failure x --dry-run
 assert_status 2 "--fmt-failure with another run-level mode is a usage error"
 run_reporter --no-such-flag a b

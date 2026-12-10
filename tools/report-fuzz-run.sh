@@ -44,6 +44,55 @@
 #   WORKFLOW_URL (optional) run URL, passed through to the reporter.
 #   REPORTER     (optional) the reporter command, for tests to stub.
 #   GITHUB_STEP_SUMMARY (optional) step summary file to append to.
+#   FUZZ_RESULT  (optional) the fuzz job's `result`. When it is
+#                `cancelled` the walk first decides whether the run
+#                itself is worth an issue; see below. Otherwise the
+#                run's age is read only when no artifact arrived.
+#   GH           (optional) the `gh` command, for tests to stub.
+#   FUZZ_STARVED_HOURS (optional) the age, in hours, past which a
+#                run is read as the queue limit. Default 20.
+#   GITHUB_REPOSITORY, GITHUB_RUN_ID (from the runner) name the run
+#                whose age is read.
+#
+# GitHub documents a job held past the 24-hour queue limit as *failed*
+# on one page and *cancelled* on another, so the lane cannot rest on
+# either reading; it asks instead whether this run was starved, which
+# it can observe from the run's age:
+#
+#   * a run nearly a day old with no artifact was waiting for a runner
+#     that never came, whichever of the two results it ended with: the
+#     job never started, so it uploaded nothing. It is filed as
+#     --queue-limit, whose body points at the runner pool rather than
+#     at the artifact steps;
+#   * a run cancelled while it is young was superseded by a manual
+#     dispatch -- the fuzz job's cancel-in-progress is true for
+#     workflow_dispatch alone, so that is the only cancellation this
+#     lane produces deliberately -- or stopped by hand. Both are
+#     explained, so the run-level issue is not filed. The markers are
+#     still walked: a target that had already failed before the
+#     cancellation is a real failure, and an `if: always()` upload
+#     brings its marker here.
+#
+# A `timeout-minutes` kill arriving as `cancelled` is young too, so it
+# is reported only through the markers it uploaded: the truncation
+# itself files nothing. Telling it from a supersession needs evidence
+# the run's age does not carry (#906).
+#
+# When the run's age cannot be read at all, it reports --no-artifact,
+# and the warning carries the first line of the error. An issue filed about a
+# superseded dispatch is noise someone closes; a silent lane is the
+# failure this script exists to prevent. The same goes for a
+# FUZZ_STARVED_HOURS that is not a positive whole number: it falls back
+# to the default rather than to a comparison that fails and reads as
+# "young", or to a zero that reads every superseding dispatch as
+# starved.
+#
+# Reading the age needs `actions: read` on the job's token, which
+# fuzz.yml's report job grants and tools/test-report-fuzz-run.sh
+# checks; a failed read makes every cancellation "unreadable".
+#
+# GNU date is assumed for parsing the timestamp: this runs on Linux
+# runners, and the test runs where the hooks do.
 #
 # Exits 0 when everything that needed reporting was reported, 1 when
 # any report failed, and 2 on a usage error.
@@ -68,6 +117,98 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # happen, and a test that had to reach GitHub to observe that could
 # not run in pre-commit.
 REPORTER="${REPORTER:-${SCRIPT_DIR}/report-fuzz-failure.sh}"
+
+# The same seam for the query below, for the same reason
+# report-fuzz-failure.sh takes `gh` from $GH.
+GH="${GH:-gh}"
+
+STARVED_HOURS_DEFAULT=20
+STARVED_HOURS="${FUZZ_STARVED_HOURS:-${STARVED_HOURS_DEFAULT}}"
+if ! [[ "${STARVED_HOURS}" =~ ^[1-9][0-9]*$ ]]; then
+    echo "::warning::FUZZ_STARVED_HOURS='${STARVED_HOURS}' is not a positive" \
+         "whole number of hours; using ${STARVED_HOURS_DEFAULT}"
+    STARVED_HOURS="${STARVED_HOURS_DEFAULT}"
+fi
+
+# Set by cancellation_is_news when the cancellation was read as the
+# queue limit, so the run-level branch below files --queue-limit
+# rather than --no-artifact without asking GitHub a second time.
+STARVED=0
+
+AGE_ERR="$(mktemp)"
+trap 'rm -f "${AGE_ERR}"' EXIT
+
+# This run's age in hours on stdout, or non-zero with the reason on
+# stdout. `created_at` is when the run was made, which for a scheduled
+# run is when the cron fired, so for a job that never started it is
+# also how long that job sat in the queue.
+run_age_hours() {
+    local created epoch now
+    if ! created="$("${GH}" api \
+            "repos/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
+            --jq .created_at 2>"${AGE_ERR}")"; then
+        # `gh api` puts an HTTP error's body on stdout, not stderr.
+        echo "gh api failed: $(head -n 1 "${AGE_ERR}") $(head -n 1 <<< "${created}")"
+        return 1
+    fi
+    if [ -z "${created}" ]; then
+        echo "gh api returned no created_at"
+        return 1
+    fi
+    if ! epoch="$(date -u -d "${created}" +%s 2>/dev/null)"; then
+        echo "cannot parse created_at '${created}'"
+        return 1
+    fi
+    now="$(date -u +%s)"
+    echo "$(( (now - epoch) / 3600 ))"
+}
+
+# A cancellation this lane produced on purpose is not news; one that
+# arrived because the run waited out the queue limit is the whole
+# point of the lane. Returns 0 when the run itself is worth an issue,
+# 1 when it was superseded.
+cancellation_is_news() {
+    local age
+    if ! age="$(run_age_hours)"; then
+        echo "::warning::the fuzz job was cancelled and this run's age could" \
+             "not be read (${age}); reporting rather than assuming it was" \
+             "superseded"
+        return 0
+    fi
+    if [ "${age}" -ge "${STARVED_HOURS}" ]; then
+        echo "::warning::the fuzz job was cancelled ${age}h after this run was" \
+             "created, at or past the ${STARVED_HOURS}h mark: it waited out the" \
+             "job queue limit rather than being superseded"
+        STARVED=1
+        return 0
+    fi
+    echo "the fuzz job was cancelled ${age}h after this run was created," \
+         "under the ${STARVED_HOURS}h mark: a manual dispatch superseded it," \
+         "or it was stopped by hand. Only its markers are reported."
+    return 1
+}
+
+# The same question for a fuzz job that did not end `cancelled`, asked
+# only when its artifact is missing: GitHub's other reading of the
+# queue limit. An unreadable age is no evidence of starvation, so it
+# answers no and the run is filed as a missing artifact.
+starved_without_cancellation() {
+    local age
+    if [ "${FUZZ_RESULT:-}" = 'cancelled' ]; then
+        return 1
+    fi
+    if ! age="$(run_age_hours)"; then
+        echo "::warning::this run's age could not be read (${age}); filing" \
+             "the missing artifact as one"
+        return 1
+    fi
+    [ "${age}" -ge "${STARVED_HOURS}" ]
+}
+
+SUPERSEDED=0
+if [ "${FUZZ_RESULT:-}" = 'cancelled' ] && ! cancellation_is_news; then
+    SUPERSEDED=1
+fi
 
 shopt -s nullglob
 
@@ -134,13 +275,22 @@ fi
 # after checkout, ahead of everything else that can fail, so its
 # presence means the artifact round-tripped; its absence means either
 # the download was empty or checkout itself failed, and in both cases
-# the fuzz job's own failure is still unread. The two carry different
-# issue titles, so a spell of missing artifacts cannot dedup on top of
+# the fuzz job's own failure is still unread -- unless the run is old
+# enough to have been starved, when the job never started and there
+# was nothing to upload. The three carry different issue titles, so a
+# spell of missing artifacts or starved nights cannot dedup on top of
 # a genuine run failure and bury it.
 RUN_MODE=""
+if [ "${RUN_LEVEL}" -eq 1 ] && [ "${SUPERSEDED}" -eq 1 ]; then
+    RUN_LEVEL=0
+    RUN_LEVEL_WHY=""
+fi
 if [ "${RUN_LEVEL}" -eq 1 ]; then
     if [ -f "${LOG_DIR}/run-info.txt" ]; then
         RUN_MODE=--run-failure
+    elif [ "${STARVED}" -eq 1 ] || starved_without_cancellation; then
+        RUN_MODE=--queue-limit
+        RUN_LEVEL_WHY="the fuzz job waited out the job queue limit"
     else
         RUN_MODE=--no-artifact
         RUN_LEVEL_WHY="the fuzz-logs artifact did not arrive"
@@ -158,6 +308,10 @@ fi
     fi
     if [ "${RUN_LEVEL}" -eq 1 ]; then
         echo "- ${RUN_LEVEL_WHY}"
+    fi
+    if [ "${SUPERSEDED}" -eq 1 ]; then
+        echo "- the fuzz job was cancelled young, so it was superseded rather"
+        echo "  than starved: no run-level issue filed"
     fi
     echo "- could not be reported: ${REPORT_FAILURES}"
 } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"

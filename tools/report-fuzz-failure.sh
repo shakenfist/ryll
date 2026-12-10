@@ -28,6 +28,7 @@
 #   tools/report-fuzz-failure.sh TARGET LOG_FILE [--dry-run]
 #   tools/report-fuzz-failure.sh --run-failure [--dry-run]
 #   tools/report-fuzz-failure.sh --no-artifact [--dry-run]
+#   tools/report-fuzz-failure.sh --queue-limit [--dry-run]
 #   tools/report-fuzz-failure.sh --fmt-failure LOG_FILE [--dry-run]
 #
 # The second form is for a fuzz job whose failure no target marker
@@ -39,9 +40,12 @@
 # writes the issue.
 #
 # The third form is for the case where the report job could not read
-# the fuzz job's logs at all.
+# the fuzz job's logs at all, and the fourth for the one case where
+# that is expected: the job waited out GitHub's 24-hour queue limit,
+# so it never started. tools/report-fuzz-run.sh
+# tells those two apart by the run's age.
 #
-# The fourth is for `make fuzz-fmt-check`. It gets its own mode because
+# The last is for `make fuzz-fmt-check`. It gets its own mode because
 # it is the one failure in this lane that must not stand between the
 # targets and their report: formatting drift in the detached fuzz
 # workspace is the most likely non-target failure here and the least
@@ -54,7 +58,9 @@
 # one sends a human to the wrong place: "the fuzz job died early" is a
 # build problem in this repository, "the artifact never arrived" is a
 # problem with the upload, download or retention of the artifact
-# itself, and "the fuzz workspace needs formatting" is a one-line fix.
+# itself, "no runner ever picked the job up" is a runner-pool problem
+# outside this repository, and "the fuzz workspace needs formatting"
+# is a one-line fix.
 # They also carry different titles, so one cannot dedup on top of
 # another and hide it.
 #
@@ -69,6 +75,7 @@ usage() {
     echo "usage: $0 TARGET LOG_FILE [--dry-run]" >&2
     echo "       $0 --run-failure [--dry-run]" >&2
     echo "       $0 --no-artifact [--dry-run]" >&2
+    echo "       $0 --queue-limit [--dry-run]" >&2
     echo "       $0 --fmt-failure LOG_FILE [--dry-run]" >&2
     exit 2
 }
@@ -91,6 +98,7 @@ while [ $# -gt 0 ]; do
         --dry-run) DRY_RUN=1 ;;
         --run-failure) MODE=run-failure; RUN_MODES=$((RUN_MODES + 1)) ;;
         --no-artifact) MODE=no-artifact; RUN_MODES=$((RUN_MODES + 1)) ;;
+        --queue-limit) MODE=queue-limit; RUN_MODES=$((RUN_MODES + 1)) ;;
         --fmt-failure) MODE=fmt-failure; RUN_MODES=$((RUN_MODES + 1)) ;;
         -*) usage ;;
         *) POSITIONAL+=("$1") ;;
@@ -98,7 +106,7 @@ while [ $# -gt 0 ]; do
     shift
 done
 
-# The two run-level modes describe mutually exclusive diagnoses, so
+# The run-level modes describe mutually exclusive diagnoses, so
 # asking for both is a caller bug rather than something to guess at.
 if [ "${RUN_MODES}" -gt 1 ]; then
     usage
@@ -203,6 +211,7 @@ footer() {
 case "${MODE}" in
     run-failure) TITLE="Nightly fuzz run failed outside the fuzz targets" ;;
     no-artifact) TITLE="Nightly fuzz run produced no log artifact" ;;
+    queue-limit) TITLE="Nightly fuzz run never got a runner" ;;
     fmt-failure) TITLE="Nightly fuzz: the fuzz workspace is misformatted" ;;
     *)           TITLE="Nightly fuzz failure: ${TARGET}" ;;
 esac
@@ -286,6 +295,29 @@ case "${MODE}" in
             printf 'whether the job was cut short by its '
             printf '`timeout-minutes` before the `if: always()` upload '
             printf 'could run.\n\n'
+            footer
+        } > "${BODY_FILE}"
+        ;;
+    queue-limit)
+        {
+            printf 'The nightly fuzz job ended without ever starting: '
+            printf 'it waited for a runner carrying the `l` label until '
+            printf 'GitHub ended it at its 24-hour job-queue limit, which '
+            printf 'GitHub reports as a failure or as a cancellation. No '
+            printf 'target was built or fuzzed, and there are no logs, '
+            printf 'because there was no job to write them.\n\n'
+            printf 'Run: %s\n\n' "${WORKFLOW_URL:-unknown}"
+            printf 'This is not a bug in the fuzz targets or in this '
+            printf 'repository. Start from the runner pool: whether `l` '
+            printf 'runners were being provisioned that day, and what '
+            printf 'else was holding them. The pool is shared across '
+            printf 'every repository, and this job asks for one runner '
+            printf 'for up to ninety minutes.\n\n'
+            printf 'The lane reads a run with no artifact as starved when '
+            printf 'it was at least `FUZZ_STARVED_HOURS` (20 by default) '
+            printf 'old. If the run log shows the job did start, it ended '
+            printf 'some other way, and the artifact steps are the place '
+            printf 'to look instead.\n\n'
             footer
         } > "${BODY_FILE}"
         ;;
