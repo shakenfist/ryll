@@ -40,6 +40,11 @@ use shakenfist_spice_renderer::LockKeys;
 /// Called at connect and whenever the window takes keyboard focus, so
 /// it must be cheap and must never panic: a platform query that fails
 /// is a `None`, not an error to propagate.
+///
+/// Call it from the UI thread, and hand the answer to a connection
+/// thread rather than asking from there. Windows' `GetKeyState`
+/// reports the calling thread's view of the keyboard, AppKit expects
+/// the main thread, and the X11 connection is opened per thread.
 pub fn host_lock_keys() -> Option<LockKeys> {
     platform::host_lock_keys()
 }
@@ -51,16 +56,17 @@ pub fn host_lock_keys() -> Option<LockKeys> {
     feature = "gui"
 ))]
 mod platform {
-    use std::ffi::c_int;
-    use std::sync::OnceLock;
+    use std::cell::OnceCell;
 
     use shakenfist_spice_renderer::LockKeys;
     use tracing::debug;
     use x11_dl::xlib::{Display, Xlib};
 
-    /// XKB indicator mask bits. These are the standard indicator
-    /// positions every X server and keymap uses for the three locks;
-    /// `XkbGetIndicatorState` returns them in a 32-bit mask.
+    /// XKB indicator mask bits, as `XkbGetIndicatorState` returns
+    /// them. These are the positions the standard xkb keycodes files
+    /// give the three locks, a convention rather than a guarantee: a
+    /// keymap that numbered its indicators differently would be
+    /// misread here.
     const CAPS_LOCK_BIT: u32 = 1 << 0;
     const NUM_LOCK_BIT: u32 = 1 << 1;
     const SCROLL_LOCK_BIT: u32 = 1 << 2;
@@ -69,30 +75,32 @@ mod platform {
     /// rather than naming a device.
     const XKB_USE_CORE_KBD: u32 = 0x0100;
 
-    /// The X connection, opened at most once per process.
+    /// An X connection, opened at most once per thread.
     ///
     /// Opening one per query would be a round trip and a file
     /// descriptor every time the window takes focus. The connection is
-    /// never closed: it lives as long as the process, like winit's own.
-    /// `None` once an attempt has failed, which is the Wayland and
-    /// headless case, so the failure is not retried on every focus
-    /// change.
+    /// never closed: it lives as long as the thread, which is the UI
+    /// thread, like winit's own. `None` once an attempt has failed,
+    /// which is the Wayland and headless case, so the failure is not
+    /// retried on every focus change.
+    ///
+    /// Per thread because an Xlib `Display` may only be shared between
+    /// threads after `XInitThreads`. winit calls it when it runs on
+    /// X11, but in a Wayland session this can still reach XWayland
+    /// with nobody having called it. The raw pointer keeps this
+    /// `!Send`, so the compiler holds that line.
     struct XConnection {
         xlib: Xlib,
         display: *mut Display,
     }
 
-    // Safety: the pointer is only ever passed back to Xlib, and only
-    // from `host_lock_keys`, which is called from the UI thread.
-    // Xlib's own locking (`XInitThreads` is not required for a single
-    // thread) is not relied on.
-    unsafe impl Send for XConnection {}
-    unsafe impl Sync for XConnection {}
+    thread_local! {
+        static CONNECTION: OnceCell<Option<XConnection>> = const { OnceCell::new() };
+    }
 
-    fn connection() -> Option<&'static XConnection> {
-        static CONNECTION: OnceLock<Option<XConnection>> = OnceLock::new();
-        CONNECTION
-            .get_or_init(|| {
+    fn with_connection<T>(f: impl FnOnce(&XConnection) -> Option<T>) -> Option<T> {
+        CONNECTION.with(|cell| {
+            cell.get_or_init(|| {
                 // `Xlib::open` dlopens libX11, which is absent on a
                 // system with no X client libraries at all.
                 let xlib = match Xlib::open() {
@@ -112,25 +120,29 @@ mod platform {
                 Some(XConnection { xlib, display })
             })
             .as_ref()
+            .and_then(f)
+        })
     }
 
     pub(super) fn host_lock_keys() -> Option<LockKeys> {
-        let conn = connection()?;
-        let mut state: u32 = 0;
-        // Safety: `display` came from a successful XOpenDisplay and is
-        // only used here; `state` is a valid out pointer for the
-        // call's lifetime.
-        let ok =
-            unsafe { (conn.xlib.XkbGetIndicatorState)(conn.display, XKB_USE_CORE_KBD, &mut state) };
-        // Xlib returns Success (0) on success.
-        if ok != 0 {
-            debug!(
-                "lock keys: XkbGetIndicatorState failed ({}); locks unknown",
-                ok
-            );
-            return None;
-        }
-        Some(locks_from_indicator_state(state))
+        with_connection(|conn| {
+            let mut state: u32 = 0;
+            // Safety: `display` came from a successful XOpenDisplay on
+            // this thread and is only used on it; `state` is a valid
+            // out pointer for the call's lifetime.
+            let ok = unsafe {
+                (conn.xlib.XkbGetIndicatorState)(conn.display, XKB_USE_CORE_KBD, &mut state)
+            };
+            // Xlib returns Success (0) on success.
+            if ok != 0 {
+                debug!(
+                    "lock keys: XkbGetIndicatorState failed ({}); locks unknown",
+                    ok
+                );
+                return None;
+            }
+            Some(locks_from_indicator_state(state))
+        })
     }
 
     /// Split out from the FFI call so the bit positions, which are
@@ -143,9 +155,6 @@ mod platform {
             scroll_lock: state & SCROLL_LOCK_BIT != 0,
         }
     }
-
-    /// Keeps `c_int` in the imports honest if the signature changes.
-    const _: fn(*mut Display, u32, *mut u32) -> c_int = |_, _, _| 0;
 
     #[cfg(test)]
     mod tests {
@@ -240,8 +249,8 @@ mod platform {
     use shakenfist_spice_renderer::LockKeys;
 
     pub(super) fn host_lock_keys() -> Option<LockKeys> {
-        // `modifierFlags` is the current state, not an event's, and is
-        // safe to read from the main thread.
+        // `modifierFlags` is the current state, not an event's. AppKit
+        // wants the main thread, which is where this is called from.
         let flags = unsafe { NSEvent::modifierFlags_class() };
         Some(LockKeys {
             caps_lock: flags.contains(NSEventModifierFlags::NSEventModifierFlagCapsLock),

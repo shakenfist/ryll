@@ -345,7 +345,9 @@
     // the page had focus.
     //
     // `null` until the first key event, because until then the page
-    // genuinely does not know.
+    // genuinely does not know -- and again at the start of every
+    // connect(), because a new session's inputs channel has asserted
+    // its fallback and knows nothing of what the last one was told.
     // ---------------------------------------------------------------
     let lastLockKeys = null;
 
@@ -675,6 +677,10 @@
         // negotiation, so a panel left over from the last one would
         // be a claim nobody has checked.
         noVideoEl.hidden = true;
+
+        // And the lock keys: the first keystroke of the new session
+        // has to state them again.
+        lastLockKeys = null;
 
         // Build a brand-new PC each time so we never reuse a failed
         // connection object (some browsers cache failed PCs briefly).

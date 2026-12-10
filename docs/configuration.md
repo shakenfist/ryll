@@ -356,6 +356,11 @@ by ryll and not forwarded to the guest VM.
 | Ctrl+Alt | As F9, for spice-gtk muscle memory; acts on release (see below) |
 | Escape | Close the ☰ menu or the bug report dialog, or skip region selection |
 
+Because ryll keeps them, F8 to F12 never reach the guest from the
+GUI: a guest application that binds F9 or F10 — Midnight Commander,
+nano, a GTK or Qt menu bar — cannot be sent them from here. The web
+and RDP frontends forward both.
+
 F10 is the only keyboard route to the menu entries that have no
 shortcut of their own — **Obey guest size hints**, **USB**,
 **Folders** and **Protocol gaps**. While the menu is open the arrow
@@ -400,6 +405,13 @@ route.
 Client mouse mode, which a guest with a vdagent negotiates, is
 unaffected throughout: there ryll sends absolute positions, which
 cannot drift, and the pointer is never grabbed.
+
+A native Wayland session is not grabbed either. Wayland lets an
+application move the pointer only while it is locked in place, not
+while it is confined to a window, so the warp back to the middle
+cannot happen there, and a grab without it would hide and trap the
+pointer while leaving the drift as it was. ryll under XWayland is an
+X11 client and grabs as described above.
 
 ### Lock keys
 

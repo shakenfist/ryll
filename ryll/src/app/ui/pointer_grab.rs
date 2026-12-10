@@ -22,10 +22,15 @@
 //! egui logs and ignores a grab the platform refuses, which is why
 //! nothing here depends on it.
 //!
+//! The warp is not optional, so where the platform cannot do it -- a
+//! native Wayland session -- the pointer is not grabbed at all; see
+//! [`can_warp`].
+//!
 //! Client mode is untouched. There the guest has a vdagent and ryll
 //! sends absolute positions, which cannot drift.
 
 use eframe::egui;
+use raw_window_handle::RawWindowHandle;
 use shakenfist_spice_renderer::PointerTranslator;
 
 /// How close to the surface edge, in egui points, the pointer may get
@@ -93,12 +98,43 @@ pub(in crate::app) fn hold_dirtied(input: &egui::InputState) -> bool {
         })
 }
 
+/// Whether the windowing system behind `handle` lets ryll move the
+/// pointer, which the grab depends on.
+///
+/// Native Wayland does not: winit warps the pointer there only while
+/// it is locked, not merely confined. A refused warp leaves the pointer
+/// inside the margin, where `after_motion` drops its reference on every
+/// pass, so the outer `EDGE_MARGIN` of the surface would send the guest
+/// no motion at all -- the drift stays, and the pointer is hidden and
+/// trapped as well. Not grabbing there is strictly better; a locked
+/// pointer and raw motion would fix Wayland properly (ryll#905).
+/// XWayland is X11 as far as ryll can see, and warps.
+///
+/// A window with no handle to ask is assumed to warp: Wayland is the
+/// only platform known not to.
+pub(in crate::app) fn can_warp(handle: Option<RawWindowHandle>) -> bool {
+    !matches!(handle, Some(RawWindowHandle::Wayland(_)))
+}
+
 /// The pointer grab's state across passes.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(in crate::app) struct PointerGrab {
+    /// Whether the platform can warp the pointer, from [`can_warp`].
+    /// Without the warp the grab only does harm, so it is never taken.
+    can_warp: bool,
+
     /// What the platform was last told, so the viewport commands are
     /// sent on a change rather than every pass.
     active: bool,
+
+    /// Whether this pass wants the grab, as the surface reported it.
+    ///
+    /// Taken by [`PointerGrab::apply`] at the end of every pass, so a
+    /// pass in which nothing asks -- disconnected, waiting for the
+    /// first surface, the reconnect modal up -- lets the pointer go.
+    /// Holding it is opt-in each pass because the surface code that
+    /// knows whether to hold it is the code those passes skip.
+    wanted: bool,
 
     /// Set when the user asks for the pointer back with the release
     /// chord, and cleared when they click on the surface again.
@@ -115,6 +151,16 @@ pub(in crate::app) struct PointerGrab {
 }
 
 impl PointerGrab {
+    pub(in crate::app) fn new(can_warp: bool) -> Self {
+        Self {
+            can_warp,
+            active: false,
+            wanted: false,
+            released: false,
+            chord: Chord::default(),
+        }
+    }
+
     /// Give the pointer back until the next click on the surface.
     pub(in crate::app) fn release(&mut self) {
         self.released = true;
@@ -151,12 +197,21 @@ impl PointerGrab {
         self.released
     }
 
-    /// Grab and hide the pointer, or let it go, to match `want`.
+    /// Ask for the grab this pass. Called by the surface when it is
+    /// drawn; a pass that does not call it lets the pointer go.
+    pub(in crate::app) fn want(&mut self, want: bool) {
+        self.wanted = want && self.can_warp;
+    }
+
+    /// Grab and hide the pointer, or let it go, to match what this
+    /// pass asked for through [`PointerGrab::want`]. Called once at the
+    /// end of every drawn pass, whatever was drawn.
     ///
     /// Sends the viewport commands only when the answer changes:
     /// re-asserting a grab every pass is a platform call per frame,
     /// and on X11 re-confining can move the pointer.
-    pub(in crate::app) fn apply(&mut self, ctx: &egui::Context, want: bool) {
+    pub(in crate::app) fn apply(&mut self, ctx: &egui::Context) {
+        let want = std::mem::take(&mut self.wanted);
         if want == self.active {
             return;
         }
@@ -199,8 +254,9 @@ impl PointerGrab {
     /// the user just made -- the pointer would fight itself and the
     /// guest cursor would sit still. With no reference,
     /// `PointerTranslator::motion` records the position and sends
-    /// nothing, so the warp becomes the new origin. A warp the
-    /// platform refuses therefore costs one delta and nothing more.
+    /// nothing, so the warp becomes the new origin. An occasional
+    /// refused warp therefore costs one delta; a platform that refuses
+    /// every one is kept out by [`can_warp`].
     pub(in crate::app) fn after_motion(
         &self,
         ctx: &egui::Context,
@@ -208,7 +264,10 @@ impl PointerGrab {
         pos: egui::Pos2,
         pointer: &mut PointerTranslator,
     ) {
-        if !self.active || !Self::needs_warp(rect, pos) {
+        // This pass's answer rather than `active`, which `apply` has
+        // not brought up to date yet: the pass that releases the grab
+        // must not warp on its way out.
+        if !self.wanted || !Self::needs_warp(rect, pos) {
             return;
         }
         pointer.reset();
@@ -299,7 +358,7 @@ mod tests {
     /// Walk a hold through `track_chord` one pass at a time, as the
     /// keyboard handler does, and say whether the pointer came back.
     fn hold(passes: &[(bool, bool)]) -> bool {
-        let mut grab = PointerGrab::default();
+        let mut grab = PointerGrab::new(true);
         for (held, dirtied) in passes {
             grab.track_chord(*held, *dirtied);
         }
@@ -481,7 +540,7 @@ mod tests {
 
     #[test]
     fn the_release_chord_hands_the_pointer_back_until_the_next_click() {
-        let mut grab = PointerGrab::default();
+        let mut grab = PointerGrab::new(true);
         assert!(!grab.released(), "the pointer starts grabbable");
         grab.release();
         assert!(grab.released());
@@ -489,16 +548,23 @@ mod tests {
         assert!(!grab.released());
     }
 
-    /// Drive `apply` through real egui passes and read the viewport
-    /// commands it emitted, so this tests what the window is actually
-    /// told rather than the struct's own bookkeeping.
-    fn commands_for(wants: &[bool]) -> Vec<Vec<egui::ViewportCommand>> {
+    /// Drive `want` and `apply` through real egui passes, in the order
+    /// `RyllApp` calls them, and read the viewport commands emitted, so
+    /// this tests what the window is actually told rather than the
+    /// struct's own bookkeeping.
+    ///
+    /// `None` is a pass in which the surface was not drawn, so nothing
+    /// called `want` -- but `apply` still runs, as it does every pass.
+    fn commands_for(can_warp: bool, wants: &[Option<bool>]) -> Vec<Vec<egui::ViewportCommand>> {
         let ctx = egui::Context::default();
-        let mut grab = PointerGrab::default();
+        let mut grab = PointerGrab::new(can_warp);
         let mut per_pass = Vec::new();
         for want in wants {
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                grab.apply(ui.ctx(), *want);
+                if let Some(want) = want {
+                    grab.want(*want);
+                }
+                grab.apply(ui.ctx());
             });
             let commands = output
                 .viewport_output
@@ -513,7 +579,7 @@ mod tests {
 
     #[test]
     fn taking_the_grab_confines_and_hides_the_pointer() {
-        let passes = commands_for(&[true]);
+        let passes = commands_for(true, &[Some(true)]);
         assert!(
             passes[0].contains(&egui::ViewportCommand::CursorGrab(
                 egui::viewport::CursorGrab::Confined
@@ -530,7 +596,7 @@ mod tests {
 
     #[test]
     fn releasing_the_grab_restores_the_pointer() {
-        let passes = commands_for(&[true, false]);
+        let passes = commands_for(true, &[Some(true), Some(false)]);
         assert!(
             passes[1].contains(&egui::ViewportCommand::CursorGrab(
                 egui::viewport::CursorGrab::None
@@ -549,7 +615,7 @@ mod tests {
     /// and on X11 re-confining can itself move the pointer.
     #[test]
     fn an_unchanged_grab_sends_nothing() {
-        let passes = commands_for(&[true, true, true]);
+        let passes = commands_for(true, &[Some(true), Some(true), Some(true)]);
         assert!(!passes[0].is_empty(), "the first pass takes the grab");
         assert!(
             passes[1].is_empty() && passes[2].is_empty(),
@@ -557,6 +623,98 @@ mod tests {
             passes[1],
             passes[2]
         );
+    }
+
+    /// The pointer must come back whenever the surface is not drawn --
+    /// disconnected, waiting for the first display, behind the
+    /// reconnect modal. Those passes skip the surface code that asks
+    /// for the grab, so a grab that had to be dropped explicitly would
+    /// stay, leaving the pointer invisible and trapped in the window
+    /// for the whole outage.
+    #[test]
+    fn a_pass_without_the_surface_lets_the_pointer_go() {
+        let passes = commands_for(true, &[Some(true), None, None]);
+        assert!(
+            passes[1].contains(&egui::ViewportCommand::CursorGrab(
+                egui::viewport::CursorGrab::None
+            )) && passes[1].contains(&egui::ViewportCommand::CursorVisible(true)),
+            "a pass with no surface must release and show the pointer, got {:?}",
+            passes[1]
+        );
+        assert!(passes[2].is_empty(), "and say so once, got {:?}", passes[2]);
+    }
+
+    /// Where the warp cannot work, asking for the grab must change
+    /// nothing at all: the pointer is neither confined nor hidden.
+    #[test]
+    fn a_platform_that_cannot_warp_is_never_grabbed() {
+        let passes = commands_for(false, &[Some(true), Some(true)]);
+        // Not simply "no commands": egui sends its own on a first pass.
+        let pointer_commands: Vec<_> = passes
+            .iter()
+            .flatten()
+            .filter(|command| {
+                matches!(
+                    command,
+                    egui::ViewportCommand::CursorGrab(_) | egui::ViewportCommand::CursorVisible(_)
+                )
+            })
+            .collect();
+        assert!(
+            pointer_commands.is_empty(),
+            "the pointer should be left alone, got {:?}",
+            pointer_commands
+        );
+    }
+
+    #[test]
+    fn only_native_wayland_cannot_warp() {
+        use raw_window_handle::{WaylandWindowHandle, XcbWindowHandle, XlibWindowHandle};
+        use std::num::NonZeroU32;
+        use std::ptr::NonNull;
+
+        let wayland = RawWindowHandle::Wayland(WaylandWindowHandle::new(NonNull::dangling()));
+        assert!(
+            !can_warp(Some(wayland)),
+            "Wayland only warps a locked pointer"
+        );
+
+        let xlib = RawWindowHandle::Xlib(XlibWindowHandle::new(1));
+        let xcb = RawWindowHandle::Xcb(XcbWindowHandle::new(NonZeroU32::new(1).unwrap()));
+        assert!(can_warp(Some(xlib)), "X11, and XWayland, warp");
+        assert!(can_warp(Some(xcb)), "X11, and XWayland, warp");
+        assert!(can_warp(None), "no handle is not evidence of Wayland");
+    }
+
+    /// The pass that drops the grab must not warp on its way out, even
+    /// though `apply` has not yet told the platform: the user asked for
+    /// the pointer back, or moved focus away, and it must stay where
+    /// they put it.
+    #[test]
+    fn the_pass_that_releases_the_grab_does_not_warp() {
+        let ctx = egui::Context::default();
+        let r = rect(800.0, 600.0);
+        let near_edge = egui::pos2(r.min.x + 1.0, r.center().y);
+        let mut grab = PointerGrab::new(true);
+        let mut pointer = PointerTranslator::new();
+
+        let mut warps = Vec::new();
+        for want in [true, false] {
+            let output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                grab.want(want);
+                grab.after_motion(ui.ctx(), r, near_edge, &mut pointer);
+                grab.apply(ui.ctx());
+            });
+            warps.push(
+                output
+                    .viewport_output
+                    .values()
+                    .flat_map(|viewport| viewport.commands.clone())
+                    .any(|command| matches!(command, egui::ViewportCommand::CursorPosition(_))),
+            );
+            output.drop_without_applying_deltas();
+        }
+        assert_eq!(warps, vec![true, false], "only the grabbed pass may warp");
     }
 
     /// Replay a drag through the real `after_motion` and a real
@@ -577,7 +735,7 @@ mod tests {
         movements: &[(f32, f32)],
     ) -> (Vec<(i32, i32)>, Vec<egui::Pos2>) {
         let ctx = egui::Context::default();
-        let mut grab = PointerGrab::default();
+        let mut grab = PointerGrab::new(true);
         let mut pointer = PointerTranslator::new();
         let mut deltas = Vec::new();
         let mut warps = Vec::new();
@@ -591,7 +749,7 @@ mod tests {
                     pointer: &mut PointerTranslator,
                     deltas: &mut Vec<(i32, i32)>| {
             let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-                grab.apply(ui.ctx(), grabbed);
+                grab.want(grabbed);
                 // Surface-relative coordinates, as the surface
                 // computes them.
                 let x = (pos.x - r.min.x).max(0.0) as u32;
@@ -602,6 +760,7 @@ mod tests {
                     deltas.push((dx, dy));
                 }
                 grab.after_motion(ui.ctx(), r, pos, pointer);
+                grab.apply(ui.ctx());
             });
             let target = output
                 .viewport_output

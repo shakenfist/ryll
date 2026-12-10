@@ -7,6 +7,7 @@
 // in `app/ui/`.
 
 use eframe::egui;
+use raw_window_handle::HasWindowHandle;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -635,6 +636,9 @@ impl RyllApp {
         let app_focused = Arc::new(AtomicBool::new(true));
         let focused_for_conn = app_focused.clone();
         let single_thread_for_conn = debug_single_thread_runtime;
+        // Read here rather than in the closure: the platform queries
+        // answer for the UI thread only. See `lock_keys::host_lock_keys`.
+        let host_locks = crate::lock_keys::host_lock_keys();
         let (failure_tx, failure_rx) = oneshot::channel();
         std::thread::spawn(move || {
             let runtime = build_connection_runtime(single_thread_for_conn);
@@ -675,7 +679,7 @@ impl RyllApp {
                     log_config_clone,
                     // The host keyboard's locks, so the guest's are
                     // not overwritten with a guess at connect (#523).
-                    crate::lock_keys::host_lock_keys(),
+                    host_locks,
                     cancel_for_conn,
                     clipboard,
                     shakenfist_spice_renderer::PlaybackOutput::Local,
@@ -768,7 +772,9 @@ impl RyllApp {
             traffic_viewer: TrafficViewer::new(),
             gaps_popup_open: false,
             menu_keyboard: MenuKeyboard::default(),
-            pointer_grab: PointerGrab::default(),
+            pointer_grab: PointerGrab::new(ui::can_warp(
+                cc.window_handle().ok().map(|handle| handle.as_raw()),
+            )),
             show_notifications_panel: false,
             notifications_panel_was_open_last_frame: false,
             enable_paste,
@@ -1192,6 +1198,9 @@ impl eframe::App for RyllApp {
         self.draw_protocol_gaps_window(ctx);
         self.draw_reconnect_modal(ctx);
         self.hide_host_cursor(ctx, outcome.pointer_on_surface);
+        // Every pass, whether or not the surface was drawn and asked
+        // for the grab: a pass that did not ask lets the pointer go.
+        self.pointer_grab.apply(ctx);
         self.observe_ui_state(ctx);
     }
 }

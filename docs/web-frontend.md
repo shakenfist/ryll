@@ -42,7 +42,12 @@ exchanges SDP via `POST /offer`, and starts streaming.
   via H.264 over WebRTC.
 - **Inputs**: keyboard and mouse from the browser to SPICE, in
   both mouse modes — absolute positions when the guest runs
-  vdagent, relative deltas when it does not.
+  vdagent, relative deltas when it does not. The mouse wheel
+  scrolls the guest. The guest's Caps, Num and Scroll Lock follow
+  the browser's, read with `getModifierState` on each keystroke:
+  a browser offers no other way to ask, so until the first key of
+  a session the guest keeps ryll's default of Num Lock on and the
+  others off.
 - **Cursor**: rendered as an `<img>` overlay above the
   `<video>`, positioned from the viewer's own pointer in client
   mouse mode and from the guest's reported position in server

@@ -7071,6 +7071,7 @@ dependencies = [
  "pcap-file",
  "png",
  "rand 0.8.8",
+ "raw-window-handle",
  "rcgen",
  "reqwest 0.13.5",
  "rfd",

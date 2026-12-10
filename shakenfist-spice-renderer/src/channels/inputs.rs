@@ -2915,11 +2915,6 @@ mod tests {
                 .expect("a short KEY_MODIFIERS is ignored");
         }
 
-        /// The server applies KEY_MODIFIERS by toggling every lock that
-        /// differs from its own record, so ryll sends it once, at open,
-        /// and never again. A periodic restatement (the old idle
-        /// keepalive) undid locks changed from inside the guest or by
-        /// another client (#517).
         /// Read the lock bitmask from the channel's opening
         /// `KEY_MODIFIERS`, which is the first thing it sends.
         async fn opening_modifiers(locks: Option<LockKeys>) -> u16 {
@@ -2983,6 +2978,11 @@ mod tests {
             );
         }
 
+        /// The server applies KEY_MODIFIERS by toggling every lock that
+        /// differs from its own record, so ryll sends it once, at open,
+        /// and never again. A periodic restatement (the old idle
+        /// keepalive) undid locks changed from inside the guest or by
+        /// another client (#517).
         #[tokio::test(start_paused = true)]
         async fn an_idle_channel_sends_only_its_opening_key_modifiers() {
             let (channel, mut peers) = test_inputs_channel().await;

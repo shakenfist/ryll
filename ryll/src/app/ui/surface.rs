@@ -113,13 +113,16 @@ impl RyllApp {
         // happen: server mouse mode, this window focused, the pointer
         // over the surface, input not suppressed by a dialog, and the
         // user not having asked for the pointer back (#592). Client
-        // mode sends absolute positions and cannot drift.
-        let want_grab = self.mouse_mode == MOUSE_MODE_SERVER
-            && window_focused(ctx)
-            && outcome.pointer_on_surface
-            && !input_suppressed
-            && !self.pointer_grab.released();
-        self.pointer_grab.apply(ctx, want_grab);
+        // mode sends absolute positions and cannot drift. `ui` applies
+        // the answer once every pass, including the passes that never
+        // reach here.
+        self.pointer_grab.want(
+            self.mouse_mode == MOUSE_MODE_SERVER
+                && window_focused(ctx)
+                && outcome.pointer_on_surface
+                && !input_suppressed
+                && !self.pointer_grab.released(),
+        );
 
         if !input_suppressed {
             if let Some(tx) = &self.input_tx {
