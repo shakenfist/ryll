@@ -164,10 +164,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/web/cursor.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/tests/encoder_smoke.rs",
       "author": "mikal"
     },
@@ -544,14 +540,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/clipboard.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/playback_sink.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/encoder/types.rs",
       "author": "mikal"
     },
@@ -585,10 +573,6 @@
     },
     {
       "path": "docs/kasm-workspace.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/rdp-mode-internals.md",
       "author": "mikal"
     },
     {
@@ -760,10 +744,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-rdp/src/clipboard.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/display/mod.rs",
       "author": "mikal"
     },
@@ -932,10 +912,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/channel-diagnostics-audit.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/extending.md",
       "author": "mikal"
     },
@@ -944,19 +920,7 @@
       "author": "mikal"
     },
     {
-      "path": "docs/spice-protocol.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/features.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/control-socket-protocol.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/web-mode-internals.md",
       "author": "mikal"
     },
     {
@@ -1069,14 +1033,6 @@
     },
     {
       "path": "shakenfist-spice-rdp/src/server.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-rdp/src",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-rdp",
       "author": "mikal"
     }
   ],
