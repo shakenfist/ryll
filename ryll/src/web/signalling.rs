@@ -721,7 +721,7 @@ mod tests {
     /// carries an SDP answer that advertises H.264.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn post_offer_returns_valid_answer() {
-        // Install the rustls ring provider, mirroring the
+        // Install the rustls provider, mirroring the
         // production install in `main()`. Not for the DTLS
         // handshake: `shakenfist-spice-webrtc` has no rustls
         // dependency since the webrtc-0.20 port, and rtc-dtls
@@ -731,7 +731,7 @@ mod tests {
         // `install_default` is idempotent across concurrent
         // tests (it returns Err if already set, which we
         // ignore).
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let state = Arc::new(WebState::new());
         // Seed the surface mirror with a primary so the encoder restart
@@ -861,7 +861,7 @@ mod tests {
     /// mouse-mode message is sitting in the queue.
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn post_offer_queues_nothing_for_a_browser_that_cannot_receive_yet() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let state = Arc::new(WebState::new());
         {
@@ -1048,7 +1048,7 @@ mod tests {
     /// successful offer, encoding H.264 for nobody.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_failed_offer_stops_the_work_it_started() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let state = Arc::new(WebState::new());
         seed_primary_surface(&state).await;
@@ -1231,7 +1231,7 @@ mod tests {
     /// slot kept the old sender, until some later offer succeeded.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_offer_refused_for_no_surface_retires_the_previous_viewer() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let state = Arc::new(WebState::new());
         seed_primary_surface(&state).await;
@@ -1334,7 +1334,7 @@ mod tests {
     /// kept it down, restarting the encoder each time.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn an_unparseable_offer_leaves_the_attached_viewer_alone() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let state = Arc::new(WebState::new());
         seed_primary_surface(&state).await;
@@ -1391,7 +1391,7 @@ mod tests {
     /// an answer.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_concurrent_offer_is_refused_by_the_handler_itself() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let state = Arc::new(WebState::new());
         seed_primary_surface(&state).await;
@@ -1459,7 +1459,7 @@ mod tests {
     /// gather gives up.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_second_offer_while_one_is_in_flight_is_refused() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let state = Arc::new(WebState::new());
         seed_primary_surface(&state).await;
@@ -1522,7 +1522,7 @@ mod tests {
     /// used to set the window up.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn second_offer_within_cooldown_returns_429() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         let state = Arc::new(WebState::new());
         // Seed the surface mirror so the encoder restart does not

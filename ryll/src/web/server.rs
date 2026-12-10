@@ -1047,9 +1047,9 @@ mod tests {
         use std::sync::atomic::{AtomicBool, Ordering};
         use std::time::Duration;
 
-        // Install the rustls ring provider once for the test
+        // Install the rustls provider once for the test
         // process. Mirrors the production install in main.rs.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         static TLS_FLAG: AtomicBool = AtomicBool::new(false);
         TLS_FLAG.store(false, Ordering::SeqCst);

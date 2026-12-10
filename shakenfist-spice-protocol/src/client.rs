@@ -46,11 +46,8 @@ use crate::{ChannelType, ConnectionConfig, SpiceError};
 /// [`build_root_store`] explains why the two root sets are never mixed.
 ///
 /// Signature verification is delegated to the process-wide rustls
-/// [`CryptoProvider`], captured at construction. The embedding process
-/// must install a default provider (e.g. `ring` or `aws-lc-rs`) before a
-/// TLS connection is made; ryll and the kerbside proxy both install
-/// `ring`. Capturing it here rather than hardcoding one provider keeps
-/// this crate agnostic to the embedder's choice.
+/// [`CryptoProvider`], captured at construction, so this crate stays
+/// agnostic to which provider the embedder installed.
 #[derive(Debug)]
 struct SpiceCaVerifier {
     webpki: Arc<WebPkiServerVerifier>,
@@ -414,37 +411,40 @@ impl SpiceClient {
         // question is not asked twice.
         let anchors = build_root_store(config.ca_cert.as_deref())?;
 
+        // This crate enables no provider feature, so the no-arg
+        // `ClientConfig::builder()` would panic with none installed;
+        // both paths take the provider explicitly to return this instead.
+        let provider = CryptoProvider::get_default()
+            .context(
+                "no rustls CryptoProvider installed; the embedding process must call \
+                 install_default() (e.g. rustls::crypto::aws_lc_rs::default_provider()) \
+                 before establishing a SPICE TLS connection",
+            )?
+            .clone();
+        let builder = ClientConfig::builder_with_provider(provider.clone())
+            .with_safe_default_protocol_versions()
+            .context("the installed rustls CryptoProvider supports no safe TLS version")?;
+
         let tls_config = if needs_spice_verifier(&anchors, expected_subject.as_ref()) {
             // SPICE certificates typically lack SAN extensions, so
             // standard hostname verification always fails against a
             // backend reached by IP. This connection identifies the
             // server another way, so use the verifier that checks the
             // chain, enforces any pinned subject, and forgives the name.
-            // It delegates signature checks to the process-wide crypto
-            // provider, so one must be installed before we connect.
-            let provider = CryptoProvider::get_default()
-                .ok_or_else(|| {
-                    anyhow!(
-                        "no rustls CryptoProvider installed; the embedding process must call \
-                         install_default() (e.g. rustls::crypto::ring::default_provider()) \
-                         before establishing a SPICE TLS connection"
-                    )
-                })?
-                .clone();
             let verifier = SpiceCaVerifier::new(
                 Arc::new(anchors.store),
                 provider,
                 expected_subject,
                 ca_alone,
             )?;
-            ClientConfig::builder()
+            builder
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(verifier))
                 .with_no_client_auth()
         } else {
             // Public roots and nothing else to go on, so the stock
             // verifier's hostname check is the identity check.
-            ClientConfig::builder()
+            builder
                 .with_root_certificates(anchors.store)
                 .with_no_client_auth()
         };
@@ -725,7 +725,7 @@ mod tests {
     /// the global default, see `install_crypto_provider`), so a fresh
     /// instance per test avoids any cross-test install race entirely.
     fn crypto_provider() -> Arc<CryptoProvider> {
-        Arc::new(tokio_rustls::rustls::crypto::ring::default_provider())
+        Arc::new(tokio_rustls::rustls::crypto::aws_lc_rs::default_provider())
     }
 
     /// Install a process-wide default CryptoProvider, for the tests that
@@ -734,8 +734,7 @@ mod tests {
     /// Losing an install race to another test is fine: all that matters
     /// is that some provider is installed afterwards.
     fn install_crypto_provider() {
-        let _ =
-            CryptoProvider::install_default(tokio_rustls::rustls::crypto::ring::default_provider());
+        let _ = tokio_rustls::rustls::crypto::aws_lc_rs::default_provider().install_default();
     }
 
     fn utf8(s: &str) -> DnValue {
