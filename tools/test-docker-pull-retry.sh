@@ -198,6 +198,63 @@ assert_pulls 1 'only the one real image is pulled'
 assert_pulled 'docker.io/library/debian:trixie' 'the reference without its flag or alias'
 
 echo
+echo '── Stage names match case-insensitively ─────────────────'
+# Docker lowercases them, so `AS Builder` is named by `FROM builder`.
+cat > "$WORK/case.Dockerfile" <<'EOF'
+FROM docker.io/library/debian:trixie AS Builder
+RUN true
+FROM builder
+EOF
+reset_stub 0
+run_puller "$WORK/case.Dockerfile"
+assert_status 0 'a stage alias in a different case'
+assert_pulls 1 'the later FROM is read as the stage'
+
+echo
+echo '── FROM scratch is not pulled ───────────────────────────'
+# A reserved name, not an image: pulling it fails three times.
+cat > "$WORK/scratch.Dockerfile" <<'EOF'
+FROM docker.io/library/debian:trixie AS build
+RUN true
+FROM scratch
+COPY --from=build /etc/hostname /
+EOF
+reset_stub 0
+run_puller "$WORK/scratch.Dockerfile"
+assert_status 0 'a Dockerfile ending in FROM scratch'
+assert_pulls 1 'only the real image is pulled'
+
+echo
+echo '── A syntax directive below the header is a comment ─────'
+# Docker reads directives only before the first comment, blank line or
+# instruction; one further down is prose, and pulling it would fail.
+cat > "$WORK/late-syntax.Dockerfile" <<'EOF'
+# A note about the base image.
+# syntax=example.invalid/not-a-frontend:1
+FROM mcr.microsoft.com/devcontainers/base:debian
+RUN true
+EOF
+reset_stub 0
+run_puller "$WORK/late-syntax.Dockerfile"
+assert_status 0 'a syntax line after a plain comment'
+assert_pulls 1 'only the base image is pulled'
+printf '\n# syntax=example.invalid/not-a-frontend:1\nFROM mcr.microsoft.com/devcontainers/base:debian\n' \
+    > "$WORK/blank-syntax.Dockerfile"
+reset_stub 0
+run_puller "$WORK/blank-syntax.Dockerfile"
+assert_pulls 1 'a syntax line after a blank line is a comment too'
+
+echo
+echo '── Every Dockerfile named is read ───────────────────────'
+# The usage takes several; a loop that stopped after the first would
+# leave the rest single-attempt.
+reset_stub 0
+run_puller "$WORK/one.Dockerfile" "$WORK/flags.Dockerfile"
+assert_status 0 'two Dockerfiles in one invocation'
+assert_pulled 'mcr.microsoft.com/devcontainers/base:debian' 'the image from the first file'
+assert_pulled 'docker.io/library/debian:trixie' 'the image from the second file'
+
+echo
 echo '── A templated reference is skipped, not guessed ────────'
 # .devcontainer/wheel/Dockerfile holds one. Expanding it here would
 # mean knowing the caller's build arguments.
@@ -234,6 +291,7 @@ reset_stub 0
 run_puller "$REPO_ROOT/.devcontainer/Dockerfile"
 assert_status 0 'the devcontainer Dockerfile'
 assert_pulled 'mcr.microsoft.com/devcontainers/base:debian' 'its base image'
+assert_pulled 'docker/dockerfile:1' 'its syntax frontend'
 
 echo
 if [ "$FAILURES" -eq 0 ]; then

@@ -582,7 +582,10 @@ Six details in the arrangement are load-bearing:
   either checkout itself failed — it is the one step ahead of the
   marker, and the `--no-artifact` body names it first — or the
   logs never arrived at all; both leave the fuzz job's own
-  failure unread, so both are `--no-artifact`. The
+  failure unread, so both are `--no-artifact` — unless the fuzz
+  job was cancelled after waiting out the queue limit, when it is
+  `--queue-limit` (see ["The 24-hour queue
+  limit"](#the-24-hour-queue-limit)). The
   modes are separate because they are different bugs with
   different first moves, and because they carry separate titles
   none of them can dedup on top of another and bury it.
@@ -627,9 +630,9 @@ mode is silence — and silence is invisible until a fuzz target
 happens to break. `tools/test-report-fuzz-failure.sh` pins its
 behaviour against that: the excerpt bounds, the UTF-8 and NUL
 scrubbing, the markdown fence, the `--run-failure`,
-`--no-artifact` and `--fmt-failure` bodies, and the argument
-contract, all through `--dry-run` so it needs no network and no
-`GH_TOKEN`.
+`--no-artifact`, `--queue-limit` and `--fmt-failure` bodies, and
+the argument contract, all through `--dry-run` so it needs no
+network and no `GH_TOKEN`.
 
 Dedup is covered too, and that part cannot go through `--dry-run`
 — a dry run returns before the reporter talks to GitHub at all,
@@ -1334,7 +1337,10 @@ things it deliberately does not do:
   — `docker build` does not refresh a tag it already holds either,
   without `--pull`;
 - it does not retry the build, only the pull. A `docker build` that
-  fails for a reason in the tree should fail once and say so.
+  fails for a reason in the tree should fail once and say so;
+- it does not expand build arguments, so `.devcontainer/wheel/Dockerfile`
+  and `tools/kasm/Dockerfile`, whose bases are templated, still pull
+  in a single attempt.
 
 It is covered by `tools/test-docker-pull-retry.sh`, which drives it
 against a stub `docker`, and that test runs in the `shellcheck` job.
@@ -1462,15 +1468,15 @@ waits on the same starved `l` pool the lane exists to get out of
 the way of, so a nightly can still be sitting unstarted when the
 next one is created, and `cancel-in-progress` cancels *pending*
 members of a group as well as running ones. Night N would be
-cancelled by night N+1; the report job skips `cancelled`; and
-the lane goes silent every night the pool stays starved — in
-precisely the condition it was written for. Left to queue, night
-N is ended by GitHub's job-queue limit after 24 hours instead,
-which is at worst no worse: see ["The 24-hour queue
-limit"](#the-24-hour-queue-limit) for why that lane's
-`--no-artifact` filing cannot be relied on either. The only
-cancellation left is a dispatch superseding a nightly, which is
-the one the report job is right to ignore.
+cancelled by night N+1 within a day of being created, which
+`tools/report-fuzz-run.sh` reads as a superseded run and stays
+quiet about — so the lane would go silent every night the pool
+stays starved, in precisely the condition it was written for.
+Left to queue, night N is ended by GitHub's job-queue limit after
+24 hours instead, and the walk reads that by the run's age and
+files it: see ["The 24-hour queue limit"](#the-24-hour-queue-limit).
+The only young cancellation left is a dispatch superseding a
+nightly, which is the one the walk is right to ignore.
 
 `rdp-smoke.yml` has the same problem with a third event: it also
 runs on `pull_request`, where the general rule wants superseded runs
@@ -1506,9 +1512,8 @@ is automatically cancelled", and that page's preamble says the
 expected behaviour at any limit is a cancellation. The
 self-hosted runners reference page puts the same bound as a
 failure: "If the job remains queued for more than 24 hours, the
-job will fail". The distinction is not pedantry — a `failure`
-reaches a `needs:`-gated reporting job that skips `cancelled`,
-and a `cancellation` does not.
+job will fail". The distinction is not pedantry: a reporting job
+gated on `failure` alone would see the one and not the other.
 
 So do not write a lane that depends on the difference, and do
 not read either sentence as settled. Concretely:
@@ -1534,13 +1539,26 @@ how old the run is.
 | Fuzz job ended | How old the run was | What the lane does |
 |---|---|---|
 | `failure` | any | reports, as it always did |
-| `cancelled` | 20 hours or more | reports `--no-artifact`: it waited out the queue limit |
+| `cancelled` | 20 hours or more | reports `--queue-limit` ("Nightly fuzz run never got a runner"): it waited out the queue limit |
 | `cancelled` | under 20 hours | says nothing: a manual dispatch superseded it, or someone stopped it |
-| `cancelled` | could not be read | reports, and says the age was unreadable |
+| `cancelled` | could not be read | reports `--no-artifact`, with the query's error in the warning |
+
+`--queue-limit` has its own title and a body that sends the reader
+to the `l` runner pool rather than to the artifact steps, so a
+starved night and a lost artifact do not dedup onto one thread. It
+applies only when no artifact arrived; a cancelled run that did
+upload its markers is reported from them as usual.
+
+Reading the age needs `actions: read`, which the report job grants
+itself: job-level permissions replace the workflow's, which grant
+only `contents: read`. `tools/test-report-fuzz-run.sh` checks the
+grant is there, since its stub `gh` answers regardless of scope.
 
 The threshold is `FUZZ_STARVED_HOURS`, 20 by default: comfortably
 under the limit it stands in for, and far above the minutes a
-superseding dispatch takes to arrive. A dispatch that happens to
+superseding dispatch takes to arrive. A value that is not a whole
+number falls back to 20 with a warning, rather than to a failed
+comparison that would read every cancellation as young. A dispatch that happens to
 supersede a nightly in the twentieth hour files an issue about a
 night that was genuinely starved, which is the right answer for the
 wrong reason rather than a wrong one.
@@ -1548,9 +1566,8 @@ wrong reason rather than a wrong one.
 One thing this cannot reach. `always()` schedules the report job
 after a cancellation but does not exempt it from one, so a
 run-level cancellation may take the job with it before it files.
-The queue-limit report is therefore best-effort. It is still
-strictly better than the previous arrangement, which declined to
-file at all.
+The queue-limit report is therefore best-effort, which is still
+better than not running the job for a cancellation at all.
 
 ## Build network isolation
 

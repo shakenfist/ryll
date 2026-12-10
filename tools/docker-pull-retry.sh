@@ -40,7 +40,12 @@
 # stage of the same build (`FROM builder`, after `AS builder`) is the
 # exception, and is skipped: there is no such image to pull, and
 # treating one as an image would fail the first multi-stage Dockerfile
-# this is pointed at.
+# this is pointed at. So is `FROM scratch`.
+#
+# Only the devcontainer and rdp-smoke Makefile targets call this.
+# `.devcontainer/wheel/Dockerfile` and `tools/kasm/Dockerfile` take
+# their base from a build argument, so their pulls are still single
+# attempts.
 #
 # Usage: tools/docker-pull-retry.sh <dockerfile> [<dockerfile> ...]
 # Exit code: 0 every image is in the store or was pulled, 1 otherwise.
@@ -61,24 +66,29 @@ fi
 # The images one Dockerfile names, in the order BuildKit needs them:
 # the syntax frontend first, then each FROM. `--platform=` and any
 # other flag between FROM and the reference is dropped, as is a
-# trailing `AS <name>` -- and a FROM naming a stage that an earlier AS
-# declared is not an image at all, so it is left out.
+# trailing `AS <name>`. Two FROM references are not images and are
+# left out: a stage an earlier AS declared, matched case-insensitively
+# because Docker lowercases stage names, and `scratch`, which is
+# reserved and cannot be pulled.
 images_in() {
     awk '
-        # Only the leading comment block may carry the directive, and
-        # only the first one counts.
-        /^#/ {
-            if (!seen_syntax && tolower($0) ~ /^#[ \t]*syntax[ \t]*=/) {
+        # Parser directives are honoured only in the leading run of
+        # `# key=value` lines; anything else -- a plain comment, a
+        # blank line, an instruction -- ends it, so a `# syntax=`
+        # further down is an ordinary comment.
+        !in_body && /^#[ \t]*[A-Za-z]+[ \t]*=/ {
+            if (tolower($0) ~ /^#[ \t]*syntax[ \t]*=/) {
                 line = $0
                 sub(/^#[ \t]*[Ss][Yy][Nn][Tt][Aa][Xx][ \t]*=[ \t]*/, "", line)
                 sub(/[ \t].*$/, "", line)
                 if (line != "") {
                     print line
-                    seen_syntax = 1
                 }
             }
             next
         }
+        { in_body = 1 }
+        /^[ \t]*#/ { next }
         tolower($1) == "from" {
             # Skip FROM and any --flag before the reference.
             i = 2
@@ -88,13 +98,13 @@ images_in() {
             if (i > NF) {
                 next
             }
-            ref = $i
+            ref = tolower($i)
             # `AS <name>` declares a stage this build can name later.
             if (i + 2 <= NF && tolower($(i + 1)) == "as") {
-                stage[$(i + 2)] = 1
+                stage[tolower($(i + 2))] = 1
             }
-            if (!(ref in stage)) {
-                print ref
+            if (ref != "scratch" && !(ref in stage)) {
+                print $i
             }
         }
     ' "$1"

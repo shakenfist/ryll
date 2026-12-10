@@ -198,13 +198,9 @@ mod linux {
     /// does not parse.
     ///
     /// Pure, so the failing shapes are unit-testable; `sample` turns
-    /// a None from here into `RuntimeMetrics::unavailable`. These two
-    /// fields used to be `parse_proc_status_kb(..).unwrap_or(0)`,
-    /// which reported `rss_kb: 0` for a `/proc/self/status` that
-    /// could not be read or had been reshaped, and a reader of the
-    /// bug report could not tell that from a process using no memory.
-    /// Every other field in a Linux sample is all-or-nothing, and
-    /// these two now are too.
+    /// a None from here into `RuntimeMetrics::unavailable`. There is
+    /// no zero fallback: a bug report reader cannot tell `rss_kb: 0`
+    /// from a process holding no memory.
     pub(super) fn memory_from_status(status: &str) -> Option<(u64, u64)> {
         Some((
             parse_proc_status_kb(status, "VmRSS:")?,
@@ -344,10 +340,9 @@ mod linux {
 
         // Memory is a current value, not a delta, so it is read once
         // at the end of the window. An unreadable or reshaped
-        // /proc/self/status fails the sample, like every other /proc
-        // read above: reporting it as zero would put "this process
-        // holds no memory" in a bug report, which is a claim rather
-        // than a gap.
+        // /proc/self/status fails the sample, as an unreadable
+        // /proc/self/stat or task listing does: reporting it as zero
+        // would claim the process holds no memory.
         let status_txt = match read_proc("/proc/self/status") {
             Some(s) => s,
             None => {
@@ -362,12 +357,10 @@ mod linux {
                 );
             }
         };
-        // /proc/uptime is the one reading that still degrades rather
-        // than failing: without it `uptime_secs` is reported as 0,
-        // which `test_linux_diff_snapshots_basic` and its sibling
-        // assert deliberately. It is a different file from the three
-        // the sample is built out of, and a process uptime of zero
-        // reads as wrong where a resident size of zero reads as small.
+        // /proc/uptime degrades rather than failing: without it
+        // `uptime_secs` is 0, which `test_linux_diff_snapshots_basic`
+        // and its sibling assert. A process uptime of zero reads as
+        // wrong where a resident size of zero reads as small.
         let readings = ProcReadings {
             rss_kb,
             vm_size_kb,
@@ -999,9 +992,7 @@ mod tests {
     // The shapes the parser rejects. Both of its callers treat a None
     // as "this snapshot cannot be taken", so a line it accepts
     // wrongly would put invented tick counts in a bug report, and a
-    // line it rejects wrongly loses the sample. Neither was asserted:
-    // the two tests above are both well-formed, and the `)`-in-comm
-    // case they cover is the only malformed-ish input in the file.
+    // line it rejects wrongly loses the sample.
     #[cfg(target_os = "linux")]
     #[test]
     fn test_parse_proc_stat_rejects_malformed_lines() {
@@ -1089,9 +1080,7 @@ VmData:\t   65536 kB\n\
         assert_eq!(linux::parse_proc_status_kb(status, "VmSwap:"), None);
     }
 
-    // A value the parser cannot read is a None, not a zero. This had
-    // no test, and it is the one reading whose caller used to swallow
-    // the None.
+    // A value the parser cannot read is a None, not a zero.
     #[cfg(target_os = "linux")]
     #[test]
     fn test_parse_proc_status_kb_rejects_malformed_values() {
@@ -1117,12 +1106,8 @@ VmData:\t   65536 kB\n\
         );
     }
 
-    // The memory half of a sample is all-or-nothing, like every other
-    // part of it. Before this, `sample` took
-    // `parse_proc_status_kb(..).unwrap_or(0)` for both fields, so a
-    // `/proc/self/status` that could not be read or had been reshaped
-    // put `rss_kb: 0` and `vm_size_kb: 0` in the bug report, and a
-    // reader could not tell that from a process holding no memory.
+    // A Linux sample needs both VmRSS and VmSize; either missing fails
+    // it rather than reporting a zero.
     #[cfg(target_os = "linux")]
     #[test]
     fn test_memory_from_status_needs_both_fields() {
@@ -1136,9 +1121,7 @@ VmData:\t   65536 kB\n\
         // A reshaped file: the keys are there and the values are not.
         assert_eq!(linux::memory_from_status("VmSize:\t?\nVmRSS:\t?\n"), None,);
 
-        // An empty read, which is what `unwrap_or_default` used to
-        // turn an unreadable file into before handing it to the
-        // parser -- and which yielded (0, 0).
+        // An empty read.
         assert_eq!(linux::memory_from_status(""), None);
     }
 
@@ -1333,16 +1316,12 @@ VmData:\t   65536 kB\n\
 
     // ── RuntimeMetrics serialisation ───────────────────────
     //
-    // These compare the whole parsed document against an expected
-    // value rather than looking for substrings in the serialised
-    // text, which is what they used to do. A substring assertion
-    // passes for a document that has gained a field, lost one it does
-    // not name, or renamed one in a way that leaves the fragment
-    // intact -- and `runtime-metrics.json`'s shape is the contract a
-    // reader of a bug report reads it by. An exact comparison also
-    // covers what the old `!json.contains("\"Linux\"")` line was
-    // reaching for, since an untagged enum that grew a tag would no
-    // longer be equal to the document below.
+    // These compare the whole parsed document, not substrings of the
+    // serialised text: a substring passes for a document that has
+    // gained a field, lost one it does not name, or been wrapped in a
+    // variant tag by an untagged enum that stopped flattening -- and
+    // `runtime-metrics.json`'s shape is the contract a bug report
+    // reader relies on.
 
     #[test]
     fn test_unavailable_serialises() {

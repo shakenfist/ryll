@@ -3614,13 +3614,11 @@ mod tests {
 
     #[test]
     fn test_bug_report_populated_runtime_metrics_in_zip() {
-        // The test above injects the `Unavailable` variant, which was
-        // the only payload any test put through the ZIP: nothing
-        // checked that a populated sample arrives with its process and
-        // per-thread fields intact. The two differ in more than their
-        // contents -- `RuntimeMetrics` is `#[serde(untagged)]`, so a
-        // variant that stopped flattening would still serialise, just
-        // into a document with a variant name wrapped round it.
+        // A populated sample reaches the ZIP with its process and
+        // per-thread fields intact. `RuntimeMetrics` is
+        // `#[serde(untagged)]`, so a variant that stopped flattening
+        // would still serialise, just with a variant name wrapped round
+        // it; the test above covers only `Unavailable`.
         let src = TestSources::new();
 
         let metrics = RuntimeMetrics::Linux {

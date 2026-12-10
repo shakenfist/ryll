@@ -371,6 +371,22 @@ else
     # a test of unreachable code.
     # shellcheck disable=SC2016
     assert_workflow_writes 'FUZZ_RESULT: ${{ needs.fuzz.result }}'
+    # The age query needs `actions: read`, and job-level permissions
+    # replace the workflow's, so the report job has to grant it itself.
+    # The stub gh above answers whatever the token, so nothing else
+    # here notices it missing: every cancellation would read as
+    # "unreadable" and file.
+    if awk '/^  report:/ { in_job = 1; next }
+            /^  [a-z]/ { in_job = 0 }
+            in_job && /^      actions: read/ { found = 1 }
+            END { exit !found }' "$WORKFLOW"; then
+        green "ok: the report job's token can read the run's age"
+    else
+        red "FAIL: the report job in .github/workflows/fuzz.yml does not"
+        red "      grant 'actions: read', so tools/report-fuzz-run.sh cannot"
+        red "      read the run's age and files every cancellation."
+        FAILURES=$((FAILURES + 1))
+    fi
     if grep -Fq -- "needs.fuzz.result != 'cancelled'" "$WORKFLOW"; then
         red "FAIL: .github/workflows/fuzz.yml excludes a cancelled fuzz job"
         red "      from the report job again. That is #867: under one of"
@@ -392,8 +408,11 @@ markers "$WORK/starved"
 FUZZ_RESULT=cancelled GH_CREATED_AT="$(hours_ago 23)" \
     run_walker "$WORK/starved"
 assert_status 0 "a cancellation 23 hours in"
-assert_called "--no-artifact" "the starved night is filed"
+assert_called "--queue-limit" "the starved night is filed as starved"
+assert_not_called "--no-artifact" "not as a lost artifact"
 assert_call_count 1 "and nothing else is"
+assert_summary_contains "waited out the job queue limit" \
+    "the summary says the run was starved"
 assert_asked_github "api repos/shakenfist/ryll/actions/runs/424242 --jq .created_at" \
     "it asked for this run's creation time"
 
@@ -403,7 +422,7 @@ echo "== a cancellation at the threshold =="
 markers "$WORK/boundary"
 FUZZ_RESULT=cancelled GH_CREATED_AT="$(hours_ago 20)" \
     run_walker "$WORK/boundary"
-assert_called "--no-artifact" "the boundary hour reports"
+assert_called "--queue-limit" "the boundary hour reports"
 
 echo
 echo "== a cancellation from a superseding dispatch =="
@@ -427,8 +446,48 @@ FUZZ_RESULT=cancelled GH_CREATED_AT='' \
     run_walker "$WORK/unreadable"
 assert_status 0 "a cancellation with no readable age"
 assert_called "--no-artifact" "it reports anyway"
+# Not --queue-limit: nothing says the run was starved.
+assert_not_called "--queue-limit" "it does not claim the run was starved"
 assert_summary_contains "the fuzz-logs artifact did not arrive" \
     "the summary names what it filed"
+# A 403 from a token without `actions: read` and a network failure
+# both land here, and only the error text tells them apart.
+if [[ "$OUT" == *"could not be read (gh api failed: stub gh: HTTP 404"* ]]; then
+    green "ok: the warning carries why the age could not be read"
+else
+    red "FAIL: the warning does not carry gh's error:"
+    printf '%s\n' "$OUT" | sed 's/^/    /' >&2
+    FAILURES=$((FAILURES + 1))
+fi
+
+echo
+echo "== FUZZ_STARVED_HOURS moves the threshold =="
+# Every case above runs at the default, so a misspelt variable name
+# would pass them all. Pin the knob from both sides of it.
+markers "$WORK/knob-over"
+FUZZ_RESULT=cancelled FUZZ_STARVED_HOURS=1 GH_CREATED_AT="$(hours_ago 2)" \
+    run_walker "$WORK/knob-over"
+assert_called "--queue-limit" "two hours is starved at a one-hour threshold"
+markers "$WORK/knob-under"
+FUZZ_RESULT=cancelled FUZZ_STARVED_HOURS=30 GH_CREATED_AT="$(hours_ago 23)" \
+    run_walker "$WORK/knob-under"
+assert_call_count 0 "23 hours is young at a thirty-hour threshold"
+
+echo
+echo "== a FUZZ_STARVED_HOURS that is not a number =="
+# A comparison against a non-number fails, and a failed comparison
+# reads as "young" -- silence. It must fall back to the default.
+markers "$WORK/knob-bad"
+FUZZ_RESULT=cancelled FUZZ_STARVED_HOURS=twenty GH_CREATED_AT="$(hours_ago 23)" \
+    run_walker "$WORK/knob-bad"
+assert_called "--queue-limit" "a bad threshold falls back to the default, and reports"
+if [[ "$OUT" == *"FUZZ_STARVED_HOURS='twenty' is not a whole number"* ]]; then
+    green "ok: it warns about the bad threshold"
+else
+    red "FAIL: no warning about FUZZ_STARVED_HOURS='twenty':"
+    printf '%s\n' "$OUT" | sed 's/^/    /' >&2
+    FAILURES=$((FAILURES + 1))
+fi
 
 echo
 echo "== a cancellation the walk has markers for =="

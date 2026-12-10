@@ -88,19 +88,18 @@ Ryll tracks:
   `shakenfist-spice-renderer/src/metrics.rs`.
 
   Nothing in either sampler panics. Every `/proc` read and parse
-  returns `Option`, and a Linux sample is all-or-nothing: a failure
-  in any of the reads it is built from -- the process stat, the
-  per-thread stats, or a `/proc/self/status` that does not hold a
-  readable `VmRSS` and `VmSize` -- becomes `Unavailable` with the
-  read that failed named in `reason`. So a bug report always carries
-  `runtime-metrics.json`, and one whose metrics are missing says
-  why. The memory fields used to be the exception, falling back to
-  `0` rather than failing the sample, which left a zero meaning
-  either no memory or an unreadable `/proc/self/status`; they now
-  fail it like everything else. The one reading that still degrades
-  rather than failing is `/proc/uptime`: without it, `uptime_secs`
-  is reported as 0, and the diff tests assert that fallback
-  deliberately.
+  returns `Option`. A Linux sample fails as a whole when the
+  process stat, the task listing, or a `/proc/self/status` holding
+  a readable `VmRSS` and `VmSize` cannot be read: it becomes
+  `Unavailable` with the read that failed named in `reason`, so a
+  bug report always carries `runtime-metrics.json`, and one whose
+  metrics are missing says why. Memory is never reported as a
+  fallback `0`, which would be indistinguishable from a process
+  holding none. Two reads degrade instead of failing: a single
+  thread whose `stat` cannot be read (it may have exited between
+  the listing and the read) is dropped from `threads`, and without
+  `/proc/uptime` `uptime_secs` is reported as 0, a fallback the
+  diff tests assert deliberately.
 
 Every figure above is per session: a reconnect clears the FPS window,
 the three sparklines (bandwidth, PING interval, RTT) and the recent

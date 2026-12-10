@@ -618,6 +618,10 @@ jobs:
     name: bidi and zero-width
     runs-on: [self-hosted, vm, debian-13, s]
     timeout-minutes: 15
+    # It only reads files from the checkout, so it needs none of the
+    # workflow-level write scopes.
+    permissions:
+      contents: read
     # Fork-guarded, unlike gitleaks above, because it runs
     # tools/check-bidi.sh from the checkout, which a fork can edit.
     if: >-
@@ -628,7 +632,12 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-bidi-check
       cancel-in-progress: true
     steps:
+      # Nothing here pushes, and the script runs from this checkout,
+      # where the token would otherwise sit in .git/config for the
+      # length of the job. The same holds for the two jobs below.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Scan tree for bidi and zero-width characters
         run: ./tools/check-bidi.sh
@@ -656,9 +665,7 @@ jobs:
     timeout-minutes: 15
     # Read-only: the job runs a script from the checkout and needs no
     # more. Job-level permissions replace the workflow-level ones, which
-    # include `pull-requests: write` and `issues: write` -- neither of
-    # which this job has any use for, and both of which it inherited
-    # until now.
+    # include `pull-requests: write` and `issues: write`.
     permissions:
       contents: read
     # Fork-guarded for the same reason as the bidi scan above: it runs
@@ -672,9 +679,7 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-source-size-ratchet
       cancel-in-progress: true
     steps:
-      # Nothing here pushes, and the script below runs from this
-      # checkout, where actions/checkout would otherwise leave the token
-      # in .git/config for the length of the job.
+      # persist-credentials: as for the bidi scan above.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -710,7 +715,10 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-runner-labels
       cancel-in-progress: true
     steps:
+      # persist-credentials: as for the bidi scan above.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # -I for the same reason as the ratchet: tools/ stays off
       # sys.path, so a module planted beside the script cannot shadow
