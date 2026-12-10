@@ -276,12 +276,48 @@ P-frames at the bottom of the QP range and holds the target only by
 skipping frames, which turns a 25 fps video into about 7 fps. The
 numbers are on `H264Content` in
 `shakenfist-spice-compression/src/encode/h264.rs`.
-The derivation is **open-loop**: nothing feeds the receiver's
-bandwidth estimate (REMB/TWCC) back into the encoder, because
-`EncoderControl` carries only keyframe and stop. On a constrained
-link the encoder overshoots the path and the browser sees loss
-rather than a softer picture. Tracked as
-[#550](https://github.com/shakenfist/ryll/issues/550).
+The derived target is a **ceiling, and the loop closes under it**.
+Every answer the bridge sends has advertised `transport-cc` and the
+TWCC header extension since the 0.21 port, because
+`register_default_interceptors` registers both; the bridge now also
+stamps the extension on departing packets (`Slot::TwccSender`), keeps
+the send history and ingests the returning feedback
+(`Slot::CongestionControl`), and runs a GCC estimator whose target is
+offered to the encoder as `EncoderControl::SetTargetBitrate`. The
+pieces are in `shakenfist-spice-webrtc/src/bitrate.rs`.
+
+Three properties are worth knowing before reading that file:
+
+- **The loop only lowers.** `EncoderTask` holds an offer to the
+  target the encoder derived from its surface, so an estimate above
+  the derived target changes nothing and a session on a fat path
+  encodes exactly what it encoded before any of this existed. A
+  resize re-derives the ceiling and puts the standing offer back on
+  the new encoder.
+- **There is no pacer.** `configure_congestion_control` would install
+  one, releasing packets at the estimated rate; this registry
+  deliberately does not. A pacer answers congestion by holding
+  packets, and the far end of this link is a desktop somebody is
+  typing at: the answer here is for the encoder to make fewer bytes,
+  not for the transport to send the same bytes later.
+- **Nothing is offered before the remote reports.** The estimator
+  starts at 20 Mbit/s — the ceiling the derived target is itself
+  clamped to — so that a session is left alone until there is a
+  measurement. Starting at GCC's own 300 kbit/s default would
+  throttle every LAN session for the first seconds of its life
+  against a limit that was never there.
+
+The transport estimate covers everything this endpoint puts on the
+wire, so a fixed 128 kbit/s allowance for Opus, RTCP and packet
+headers comes off the top before the rest is offered to video, and an
+offer is only passed on once it has moved 15% from what the encoder
+was last told. Both numbers, and why they are round rather than
+measured, are on the constants in `bitrate.rs`.
+
+Still open-loop: ryll's own output stays at one slice per frame
+([#550](https://github.com/shakenfist/ryll/issues/550) noted that
+four slices halve encode time at 1080p), because browsers have not
+been tried with multi-slice frames.
 
 ### `EncoderTask`
 
@@ -295,6 +331,10 @@ executor). The task loop:
   skips the tick — no idle frames are produced.
 - Handles `EncoderControl::RequestKeyframe` by setting a
   `keyframe_pending` flag consumed on the next encode.
+- Handles `EncoderControl::SetTargetBitrate` by re-budgeting
+  openh264 to the lower of the offer and the target derived from the
+  surface. Live, with no IDR: the picture softens rather than
+  restarting.
 - Handles `EncoderControl::Stop` by breaking the loop.
 - Stops when the output channel's receiver has been dropped,
   checked at the top of every tick rather than discovered by a

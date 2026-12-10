@@ -27,11 +27,12 @@
 use std::collections::VecDeque;
 use std::time::Instant;
 
-use rtc::interceptor::{Attribute, Interceptor, Packet, StreamInfo, TaggedPacket};
+use rtc::interceptor::{Attribute, Interceptor, Packet, Slot, StreamInfo, TaggedPacket};
 use rtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest;
 use rtc::rtcp::payload_feedbacks::picture_loss_indication::PictureLossIndication;
 use rtc::sansio::Protocol;
 use rtc::shared::error::Error;
+use webrtc::peer_connection::Registry;
 
 /// Where [`KeyframeRequestForwarder`] sits in the interceptor chain,
 /// as a distance from the wire.
@@ -58,6 +59,19 @@ pub(crate) const KEYFRAME_FORWARDER_SLOT: usize = 14_000;
 /// *behind* itself, so there is no position from which to forward
 /// past the end of the chain; the mark instead lets the packet finish
 /// the walk, and the stage that ends the inbound RTCP path reads it.
+/// Put the keyframe-request forwarder on `registry`.
+///
+/// Inbound RTCP stops at the end of the chain unless something on the
+/// chain vouches for a packet, so without this the keyframe requests
+/// the answer advertises never reach the application — see this
+/// module's header.
+pub(crate) fn configure_keyframe_forwarding(registry: Registry) -> Registry {
+    registry.with(
+        Slot::from(KEYFRAME_FORWARDER_SLOT),
+        KeyframeRequestForwarder::new(),
+    )
+}
+
 pub(crate) struct KeyframeRequestForwarder {
     read_queue: VecDeque<TaggedPacket>,
     write_queue: VecDeque<TaggedPacket>,

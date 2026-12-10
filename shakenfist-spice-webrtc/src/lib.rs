@@ -24,6 +24,7 @@
 //! their own; nothing in this workspace calls it.
 
 mod bind_addrs;
+mod bitrate;
 mod bridge;
 mod gathering;
 mod offer;

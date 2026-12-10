@@ -36,8 +36,9 @@ use tokio::sync::mpsc::error::TrySendError;
 use tokio::task::JoinHandle;
 
 use crate::bind_addrs::UdpBindPolicy;
+use crate::bitrate::configure_send_side_estimate;
 use crate::gathering::GATHER_TIMEOUT;
-use crate::rtcp::{asks_for_keyframe, KeyframeRequestForwarder, KEYFRAME_FORWARDER_SLOT};
+use crate::rtcp::{asks_for_keyframe, configure_keyframe_forwarding};
 use crate::sticky::StickySignal;
 
 // The protocol-level types come from `rtc`, the sans-io core, because
@@ -48,7 +49,6 @@ use crate::sticky::StickySignal;
 // version of that type, it is a different type entirely. Note the
 // module is `codec`, singular, where the old crate had `codecs`.
 use rtc::ice::mdns::MulticastDnsMode;
-use rtc::interceptor::Slot;
 use rtc::peer_connection::configuration::media_engine::{MIME_TYPE_H264, MIME_TYPE_OPUS};
 use rtc::rtp::codec::h264::H264Payloader;
 use rtc::rtp::codec::opus::OpusPayloader;
@@ -844,14 +844,14 @@ impl WebrtcBridge {
         register_sendable_codecs(&mut media_engine)?;
 
         let registry = register_default_interceptors(Registry::new(), &mut media_engine)?;
-        // Inbound RTCP stops at the end of the chain unless something
-        // on the chain vouches for a packet. This is what lets the
-        // keyframe requests the answer advertises reach
-        // `run_video_rtcp_pump`; see `crate::rtcp`.
-        let registry = registry.with(
-            Slot::from(KEYFRAME_FORWARDER_SLOT),
-            KeyframeRequestForwarder::new(),
-        );
+        // Each module registers its own slots, beside the interceptor
+        // that occupies them. `register_default_interceptors` has
+        // already registered the `nack pli` and `transport-cc`
+        // feedback the answer advertises, so neither of these adds a
+        // promise to the answer — they are what keeps the two it has
+        // always made.
+        let registry = configure_keyframe_forwarding(registry);
+        let registry = configure_send_side_estimate(registry, config.encoder_control.clone());
 
         // Bridge lifecycle signal, raised once when the PC reaches a terminal
         // state (`Failed` / `Disconnected` / `Closed`). The reaper task waits
@@ -1634,12 +1634,12 @@ fn nonzero_random_ssrc() -> u32 {
 /// No RTCP feedback is registered. The feedback the answer carries —
 /// `nack`, `nack pli`, `transport-cc` — comes from
 /// `register_default_interceptors`, which is where the
-/// implementations are, and `nack pli` is answered by
-/// [`crate::rtcp`] plus `run_video_rtcp_pump`. Adding `goog-remb`
-/// here, as `register_default_codecs` did, would ask browsers for a
-/// bandwidth estimate this bridge does not read (#550) — the same
-/// promise-without-delivery that the RTX entries were making, and
-/// that the unanswered PLI was until #789.
+/// implementations are. Both are now answered: `nack pli` by
+/// [`crate::rtcp`], and `transport-cc` by [`crate::bitrate`]'s
+/// congestion control. `goog-remb` stays unregistered: it asks the
+/// *receiver* for an estimate the send-side loop already derives, so
+/// it would be the promise-without-delivery the RTX entries were
+/// making, and the unanswered PLI was until #789.
 ///
 /// `ccm fir` stays unregistered for the same reason in reverse: the
 /// pump honours a FIR that arrives, because a keyframe request is a

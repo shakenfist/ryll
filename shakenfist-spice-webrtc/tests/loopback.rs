@@ -876,3 +876,89 @@ async fn wait_for_requests(counter: &AtomicUsize, target: usize, timeout: Durati
     }
     counter.load(Ordering::Relaxed) >= target
 }
+
+/// The viewer's transport feedback reaches the encoder as a bitrate.
+///
+/// Every answer the bridge sends has advertised `transport-cc` and
+/// the TWCC header extension since the 0.21 port —
+/// `register_default_interceptors` registers both — and until #550
+/// nothing stamped the extension on departing packets and nothing
+/// read the feedback that came back, so the encoder ran open-loop.
+/// This drives the loop end to end: the client's TWCC receiver
+/// reports arrivals, the bridge's `Slot::TwccSender` numbering and
+/// `Slot::CongestionControl` history turn those reports into an
+/// estimate, and `ReportingEstimator` offers it to the encoder as
+/// `EncoderControl::SetTargetBitrate`.
+///
+/// What it does *not* assert is the value. On loopback the path is
+/// perfect, so the estimator sits at its starting ceiling and the
+/// offer is that ceiling less the non-video allowance; a test that
+/// pinned the number would be testing the allowance constant, which
+/// `bitrate.rs`'s own tests do. What matters here is that an offer
+/// arrives at all, which it cannot without every piece of the loop.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn transport_feedback_reaches_the_encoder_as_a_bitrate() {
+    let (bridge_enc_tx, mut teed_rx) = mpsc::channel::<EncoderControl>(4);
+    let (encoder_enc_tx, encoder_enc_rx) = mpsc::channel::<EncoderControl>(4);
+    let bitrate_offers = Arc::new(AtomicUsize::new(0));
+    let _tee = tokio::spawn({
+        let bitrate_offers = bitrate_offers.clone();
+        async move {
+            while let Some(message) = teed_rx.recv().await {
+                if matches!(message, EncoderControl::SetTargetBitrate(_)) {
+                    bitrate_offers.fetch_add(1, Ordering::Relaxed);
+                }
+                if encoder_enc_tx.send(message).await.is_err() {
+                    break;
+                }
+            }
+        }
+    });
+
+    let server = WebrtcBridge::new(WebrtcBridgeConfig::for_tests(bridge_enc_tx))
+        .await
+        .expect("server bridge");
+
+    // The client has to *read* the video track for its TWCC receiver
+    // to have arrivals to report; a client that never polls the track
+    // sends no feedback and the loop has nothing to close on.
+    let client = TestPeer::builder()
+        .seed_control_channel()
+        .on_track_hook(Box::new(move |track: Arc<dyn TrackRemote>| {
+            Box::pin(async move {
+                tokio::spawn(async move { while track.poll().await.is_some() {} });
+            })
+        }))
+        .build()
+        .await
+        .expect("client peer");
+
+    let offer_sdp = client.offer_and_gather().await.expect("client offer");
+    let answer_sdp = server.accept_offer(offer_sdp).await.expect("server accept");
+    client
+        .set_remote_answer(answer_sdp)
+        .await
+        .expect("client rsd");
+    client
+        .wait_until_connected(Duration::from_secs(20))
+        .await
+        .expect("client PC did not reach Connected");
+
+    let encoder = H264Encoder::new(64, 64, 30).expect("encoder init");
+    let source = SyntheticFrameSource::new(64, 64);
+    let (frame_tx, frame_rx) = mpsc::channel(32);
+    let _enc_handle = EncoderTask::spawn(encoder, source, frame_tx, encoder_enc_rx, 30);
+    let _video_pump = server.spawn_video_pump(frame_rx);
+
+    // TWCC feedback is emitted on a timer, so this waits on the
+    // feedback cadence rather than on a single round trip.
+    let offered = wait_for_requests(&bitrate_offers, 1, Duration::from_secs(20)).await;
+    assert!(
+        offered,
+        "no bitrate reached the encoder: the transport feedback the answer \
+         advertises is not being stamped, returned, or read"
+    );
+
+    server.close().await.expect("server close");
+    client.close().await.expect("client close");
+}
