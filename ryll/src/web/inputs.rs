@@ -34,7 +34,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use shakenfist_spice_renderer::{
-    even_dimensions, make_scancode, InputEvent, PointerTranslator, SurfaceMirror,
+    even_dimensions, make_scancode, InputEvent, PointerTranslator, SurfaceMirror, WheelAccumulator,
 };
 use tokio::sync::{mpsc, watch, Mutex};
 use tracing::{debug, info, warn};
@@ -60,9 +60,9 @@ enum BrowserMsg {
     PointerMove { x_norm: f32, y_norm: f32 },
 
     /// Pointer-button press/release. `button` is the SPICE
-    /// bitmask: 1=LEFT, 2=MIDDLE, 4=RIGHT (and 8/16 for
-    /// scroll-up/down — the browser shell sends no wheel events
-    /// yet, but the field is wide enough).
+    /// bitmask: 1=LEFT, 2=MIDDLE, 4=RIGHT. Scroll-up/down (8/16)
+    /// arrive as `Wheel` instead and are placed by
+    /// `PointerTranslator::wheel`, not sent as buttons from here.
     #[serde(rename = "pointer-button")]
     PointerButton {
         button: u32,
@@ -70,6 +70,18 @@ enum BrowserMsg {
         x_norm: f32,
         y_norm: f32,
     },
+
+    /// Mouse wheel movement, as the browser reported it: `delta_y`
+    /// is `WheelEvent.deltaY` and `mode` is its `deltaMode`.
+    ///
+    /// The raw delta is relayed rather than a click count worked out
+    /// in `app.js`, so that the fraction-carrying and the per-frame
+    /// clamp are the ones the GUI uses
+    /// (`shakenfist_spice_renderer::WheelAccumulator`) and are
+    /// testable here. It also means the browser only has to report
+    /// what it saw.
+    #[serde(rename = "wheel")]
+    Wheel { delta_y: f32, mode: u32 },
 
     /// Initial viewport message — browser tells us how big its
     /// `<video>` element is. We forward `(width, height)` to
@@ -148,6 +160,9 @@ pub async fn run_input_relay(
     // Remembers the last pointer position in surface pixels, for
     // deriving relative deltas in server mouse mode.
     let mut pointer = PointerTranslator::new();
+    // Sums wheel deltas too small to be a click on their own. Per
+    // relay, so one viewer's part-scroll is not handed to another.
+    let mut wheel = WheelAccumulator::new();
 
     while let Some(payload) = control_rx.recv().await {
         let msg: BrowserMsg = match serde_json::from_slice(&payload) {
@@ -241,6 +256,26 @@ pub async fn run_input_relay(
                 }
             }
 
+            BrowserMsg::Wheel { delta_y, mode } => {
+                wheel.add_clicks(wheel_clicks(delta_y, mode));
+                let clicks = wheel.take_clicks();
+                if clicks == 0 {
+                    // A trackpad delta too small to be a whole click
+                    // yet. It is kept, not dropped: the accumulator
+                    // holds the fraction until it reaches one.
+                    continue;
+                }
+                // The wheel lands at the translator's last position,
+                // which the pointer-move arm keeps up to date, the
+                // same way the GUI places it.
+                for event in pointer.wheel(clicks) {
+                    if input_tx.send(event).await.is_err() {
+                        warn!("web inputs: input_tx receiver dropped; relay exiting");
+                        return;
+                    }
+                }
+            }
+
             BrowserMsg::Viewport { width, height } => {
                 // Round to even before asking the guest for the
                 // mode. The browser reports `Math.round()` of a CSS
@@ -284,6 +319,45 @@ pub async fn run_input_relay(
         }
     }
     debug!("web inputs: control_rx closed; relay exiting");
+}
+
+/// `WheelEvent.deltaMode` values. The browser picks which it
+/// reports in, and the same browser changes its mind between a mouse
+/// and a trackpad, so all three have to be handled.
+const DOM_DELTA_PIXEL: u32 = 0;
+const DOM_DELTA_LINE: u32 = 1;
+const DOM_DELTA_PAGE: u32 = 2;
+
+/// Pixels of `DOM_DELTA_PIXEL` scroll that make one wheel click.
+/// Chromium and WebKit report one wheel notch as about this much;
+/// a trackpad reports many smaller deltas, which the accumulator
+/// adds up.
+const PIXELS_PER_WHEEL_CLICK: f32 = 100.0;
+
+/// Lines of `DOM_DELTA_LINE` scroll that make one wheel click.
+/// Gecko reports one notch as three lines.
+const LINES_PER_WHEEL_CLICK: f32 = 3.0;
+
+/// Turn a browser wheel delta into clicks, positive for up.
+///
+/// A browser's positive `deltaY` scrolls the content down, which is
+/// the opposite sign to a SPICE wheel click, so the sign flips here.
+/// An unknown `deltaMode` is worth nothing: a future mode would
+/// otherwise be read in whichever unit happened to be the fallback
+/// and scroll the guest by a wild amount.
+fn wheel_clicks(delta_y: f32, mode: u32) -> f32 {
+    match mode {
+        DOM_DELTA_PIXEL => -delta_y / PIXELS_PER_WHEEL_CLICK,
+        DOM_DELTA_LINE => -delta_y / LINES_PER_WHEEL_CLICK,
+        // One page-sized step is one click rather than a screenful of
+        // them: the guest scrolls by its own page, so sending more
+        // would compound the two.
+        DOM_DELTA_PAGE => -delta_y,
+        _ => {
+            debug!("web inputs: ignoring wheel event with deltaMode {}", mode);
+            0.0
+        }
+    }
 }
 
 /// Map normalised `[0, 1]` coordinates to absolute pixel
@@ -600,6 +674,148 @@ mod tests {
         assert_eq!(denormalise(1.0, 1.0, 0, 0), (0, 0));
         assert_eq!(denormalise(1.0, 1.0, 1, 1), (0, 0));
         assert_eq!(denormalise(f32::NAN, f32::NAN, 0, 0), (0, 0));
+    }
+
+    /// A browser reports one wheel notch in whichever unit it
+    /// pleases, so each mode has to arrive as about one click.
+    #[test]
+    fn one_notch_is_about_one_click_in_every_delta_mode() {
+        // Chromium/WebKit: a notch is 100 pixels, scrolling down.
+        assert_eq!(wheel_clicks(100.0, DOM_DELTA_PIXEL), -1.0);
+        // Gecko: a notch is three lines.
+        assert_eq!(wheel_clicks(3.0, DOM_DELTA_LINE), -1.0);
+        // A page step counts as one, not as a screenful.
+        assert_eq!(wheel_clicks(1.0, DOM_DELTA_PAGE), -1.0);
+        // Scrolling up is the other sign in every mode.
+        assert_eq!(wheel_clicks(-100.0, DOM_DELTA_PIXEL), 1.0);
+        assert_eq!(wheel_clicks(-3.0, DOM_DELTA_LINE), 1.0);
+    }
+
+    /// An unrecognised `deltaMode` is worth no scroll at all, rather
+    /// than being read in some other unit and moving the guest by a
+    /// wild amount.
+    #[test]
+    fn an_unknown_delta_mode_scrolls_nothing() {
+        assert_eq!(wheel_clicks(100.0, 3), 0.0);
+        assert_eq!(wheel_clicks(100.0, u32::MAX), 0.0);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn wheel_sends_spice_button_pairs() {
+        let mirror = primary_mirror(1920, 1080).await;
+        let (tx, mut input_rx, _resize_rx, _h) = spawn_relay(mirror);
+
+        // Place the pointer first: a wheel click is placed at the
+        // translator's last position.
+        tx.send(br#"{"type":"pointer-move","x_norm":0.5,"y_norm":0.5}"#.to_vec())
+            .await
+            .expect("send");
+        let _ = tokio::time::timeout(Duration::from_secs(1), input_rx.recv())
+            .await
+            .expect("timeout");
+
+        // One Chromium notch downwards.
+        tx.send(br#"{"type":"wheel","delta_y":100.0,"mode":0}"#.to_vec())
+            .await
+            .expect("send");
+
+        let down = tokio::time::timeout(Duration::from_secs(1), input_rx.recv())
+            .await
+            .expect("timeout")
+            .expect("relay should send a press");
+        let up = tokio::time::timeout(Duration::from_secs(1), input_rx.recv())
+            .await
+            .expect("timeout")
+            .expect("relay should send a release");
+        match (down, up) {
+            (
+                InputEvent::MouseDown { button, x, y },
+                InputEvent::MouseUp {
+                    button: release, ..
+                },
+            ) => {
+                assert_eq!(
+                    button,
+                    shakenfist_spice_protocol::mouse_buttons::DOWN,
+                    "a positive deltaY scrolls down, which is SPICE button 5"
+                );
+                assert_eq!(release, button, "the release must match the press");
+                assert_eq!((x, y), (960, 540), "placed at the last pointer position");
+            }
+            other => panic!("expected a wheel button pair, got {:?}", other),
+        }
+    }
+
+    /// A trackpad's deltas are each too small to be a click. They
+    /// must add up rather than being dropped one sliver at a time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn small_trackpad_deltas_accumulate_into_one_click() {
+        let mirror = primary_mirror(1920, 1080).await;
+        let (tx, mut input_rx, _resize_rx, _h) = spawn_relay(mirror);
+
+        // Four 25-pixel deltas are one 100-pixel notch. The first
+        // three are worth no whole click.
+        for _ in 0..4 {
+            tx.send(br#"{"type":"wheel","delta_y":25.0,"mode":0}"#.to_vec())
+                .await
+                .expect("send");
+        }
+
+        let event = tokio::time::timeout(Duration::from_secs(1), input_rx.recv())
+            .await
+            .expect("four quarter-notches should make one click")
+            .expect("relay should send");
+        assert!(
+            matches!(
+                event,
+                InputEvent::MouseDown {
+                    button,
+                    ..
+                } if button == shakenfist_spice_protocol::mouse_buttons::DOWN
+            ),
+            "expected one scroll-down press, got {:?}",
+            event
+        );
+    }
+
+    /// Wheel values are parsed from browser JSON, so the relay has to
+    /// survive numbers no real wheel produces.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn absurd_wheel_deltas_neither_panic_nor_wedge_the_wheel() {
+        let mirror = primary_mirror(1920, 1080).await;
+        let (tx, mut input_rx, _resize_rx, _h) = spawn_relay(mirror);
+
+        for payload in [
+            br#"{"type":"wheel","delta_y":1e30,"mode":0}"#.to_vec(),
+            br#"{"type":"wheel","delta_y":-1e30,"mode":0}"#.to_vec(),
+            br#"{"type":"wheel","delta_y":1e30,"mode":1}"#.to_vec(),
+        ] {
+            tx.send(payload).await.expect("send");
+        }
+        // Drain whatever those produced; the clamp bounds it.
+        while tokio::time::timeout(Duration::from_millis(200), input_rx.recv())
+            .await
+            .is_ok()
+        {}
+
+        // An ordinary notch still works afterwards: the accumulator
+        // was not left holding a NaN.
+        tx.send(br#"{"type":"wheel","delta_y":-100.0,"mode":0}"#.to_vec())
+            .await
+            .expect("send");
+        let event = tokio::time::timeout(Duration::from_secs(1), input_rx.recv())
+            .await
+            .expect("the wheel should still work after absurd input")
+            .expect("relay should send");
+        assert!(
+            matches!(
+                event,
+                InputEvent::MouseDown { button, .. }
+                    if button == shakenfist_spice_protocol::mouse_buttons::UP
+            ),
+            "expected a scroll-up press, got {:?}",
+            event
+        );
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

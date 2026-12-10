@@ -60,7 +60,7 @@ pub use notification::{NotificationEntry, NotificationSource};
 pub use notification_sink::NotificationSink;
 pub use opcode_counters::{OpcodeCounters, OpcodeSnapshotTarget};
 pub use playback_sink::{PlaybackFormat, PlaybackOutput, PlaybackSink};
-pub use pointer::PointerTranslator;
+pub use pointer::{PointerTranslator, WheelAccumulator, MAX_WHEEL_CLICKS_PER_FRAME};
 #[cfg(feature = "digest-decode")]
 pub use session::spawn_digest_poller;
 pub use session::{run_connection, run_headless};

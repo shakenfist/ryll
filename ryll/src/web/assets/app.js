@@ -440,6 +440,24 @@
     });
 
     // ---------------------------------------------------------------
+    // Wheel. Registered with { passive: false } because the default
+    // for a wheel listener is passive in every current browser, and a
+    // passive listener's preventDefault() is ignored with a console
+    // warning -- so without it the page scrolls behind the video while
+    // the guest scrolls too.
+    //
+    // The raw deltaY and deltaMode go to the relay, which converts
+    // them to whole SPICE clicks with the same accumulator the GUI
+    // uses. Doing it here instead would duplicate the fraction
+    // carrying that makes a trackpad work, in a language this
+    // repository cannot unit test.
+    // ---------------------------------------------------------------
+    videoEl.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        sendCtrl({ type: 'wheel', delta_y: e.deltaY, mode: e.deltaMode });
+    }, { passive: false });
+
+    // ---------------------------------------------------------------
     // Audio-enable button wired once (stays across reconnects).
     // ---------------------------------------------------------------
     const enableAudioBtn = document.getElementById('enable-audio');

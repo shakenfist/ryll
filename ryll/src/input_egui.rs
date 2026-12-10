@@ -14,6 +14,7 @@ use shakenfist_spice_renderer::channels::inputs::{
     scancode_for_logical_key, Direction, LogicalKey, NavKey, PunctKey, WSKey,
 };
 use shakenfist_spice_renderer::channels::InputEvent;
+use shakenfist_spice_renderer::WheelAccumulator as RendererWheelAccumulator;
 
 use crate::bugreport::{
     HeldKeyRecord, KeyLogEntry, KeyLogEvent, KeyModifiers, KeyOutcome, KeyboardSnapshot,
@@ -723,26 +724,22 @@ pub fn modifier_events(prev: egui::Modifiers, now: egui::Modifiers) -> Vec<Input
 /// the guest about as far as it would scroll an egui scroll area.
 const POINTS_PER_WHEEL_CLICK: f32 = 40.0;
 
-/// Most wheel clicks sent for one frame. A free-spinning wheel or a
-/// page-sized step would otherwise send a burst big enough to fill the
-/// input channel; the excess is dropped, not carried.
-const MAX_WHEEL_CLICKS_PER_FRAME: i32 = 10;
-
 /// Turns egui's raw wheel events into whole SPICE wheel clicks.
 ///
-/// SPICE has only up and down wheel buttons, so ryll sends one press and
-/// release per notch. A mouse wheel reports whole lines, one per notch;
-/// a trackpad reports many small point deltas. Both are summed here in
-/// lines, whole lines become clicks, and the fraction carries into later
-/// frames. egui's `smooth_scroll_delta` is not used: it spreads one notch
-/// over several frames, and egui also folds Shift and Ctrl scrolling into
-/// horizontal scroll and zoom, which the guest should see as plain
-/// vertical scrolling with the modifier held. Horizontal deltas are
-/// ignored.
+/// The counting, the carried fraction and the per-frame clamp are
+/// [`shakenfist_spice_renderer::WheelAccumulator`]'s, shared with web
+/// mode so a scroll means the same number of notches in both. This
+/// type is only the egui adapter: it decides what one egui event is
+/// worth in clicks.
+///
+/// egui's `smooth_scroll_delta` is not used: it spreads one notch
+/// over several frames, and egui also folds Shift and Ctrl scrolling
+/// into horizontal scroll and zoom, which the guest should see as
+/// plain vertical scrolling with the modifier held. Horizontal deltas
+/// are ignored, as SPICE has no horizontal wheel.
 #[derive(Debug, Default)]
 pub struct WheelAccumulator {
-    /// Scroll not yet sent, in lines. Positive is up.
-    lines: f32,
+    inner: RendererWheelAccumulator,
 }
 
 impl WheelAccumulator {
@@ -758,25 +755,23 @@ impl WheelAccumulator {
                 // A new trackpad gesture starts from zero, so the end of the
                 // last one cannot tip this one over into an extra click.
                 if *phase == egui::TouchPhase::Start {
-                    self.lines = 0.0;
+                    self.inner.start_gesture();
                 }
                 // egui's positive y moves the content down, which is
-                // scrolling up.
-                self.lines += match unit {
+                // scrolling up. A `Line` delta is already in clicks.
+                self.inner.add_clicks(match unit {
                     egui::MouseWheelUnit::Line => delta.y,
                     egui::MouseWheelUnit::Point => delta.y / POINTS_PER_WHEEL_CLICK,
                     egui::MouseWheelUnit::Page => delta.y * page_points / POINTS_PER_WHEEL_CLICK,
-                };
+                });
             }
         }
-        let whole = self.lines.trunc();
-        self.lines -= whole;
-        (whole as i32).clamp(-MAX_WHEEL_CLICKS_PER_FRAME, MAX_WHEEL_CLICKS_PER_FRAME)
+        self.inner.take_clicks()
     }
 
     /// Forget scroll not yet sent, e.g. when the pointer leaves the surface.
     pub fn reset(&mut self) {
-        self.lines = 0.0;
+        self.inner.reset();
     }
 }
 
@@ -1730,7 +1725,10 @@ mod tests {
         // 200 points is 5 clicks.
         assert_eq!(acc.clicks(std::slice::from_ref(&page), 200.0), 5);
         // 2000 points would be 50; the excess is dropped, not carried.
-        assert_eq!(acc.clicks(&[page], 2000.0), MAX_WHEEL_CLICKS_PER_FRAME);
+        assert_eq!(
+            acc.clicks(&[page], 2000.0),
+            shakenfist_spice_renderer::MAX_WHEEL_CLICKS_PER_FRAME
+        );
         assert_eq!(acc.clicks(&[], 2000.0), 0);
     }
 

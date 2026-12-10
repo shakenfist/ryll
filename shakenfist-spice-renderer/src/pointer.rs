@@ -138,6 +138,86 @@ impl PointerTranslator {
     }
 }
 
+/// Most wheel clicks one frame or one browser event may send. A
+/// free-spinning wheel or a page-sized step would otherwise send a
+/// burst big enough to fill the input channel; the excess is dropped,
+/// not carried, so letting go of a spun wheel does not keep scrolling
+/// the guest.
+pub const MAX_WHEEL_CLICKS_PER_FRAME: i32 = 10;
+
+/// Largest single delta, in clicks, that one call may contribute.
+/// Four frames' worth of the clamp: enough that no real gesture
+/// reaches it, small enough that no number of such deltas can sum to
+/// an infinity.
+const CLICK_INPUT_LIMIT: f32 = (MAX_WHEEL_CLICKS_PER_FRAME * 4) as f32;
+
+/// Accumulates fractional wheel movement and hands out whole SPICE
+/// wheel clicks.
+///
+/// SPICE has only up and down wheel buttons, so a frontend sends one
+/// press and release per notch ([`PointerTranslator::wheel`]) and has
+/// to decide how many notches an input gesture is worth. A mouse
+/// wheel reports whole notches; a trackpad or a smooth-scrolling
+/// browser reports many small deltas that individually round to
+/// nothing. Both are summed here in clicks, whole clicks are taken,
+/// and the fraction stays for the next call — so a slow trackpad drag
+/// eventually scrolls instead of being discarded a sliver at a time.
+///
+/// The unit is the click, which is what makes this frontend-agnostic:
+/// each frontend converts its own scroll unit (egui points and lines,
+/// a browser's `WheelEvent.deltaMode`) to clicks before adding it.
+/// Positive is up, matching [`PointerTranslator::wheel`].
+#[derive(Debug, Default)]
+pub struct WheelAccumulator {
+    /// Scroll not yet handed out, in clicks. Positive is up.
+    clicks: f32,
+}
+
+impl WheelAccumulator {
+    /// An accumulator with nothing pending.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Begin a fresh gesture, discarding any pending fraction, so the
+    /// tail of the last trackpad swipe cannot tip this one over into
+    /// an extra click.
+    pub fn start_gesture(&mut self) {
+        self.clicks = 0.0;
+    }
+
+    /// Add scroll, in clicks.
+    ///
+    /// A non-finite delta is ignored and a huge one is clamped before
+    /// it is added, rather than being allowed to poison the pending
+    /// fraction: in web mode these values are parsed from a browser's
+    /// JSON, so `NaN` and `1e30` are reachable from outside. Without
+    /// the clamp two such deltas sum to an infinity, whose fraction
+    /// is `NaN`, and every later click is swallowed for the life of
+    /// the session.
+    pub fn add_clicks(&mut self, clicks: f32) {
+        if clicks.is_finite() {
+            self.clicks += clicks.clamp(-CLICK_INPUT_LIMIT, CLICK_INPUT_LIMIT);
+        }
+    }
+
+    /// Take the whole clicks accumulated so far, keeping the
+    /// fraction for the next call. Positive is up. Clamped to
+    /// [`MAX_WHEEL_CLICKS_PER_FRAME`], and the excess beyond the
+    /// clamp is dropped rather than carried.
+    pub fn take_clicks(&mut self) -> i32 {
+        let whole = self.clicks.trunc();
+        self.clicks -= whole;
+        (whole as i32).clamp(-MAX_WHEEL_CLICKS_PER_FRAME, MAX_WHEEL_CLICKS_PER_FRAME)
+    }
+
+    /// Forget scroll not yet handed out, e.g. when the pointer leaves
+    /// the surface.
+    pub fn reset(&mut self) {
+        self.clicks = 0.0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -359,5 +439,81 @@ mod tests {
         assert_eq!(p.last_pos(), None);
         // A fresh first move, not a delta from before the reset.
         assert!(p.motion(SERVER, 300, 300).is_none());
+    }
+
+    /// Whole clicks come straight out, and the sign is preserved.
+    #[test]
+    fn whole_clicks_pass_through() {
+        let mut acc = WheelAccumulator::new();
+        acc.add_clicks(3.0);
+        assert_eq!(acc.take_clicks(), 3);
+        acc.add_clicks(-2.0);
+        assert_eq!(acc.take_clicks(), -2);
+    }
+
+    /// The point of the accumulator: deltas smaller than a click are
+    /// kept until they make one, instead of each rounding to nothing.
+    #[test]
+    fn fractions_accumulate_and_the_remainder_carries() {
+        let mut acc = WheelAccumulator::new();
+        for _ in 0..3 {
+            acc.add_clicks(0.3);
+            assert_eq!(acc.take_clicks(), 0, "0.3 of a click is not a click yet");
+        }
+        acc.add_clicks(0.3);
+        assert_eq!(acc.take_clicks(), 1, "1.2 of a click is one click");
+        // The 0.2 left over is still there.
+        acc.add_clicks(0.8);
+        assert_eq!(acc.take_clicks(), 1, "the carried 0.2 completes this one");
+    }
+
+    /// A burst is clamped, and the excess beyond the clamp is dropped
+    /// rather than dribbling out over later calls.
+    #[test]
+    fn a_burst_is_clamped_and_the_excess_is_not_carried() {
+        let mut acc = WheelAccumulator::new();
+        acc.add_clicks(500.0);
+        assert_eq!(acc.take_clicks(), MAX_WHEEL_CLICKS_PER_FRAME);
+        assert_eq!(acc.take_clicks(), 0, "the excess must not keep scrolling");
+    }
+
+    /// A new gesture starts from zero, so the tail of the last
+    /// trackpad swipe cannot tip this one into an extra click.
+    #[test]
+    fn starting_a_gesture_drops_the_pending_fraction() {
+        let mut acc = WheelAccumulator::new();
+        acc.add_clicks(0.9);
+        assert_eq!(acc.take_clicks(), 0);
+        acc.start_gesture();
+        acc.add_clicks(0.2);
+        assert_eq!(acc.take_clicks(), 0, "0.9 + 0.2 must not become a click");
+    }
+
+    #[test]
+    fn reset_forgets_the_pending_fraction() {
+        let mut acc = WheelAccumulator::new();
+        acc.add_clicks(0.9);
+        acc.reset();
+        acc.add_clicks(0.2);
+        assert_eq!(acc.take_clicks(), 0);
+    }
+
+    /// In web mode these deltas are parsed from a browser's JSON, so
+    /// NaN and absurd magnitudes are reachable from outside. A single
+    /// one must not wedge the wheel for the rest of the session.
+    #[test]
+    fn non_finite_and_absurd_deltas_do_not_wedge_the_accumulator() {
+        let mut acc = WheelAccumulator::new();
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            acc.add_clicks(bad);
+            assert_eq!(acc.take_clicks(), 0, "{} should contribute nothing", bad);
+        }
+        // Two enormous deltas would sum to an infinity without the
+        // input clamp, leaving a NaN fraction behind.
+        acc.add_clicks(f32::MAX);
+        acc.add_clicks(f32::MAX);
+        let _ = acc.take_clicks();
+        acc.add_clicks(1.0);
+        assert_eq!(acc.take_clicks(), 1, "an ordinary click must still work");
     }
 }
