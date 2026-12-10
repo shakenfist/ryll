@@ -460,7 +460,10 @@ packet" or an assertion failure in `redirect.c`.
 - Proxy overhead (if using kerbside)
 
 **Solutions:**
-1. Use `--cadence --latency-file latency.csv` to measure
+1. Use `--cadence` to drive input on a known cadence, and read the
+   control socket's `input_rtt` and `latency` events for the numbers
+   (`--latency-file` is accepted but writes nothing; see
+   [Latency File Format](configuration.md#latency-file-format))
 2. Compare with direct connection (no proxy)
 3. Check network conditions
 

@@ -4,8 +4,9 @@
 # Answers "how much CPU is ryll actually burning, and which threads
 # are burning it".  Written to profile an idle client that was
 # burning 6.24 cores, and then to show that the repaint fix brought
-# that down; the numbers recorded in PLAN-idle-cpu-and-latency.md
-# came from this method.  Keeping it as a script rather than a recipe
+# that down to 2.80% of one core; those readings, and the host they
+# were taken on, are under "Measuring idle CPU" in
+# docs/development.md.  Keeping it as a script rather than a recipe
 # means the next person to make a CPU claim about ryll can reproduce
 # it rather than quote it.
 #

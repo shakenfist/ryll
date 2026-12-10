@@ -44,7 +44,10 @@ on `develop` between phases, so "everything since the plan
 file appeared" is far too wide — measured on
 `PLAN-idle-cpu-and-latency`, 340 files and 119 684
 insertions against the five phases actually in it — and the
-phase branches are gone by then. It has to be *recorded*:
+phase branches are gone by then. (That plan is retired;
+`docs/plans/index.md` links its text, and the worked example
+below is the whole of what it is cited for here.) It has to
+be *recorded*:
 as each phase of a master plan lands, put what landed it in
 the `Merged` column of the plan's *Phase order* table.
 Recording it is what makes this phase runnable at all. It
@@ -220,7 +223,22 @@ spending on wave 2.
 ### Style conformance — judgment portion
 
 The script covers what grep can prove.  The remaining
-style questions need a sub-agent to read code:
+style questions need a sub-agent to read code.
+
+One thing to know before weighing their output.  Judgment
+agents agreeing is not verification of a claim about *every*
+site.  On `PLAN-idle-cpu-and-latency`'s audit, three agents
+independently enumerated 42 paired send/wake-up sites and all
+three reported the pairing complete; implementing the fix
+found 62 sends against 59 wake-ups, with one event emitting
+none at all.  Three readings agreeing made the claim no more
+true.  Where a finding is "this invariant holds at every call
+site", prefer the structural fix that makes the failure
+unwriteable to the enumeration that says it holds, and treat
+the enumeration itself as unverified until something
+mechanical has counted it.
+
+The judgment questions:
 
 | Setting | Value |
 |---------|-------|
@@ -234,9 +252,13 @@ conventions in `AGENTS.md` and `docs/design-decisions.md`:
 
 - Channel handler conventions: message loop structure,
   ACK handling, channel name prefix on log messages
-  (e.g. `"display: ..."`, `"playback: ..."`), and the
-  `repaint_notify.notify_one()` pairing requirement
-  documented in `docs/design-decisions.md` decision #17.
+  (e.g. `"display: ..."`, `"playback: ..."`), and sending
+  channel events through `EventSink::emit()` rather than a
+  bare `mpsc` send, which is what wakes the renderer
+  (`docs/design-decisions.md` decision #17).  The hand-paired
+  `event_tx.send(...)` / `repaint_notify.notify_one()` this
+  check used to look for no longer exists; an audit of a
+  branch that reintroduces the pair should say so.
 - Protocol message conventions: constants in
   `shakenfist-spice-protocol/src/constants.rs`, message
   parsing in `messages/`, name lookups in `logging.rs`.
