@@ -286,6 +286,20 @@ The **merge tier** runs on `merge_group` and gates `Can merge`:
 | `Build (Windows x86_64)` | `windows-latest` | Build, test, zip (no `capture`) |
 | `Build (Windows aarch64)` | `windows-11-arm` | Build, test, zip (no `capture`) |
 
+Every lint in the smoke-tier table runs only there, which has one
+consequence worth stating: the tree the queue is about to land is
+measured by the merge tier's builds and by nothing else. A verdict that
+depends on the *combination* of two pull requests is therefore not
+taken on the commit that merges. `source size ratchet` is the clearest
+case — two changes to one file can carry it past its baseline entry
+when neither does alone, and the queue's merge commit is the first tree
+where that is true. The trade is deliberate, because a job in the merge
+tier is a job every merge waits for, and the hole needs two pull
+requests touching one file in the same batch to open. This workflow has
+no `push` trigger, so what reports an overshoot that opened that way is
+the next pull request's own copy of the job, measuring a tree that
+already carries it.
+
 In practice the smoke tier finishes in about ten minutes, paced
 by the Linux build, and the merge tier in about fifteen, paced
 by the Windows x86_64 build.

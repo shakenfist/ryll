@@ -636,10 +636,24 @@ jobs:
   # It does not consume check_paths, for the reason the hook is
   # always_run: a source file anywhere, docs/ included, or the baseline
   # or exclude file can change the verdict, and the job takes seconds.
+  #
+  # The merge_group exclusion is this repository's tier split, not drift
+  # from the template this job was adopted from: the smoke tier is what
+  # gates `Can enqueue`, and every other hook-run-as-a-job here -- the
+  # bidi scan above, the runner label contract below, shellcheck -- sits
+  # in it on the same reasoning. What the exclusion costs is recorded in
+  # "The two tiers" in docs/ci.md.
   source-size-ratchet:
     name: source size ratchet
     runs-on: [self-hosted, vm, debian-13, s]
     timeout-minutes: 15
+    # Read-only: the job runs a script from the checkout and needs no
+    # more. Job-level permissions replace the workflow-level ones, which
+    # include `pull-requests: write` and `issues: write` -- neither of
+    # which this job has any use for, and both of which it inherited
+    # until now.
+    permissions:
+      contents: read
     # Fork-guarded for the same reason as the bidi scan above: it runs
     # tools/source-size-ratchet.py from the checkout, which a fork can
     # edit.
@@ -651,7 +665,12 @@ jobs:
       group: ${{ github.workflow }}-${{ github.ref }}-source-size-ratchet
       cancel-in-progress: true
     steps:
+      # Nothing here pushes, and the script below runs from this
+      # checkout, where actions/checkout would otherwise leave the token
+      # in .git/config for the length of the job.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       # -I (isolated mode) keeps tools/ off sys.path, so a module a pull
       # request plants beside the script cannot shadow the standard
