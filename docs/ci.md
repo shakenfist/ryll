@@ -1494,8 +1494,8 @@ no longer cancel each other's running jobs.
 
 A job no runner picks up does not queue forever: GitHub ends it
 after about 24 hours. Two lanes here care what that ending looks
-like — the nightly fuzz lane, whose report job skips a
-`cancelled` result, and [the Proxmox lane](#the-proxmox-lane),
+like — the nightly fuzz lane, which has to speak for a night it
+never got to run, and [the Proxmox lane](#the-proxmox-lane),
 whose binding can go unsatisfied — so it is worth saying plainly
 that **GitHub's own documentation gives both answers, and this
 repository has never observed which one arrives.**
@@ -1517,17 +1517,40 @@ not read either sentence as settled. Concretely:
   right choice, because being cancelled by the *next nightly* is
   strictly worse than reaching the queue limit — it happens
   within a day instead of after one, every night the pool stays
-  starved. But its `--no-artifact` filing on a starved night is
-  contingent on the limit arriving as `failure`, not guaranteed;
-  that is tracked as
-  [#867](https://github.com/shakenfist/ryll/issues/867).
+  starved.
 - The Proxmox lane's triage guidance deliberately keys off the
   *pending* check with no runner, which is visible for the whole
   24 hours and means the same thing either way.
 
-Settling it needs an observation, not another reading of the
+Settling it would need an observation, not another reading of the
 docs: register a job against a token no runner advertises, leave
-it, and record the `conclusion` it ends with.
+it, and record the `conclusion` it ends with. Nothing now waits on
+that, because the fuzz lane no longer asks the question. Its report
+job runs for a `cancelled` fuzz job as well as a failed one, and
+`tools/report-fuzz-run.sh` decides what to do with the
+cancellation by asking something this repository *can* observe:
+how old the run is.
+
+| Fuzz job ended | How old the run was | What the lane does |
+|---|---|---|
+| `failure` | any | reports, as it always did |
+| `cancelled` | 20 hours or more | reports `--no-artifact`: it waited out the queue limit |
+| `cancelled` | under 20 hours | says nothing: a manual dispatch superseded it, or someone stopped it |
+| `cancelled` | could not be read | reports, and says the age was unreadable |
+
+The threshold is `FUZZ_STARVED_HOURS`, 20 by default: comfortably
+under the limit it stands in for, and far above the minutes a
+superseding dispatch takes to arrive. A dispatch that happens to
+supersede a nightly in the twentieth hour files an issue about a
+night that was genuinely starved, which is the right answer for the
+wrong reason rather than a wrong one.
+
+One thing this cannot reach. `always()` schedules the report job
+after a cancellation but does not exempt it from one, so a
+run-level cancellation may take the job with it before it files.
+The queue-limit report is therefore best-effort. It is still
+strictly better than the previous arrangement, which declined to
+file at all.
 
 ## Build network isolation
 

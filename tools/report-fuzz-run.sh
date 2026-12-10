@@ -44,6 +44,40 @@
 #   WORKFLOW_URL (optional) run URL, passed through to the reporter.
 #   REPORTER     (optional) the reporter command, for tests to stub.
 #   GITHUB_STEP_SUMMARY (optional) step summary file to append to.
+#   FUZZ_RESULT  (optional) the fuzz job's `result`. When it is
+#                `cancelled` the walk first decides whether this
+#                cancellation is one to speak about; see below.
+#   GH           (optional) the `gh` command, for tests to stub.
+#   FUZZ_STARVED_HOURS (optional) the age, in hours, past which a
+#                cancelled run is read as the queue limit. Default 20.
+#   GITHUB_REPOSITORY, GITHUB_RUN_ID (from the runner) name the run
+#                whose age is read.
+#
+# Cancellation is the one job result this script has to interpret
+# rather than report. The report job used to skip every `cancelled`
+# outright, which left the lane resting on an unsettled premise: GitHub
+# documents a job held past the 24-hour queue limit as *failed* on one
+# page and *cancelled* on another, and under the second reading a night
+# starved of `l` runners filed nothing -- the exact silence the lane
+# exists to break. So the job now runs for a cancellation too, and the
+# decision is here, where it can be tested.
+#
+# The question asked is not which of GitHub's two answers is right. It
+# is whether this run was starved, which is what the lane reports on:
+#
+#   * a run cancelled when it is nearly a day old was waiting for a
+#     runner that never came, whatever GitHub calls that ending, and is
+#     reported (as --no-artifact, since a job that never started
+#     uploaded nothing);
+#   * a run cancelled while it is young was superseded by a manual
+#     dispatch -- the fuzz job's cancel-in-progress is true for
+#     workflow_dispatch alone, so that is the only cancellation this
+#     lane produces deliberately -- or stopped by hand. Both are
+#     explained, and neither is news.
+#
+# When the run's age cannot be read at all, it reports. An issue filed
+# about a superseded dispatch is noise someone closes; a silent lane is
+# the failure this script exists to prevent.
 #
 # Exits 0 when everything that needed reporting was reported, 1 when
 # any report failed, and 2 on a usage error.
@@ -68,6 +102,59 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # happen, and a test that had to reach GitHub to observe that could
 # not run in pre-commit.
 REPORTER="${REPORTER:-${SCRIPT_DIR}/report-fuzz-failure.sh}"
+
+# The same seam for the query below, for the same reason
+# report-fuzz-failure.sh takes `gh` from $GH.
+GH="${GH:-gh}"
+
+STARVED_HOURS="${FUZZ_STARVED_HOURS:-20}"
+
+# This run's age in hours, printed on stdout; non-zero and silent when
+# it cannot be read. `created_at` is when the run was made, which for a
+# scheduled run is when the cron fired, so for a job that never started
+# it is also how long that job sat in the queue.
+run_age_hours() {
+    local created now
+    created="$("${GH}" api \
+        "repos/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}" \
+        --jq .created_at 2>/dev/null)" || return 1
+    [ -n "${created}" ] || return 1
+    created="$(date -u -d "${created}" +%s 2>/dev/null)" || return 1
+    now="$(date -u +%s)"
+    echo "$(( (now - created) / 3600 ))"
+}
+
+# A cancellation this lane produced on purpose is not news; one that
+# arrived because the run waited out the queue limit is the whole
+# point of the lane. Returns 0 to go on and report, 1 to stay quiet.
+cancellation_is_news() {
+    local age
+    if ! age="$(run_age_hours)"; then
+        echo "::warning::the fuzz job was cancelled and this run's age could" \
+             "not be read; reporting rather than assuming it was superseded"
+        return 0
+    fi
+    if [ "${age}" -ge "${STARVED_HOURS}" ]; then
+        echo "::warning::the fuzz job was cancelled ${age}h after this run was" \
+             "created, at or past the ${STARVED_HOURS}h mark: it waited out the" \
+             "job queue limit rather than being superseded"
+        return 0
+    fi
+    echo "the fuzz job was cancelled ${age}h after this run was created," \
+         "under the ${STARVED_HOURS}h mark: a manual dispatch superseded it," \
+         "or it was stopped by hand. Nothing to file."
+    return 1
+}
+
+if [ "${FUZZ_RESULT:-}" = 'cancelled' ] && ! cancellation_is_news; then
+    {
+        echo "### Nightly fuzz"
+        echo ""
+        echo "- the fuzz job was cancelled young, so it was superseded rather"
+        echo "  than starved: nothing filed"
+    } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
+    exit 0
+fi
 
 shopt -s nullglob
 

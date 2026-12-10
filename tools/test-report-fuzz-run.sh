@@ -50,6 +50,44 @@ exit 0
 STUB_EOF
 chmod +x "$STUB"
 
+# A stub `gh` for the one query the walk makes, `api .../actions/runs/<id>
+# --jq .created_at`. GH_CREATED_AT is what it answers with; empty means
+# the query fails, which is the third case the walk has to handle.
+#
+# It checks the request rather than answering anything it is asked,
+# because a walk that asks for the wrong thing gets a real 404 and so
+# reads every cancellation as one whose age is unknown -- which reports
+# every superseded dispatch. A stub that answered regardless would pass
+# the tests below with the run id left out of the URL entirely.
+GH_STUB="$WORK/stub-gh.sh"
+cat > "$GH_STUB" <<'GH_EOF'
+#!/bin/bash
+echo "$*" >> "${GH_CALLS:-/dev/null}"
+if [ "${1:-}" != api ]; then
+    echo "stub gh: expected 'api', got '${1:-}'" >&2
+    exit 1
+fi
+if ! [[ "${2:-}" =~ ^repos/[^/]+/[^/]+/actions/runs/[0-9]+$ ]]; then
+    echo "stub gh: HTTP 404: '${2:-}' is not a run" >&2
+    exit 1
+fi
+if [ "${3:-}" != --jq ] || [ "${4:-}" != .created_at ]; then
+    echo "stub gh: expected '--jq .created_at', got '${3:-} ${4:-}'" >&2
+    exit 1
+fi
+if [ -z "${GH_CREATED_AT:-}" ]; then
+    echo "stub gh: HTTP 404" >&2
+    exit 1
+fi
+echo "${GH_CREATED_AT}"
+GH_EOF
+chmod +x "$GH_STUB"
+
+# An ISO-8601 instant the given number of hours ago, for GH_CREATED_AT.
+hours_ago() {
+    date -u -d "-$1 hours" +%Y-%m-%dT%H:%M:%SZ
+}
+
 CALLS=""
 OUT=""
 STATUS=0
@@ -89,9 +127,35 @@ run_walker() {
     : > "$CALLS"
     SUMMARY="$WORK/summary.$RANDOM"
     : > "$SUMMARY"
+    GH_CALLS="$WORK/gh-calls.$RANDOM"
+    : > "$GH_CALLS"
     OUT="$(REPORTER="$STUB" STUB_CALLS="$CALLS" \
+        GH="$GH_STUB" GH_CALLS="$GH_CALLS" \
+        GITHUB_REPOSITORY=shakenfist/ryll GITHUB_RUN_ID=424242 \
         GITHUB_STEP_SUMMARY="$SUMMARY" "$WALKER" "$@" 2>&1)"
     STATUS=$?
+}
+
+assert_asked_github() {
+    local want="$1" what="$2"
+    if grep -Fq -- "$want" "$GH_CALLS"; then
+        green "ok: $what"
+    else
+        red "FAIL: $what: no gh call mentioning '$want':"
+        sed 's/^/    /' "$GH_CALLS" >&2
+        FAILURES=$((FAILURES + 1))
+    fi
+}
+
+assert_asked_github_nothing() {
+    local what="$1"
+    if [ -s "$GH_CALLS" ]; then
+        red "FAIL: $what: gh was called:"
+        sed 's/^/    /' "$GH_CALLS" >&2
+        FAILURES=$((FAILURES + 1))
+    else
+        green "ok: $what"
+    fi
 }
 
 assert_status() {
@@ -300,7 +364,102 @@ else
     # all six literals right and still walk nothing -- which reports
     # --no-artifact every night.
     assert_workflow_writes 'tools/report-fuzz-run.sh fuzz-logs'
+    # And the other half of the same seam: the cancellation decision
+    # above is reachable only if the workflow hands the result over and
+    # lets a cancelled fuzz job reach the job at all. Both are one line
+    # in fuzz.yml, and dropping either turns every assertion above into
+    # a test of unreachable code.
+    # shellcheck disable=SC2016
+    assert_workflow_writes 'FUZZ_RESULT: ${{ needs.fuzz.result }}'
+    if grep -Fq -- "needs.fuzz.result != 'cancelled'" "$WORKFLOW"; then
+        red "FAIL: .github/workflows/fuzz.yml excludes a cancelled fuzz job"
+        red "      from the report job again. That is #867: under one of"
+        red "      GitHub's two documented readings of the 24-hour queue"
+        red "      limit, a starved night then files nothing. The walk"
+        red "      tells the two causes of cancellation apart instead."
+        FAILURES=$((FAILURES + 1))
+    else
+        green "ok: a cancelled fuzz job still reaches the report job"
+    fi
 fi
+
+echo
+echo "== a cancellation that waited out the queue limit =="
+# The lane's reason for existing: a night starved of `l` runners. The
+# job never started, so there is no artifact and nothing in the
+# directory -- and the run is nearly a day old.
+markers "$WORK/starved"
+FUZZ_RESULT=cancelled GH_CREATED_AT="$(hours_ago 23)" \
+    run_walker "$WORK/starved"
+assert_status 0 "a cancellation 23 hours in"
+assert_called "--no-artifact" "the starved night is filed"
+assert_call_count 1 "and nothing else is"
+assert_asked_github "api repos/shakenfist/ryll/actions/runs/424242 --jq .created_at" \
+    "it asked for this run's creation time"
+
+echo
+echo "== a cancellation at the threshold =="
+# 20 hours is the boundary itself, and `-ge` means it reports.
+markers "$WORK/boundary"
+FUZZ_RESULT=cancelled GH_CREATED_AT="$(hours_ago 20)" \
+    run_walker "$WORK/boundary"
+assert_called "--no-artifact" "the boundary hour reports"
+
+echo
+echo "== a cancellation from a superseding dispatch =="
+# A manual dispatch cancels the nightly it supersedes within minutes.
+# Filing for that is the spurious issue the old condition avoided, and
+# avoiding it is the only thing the old condition got right.
+markers "$WORK/superseded"
+FUZZ_RESULT=cancelled GH_CREATED_AT="$(hours_ago 1)" \
+    run_walker "$WORK/superseded"
+assert_status 0 "a cancellation one hour in"
+assert_call_count 0 "nothing is filed"
+assert_not_called "--no-artifact" "no starved-night issue"
+assert_summary_contains "superseded rather" "the summary says why it kept quiet"
+
+echo
+echo "== a cancellation whose age cannot be read =="
+# Silence is the failure this script exists to prevent, so an
+# unreadable age reports rather than assumes.
+markers "$WORK/unreadable"
+FUZZ_RESULT=cancelled GH_CREATED_AT='' \
+    run_walker "$WORK/unreadable"
+assert_status 0 "a cancellation with no readable age"
+assert_called "--no-artifact" "it reports anyway"
+assert_summary_contains "the fuzz-logs artifact did not arrive" \
+    "the summary names what it filed"
+
+echo
+echo "== a cancellation the walk has markers for =="
+# A run cancelled past the limit that somehow did upload an artifact
+# is reported from its markers like any other failure, not as a
+# missing artifact: the cancellation decides whether to speak, not
+# what to say.
+markers "$WORK/cancelled-markers" ran info target:fuzz_alpha
+FUZZ_RESULT=cancelled GH_CREATED_AT="$(hours_ago 24)" \
+    run_walker "$WORK/cancelled-markers"
+assert_called "fuzz_alpha $WORK/cancelled-markers/fuzz_alpha.log" \
+    "the failing target is reported"
+assert_not_called "--no-artifact" "not reported as a missing artifact"
+
+echo
+echo "== a result that is not a cancellation is not interrogated =="
+# No `gh` call is needed for a failure, and a broken query must not
+# change what a failed night reports.
+markers "$WORK/failed" ran info target:fuzz_alpha
+FUZZ_RESULT=failure GH_CREATED_AT='' run_walker "$WORK/failed"
+assert_status 0 "a failed fuzz job"
+assert_called "fuzz_alpha $WORK/failed/fuzz_alpha.log" "reports its target"
+assert_call_count 1 "and nothing else"
+assert_asked_github_nothing "a failure asks GitHub nothing"
+
+echo
+echo "== no result at all behaves as before =="
+markers "$WORK/noresult" ran info fmt
+run_walker "$WORK/noresult"
+assert_called "--fmt-failure $WORK/noresult/fmt/check.log" \
+    "an unset FUZZ_RESULT walks the markers"
 
 echo
 echo "== usage =="

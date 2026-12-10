@@ -92,12 +92,12 @@ jobs:
     # condition it was written for, every night the pool stays starved.
     # Left to queue instead, night N is ended by GitHub's job-queue
     # limit after 24h, which is at worst no worse -- and a day later.
-    # Whether that ending arrives as `failure` (so this lane files
-    # `--no-artifact`) or as `cancelled` (so it does not) is NOT
-    # settled: GitHub documents both (#867). See "The 24-hour queue
-    # limit" in docs/ci.md before relying on either. A dispatch
-    # superseding a nightly keeps its documented meaning, and its
-    # `cancelled` result is the one the report job is right to ignore.
+    # Whether that ending arrives as `failure` or as `cancelled` is
+    # still not settled, because GitHub documents both; what no longer
+    # follows from it is whether the lane speaks. The report job runs
+    # for either, and tools/report-fuzz-run.sh reads the run's age to
+    # tell a night that waited out the limit from one a manual dispatch
+    # superseded. See "The 24-hour queue limit" in docs/ci.md.
     concurrency:
       group: ${{ github.workflow }}-fuzz-${{ github.ref }}
       cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
@@ -328,25 +328,31 @@ jobs:
     # filing its own. A branch dispatch still runs the fuzz job and
     # still uploads its logs; it just does not speak.
     #
-    # `cancelled` is excluded because a manual dispatch superseding an
-    # in-flight nightly must not file spurious issues. That is now the
-    # only cancellation the lane produces: the fuzz job's
-    # cancel-in-progress is true only for a workflow_dispatch, so one
-    # nightly can no longer cancel another and take its report with it.
-    # It also rests on GitHub recording a job killed by
-    # `timeout-minutes` as `failure` rather than `cancelled` --
-    # the documented and generally observed behaviour,
-    # but not something this branch could confirm, because
-    # workflow_dispatch only offers a workflow that already exists on
-    # the default branch and so the experiment (a one-minute timeout,
-    # then read needs.fuzz.result) is not runnable until this lands.
-    # Worth running once it has: if a timeout does arrive as
-    # `cancelled`, the truncated-loop diagnosis the run-level branch
-    # exists for can never file, and this condition has to tell the two
-    # causes of cancellation apart rather than skipping both.
+    # `cancelled` is deliberately *not* excluded here, and telling the
+    # causes of a cancellation apart is tools/report-fuzz-run.sh's job
+    # rather than this expression's. Excluding it left the lane resting
+    # on an unsettled premise: GitHub documents a job held past the
+    # 24-hour queue limit as failed on one page and cancelled on
+    # another, and under the second reading a night starved of `l`
+    # runners filed nothing -- the very silence this lane exists to
+    # break, a day later instead of the same night. The walk now reads
+    # the run's age and reports a cancellation that waited out the
+    # limit while staying quiet about one that a manual dispatch
+    # superseded, which is the only cancellation this lane produces on
+    # purpose. That also covers a job killed by `timeout-minutes`
+    # arriving as `cancelled` rather than `failure`: documented and
+    # generally observed, never confirmed here, and no longer something
+    # the lane's voice depends on. See "The 24-hour queue limit" in
+    # docs/ci.md.
+    #
+    # One residue, which no expression here can fix: a run-level
+    # cancellation may take this job with it before it finishes, since
+    # `always()` schedules a job after a cancellation but does not
+    # exempt it from one. That makes the queue-limit report best-effort
+    # rather than certain -- still strictly better than declining to
+    # file at all, which is what skipping every `cancelled` did.
     if: >-
       always() && needs.fuzz.result != 'success'
-      && needs.fuzz.result != 'cancelled'
       && github.ref == 'refs/heads/develop'
     runs-on: [self-hosted, static]
     timeout-minutes: 10
@@ -382,4 +388,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           WORKFLOW_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          # The walk needs the fuzz job's result to tell a cancellation
+          # it should report from one it should not.
+          FUZZ_RESULT: ${{ needs.fuzz.result }}
         run: tools/report-fuzz-run.sh fuzz-logs
