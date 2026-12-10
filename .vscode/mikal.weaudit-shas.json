@@ -733,13 +733,49 @@
       "sha": "70308378d11d123fbed6f75df2e54e2e887382f8",
       "date": "2026-07-22"
     },
+    "shakenfist-spice-webrtc/Cargo.toml": {
+      "sha": "106b0654a692b13a0eadca0467286ea0f5dd524b",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-webrtc/README.md": {
       "sha": "19072e84e4fdec20fad7c35b04a26db76d5e35f0",
       "date": "2026-08-02"
     },
+    "shakenfist-spice-webrtc/src/bind_addrs.rs": {
+      "sha": "95efb18b4844d5a9a2ae47ad1c62eb49510761bf",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/bridge.rs": {
+      "sha": "ca14f816c4ca667652b55831205aeb3dc7a13a37",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/gathering.rs": {
+      "sha": "0b844b3d1595ad6b25cbdbb8f23591b3743bda47",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/lib.rs": {
+      "sha": "2d09d1b5bb43dce332c7440d186cefed43191e37",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/offer.rs": {
+      "sha": "79c7eb9929eb86268eec5b5b68b1be5787d0ff25",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/sticky.rs": {
+      "sha": "57949694b19b4a06c5f9fa04b129c5982c71e77e",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/test_client.rs": {
+      "sha": "291cd47539c62c0d0e6a4512d5d2abc5db77a194",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-webrtc/tests/lifecycle.rs": {
       "sha": "358f02d4af6b88acd5491765c494aefb31f750b6",
       "date": "2026-09-19"
+    },
+    "shakenfist-spice-webrtc/tests/loopback.rs": {
+      "sha": "6cc440c3fe9cb3e26b81e590c48ddb70566edd5b",
+      "date": "2026-12-11"
     },
     "tools/audit/audit-range.sh": {
       "sha": "7d2ec8fd099b53103c5734e2dc3c891b409e6226",
