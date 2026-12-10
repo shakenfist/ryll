@@ -85,6 +85,38 @@
       "sha": "1f53f681ae0be57f075ddf35696097b2771a9b0e",
       "date": "2026-11-08"
     },
+    ".pre-commit-config.yaml": {
+      "sha": "9064b0edcbd06bdc7aff5140ac6045ade47e47a1",
+      "date": "2026-12-11"
+    },
+    "AGENTS.md": {
+      "sha": "8e78821abb5a778a2a2d1185233602bd6cb7d69c",
+      "date": "2026-12-11"
+    },
+    "ARCHITECTURE.md": {
+      "sha": "71446bf3b0bd8aea5f19293834d60463e90b5e80",
+      "date": "2026-12-11"
+    },
+    "Cargo.toml": {
+      "sha": "213bebf11c998456e3e53b5db8aef0270a8ba06b",
+      "date": "2026-12-11"
+    },
+    "MERGE-TEMPLATE.md": {
+      "sha": "0140d2ec3450f2d92a459e06b03f17b20e97eabf",
+      "date": "2026-12-11"
+    },
+    "Makefile": {
+      "sha": "5956bcf2e4fde00532a98f00aacaf2af94e692f5",
+      "date": "2026-12-11"
+    },
+    "PLAN-TEMPLATE.md": {
+      "sha": "c0fc58b147072382bc18fe444c9a7b0ca5e56265",
+      "date": "2026-12-11"
+    },
+    "PUSH-AUDIT.md": {
+      "sha": "4170580840429fbd00337163bd2f241549b087e0",
+      "date": "2026-12-11"
+    },
     "README.md": {
       "sha": "0668ae25b892fde9a87eecbfe8a2695d012be742",
       "date": "2026-11-08"
@@ -93,13 +125,57 @@
       "sha": "6a462431712cca819d2b86ac012a8b3d9d10ae1a",
       "date": "2026-07-29"
     },
+    "SECURITY.md": {
+      "sha": "f5b7858877792de47955ff4e45c944199b05cb52",
+      "date": "2026-12-11"
+    },
+    "STYLEGUIDE.md": {
+      "sha": "e79fe76b2308041376cbf6e72f7bcaa1d151b960",
+      "date": "2026-12-11"
+    },
     "clippy.toml": {
       "sha": "aae995e6645b33813fb2570d0e0819a5be05c9e3",
       "date": "2026-11-23"
     },
+    "deny.toml": {
+      "sha": "563cccba794c97855b9f7c0ff475f40135e6149e",
+      "date": "2026-12-11"
+    },
+    "docs/channel-diagnostics-audit.md": {
+      "sha": "62657ff4e6c57a4811d6074399e9cc5a53659ec0",
+      "date": "2026-12-11"
+    },
+    "docs/ci.md": {
+      "sha": "cb9ca543d00835ec51f2187342cbe9533ab441bb",
+      "date": "2026-12-11"
+    },
+    "docs/configuration.md": {
+      "sha": "d860ab86a450dcf9529af2809997f780458e2202",
+      "date": "2026-12-11"
+    },
+    "docs/control-socket-protocol.md": {
+      "sha": "733d20124ee32feca9fc6308c1c4bd736465caf4",
+      "date": "2026-12-11"
+    },
+    "docs/design-decisions.md": {
+      "sha": "beac351d51d855f37ad6252a12351a9d85486884",
+      "date": "2026-12-11"
+    },
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
+    },
+    "docs/development.md": {
+      "sha": "c4d72dae2d5d82003e3690d1c958b7c2ca369d9e",
+      "date": "2026-12-11"
+    },
+    "docs/device-redirection.md": {
+      "sha": "4b9be93f69f5242e100bca2c41c20cfc7d5169ed",
+      "date": "2026-12-11"
+    },
+    "docs/diagnostics.md": {
+      "sha": "752e1e683cf125b555d451449e28781bc3996d9c",
+      "date": "2026-12-11"
     },
     "docs/extending.md": {
       "sha": "2849a4473e119cc48e987ae2f5a3133cdd3ecb27",
@@ -133,6 +209,14 @@
       "sha": "55decaa086a9c2127fa86e73198d00b71fe02862",
       "date": "2026-11-20"
     },
+    "docs/rdp-mode-internals.md": {
+      "sha": "061953b12c2b70502c598de19277e5631439ee93",
+      "date": "2026-12-11"
+    },
+    "docs/releasing.md": {
+      "sha": "2e1341f86bd7a1e2a3e3b4c309a81fd885d2bf29",
+      "date": "2026-12-11"
+    },
     "docs/rendering-pipeline.md": {
       "sha": "816f2518904484d08f74a5d9d8916db083c0accd",
       "date": "2026-12-09"
@@ -141,6 +225,18 @@
       "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
       "date": "2026-12-09"
     },
+    "docs/spice-protocol.md": {
+      "sha": "55ff2b54b5a9f600c89d98e12c83469dbc68a0a8",
+      "date": "2026-12-11"
+    },
+    "docs/troubleshooting.md": {
+      "sha": "7c8f0fcc9eaef44f929d898c0f39bd760204b440",
+      "date": "2026-12-11"
+    },
+    "docs/web-mode-internals.md": {
+      "sha": "14b67c2be0582eb43db304c4a14e4f3cb0bef5dd",
+      "date": "2026-12-11"
+    },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
       "date": "2026-09-17"
@@ -148,6 +244,10 @@
     "examples/ryll-web.service": {
       "sha": "ffeba1d4155450125fa098094f1167ed0cdbc9d2",
       "date": "2026-09-17"
+    },
+    "renovate.json": {
+      "sha": "7b28efecc2ff149044b41afa480331c15ef297f1",
+      "date": "2026-12-11"
     },
     "ryll/Cargo.toml": {
       "sha": "705219ba846b3e3837cc98441b6321d60595ebe1",
@@ -552,6 +652,10 @@
     "shakenfist-spice-rdp/src/auth.rs": {
       "sha": "08a9e10cbcd8f0ccac8f3f9ed69b2ccfd6728d79",
       "date": "2026-11-07"
+    },
+    "shakenfist-spice-rdp/src/clipboard.rs": {
+      "sha": "368349608663206283798c024300dea7db9028e0",
+      "date": "2026-12-11"
     },
     "shakenfist-spice-rdp/src/cursor.rs": {
       "sha": "591778595d265fb0a25c1369d495250f5a24709f",
