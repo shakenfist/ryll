@@ -600,10 +600,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/publish-crates.sh",
-      "author": "mikal"
-    },
-    {
       "path": "tools/rdp-measure.sh",
       "author": "mikal"
     },
@@ -677,10 +673,6 @@
     },
     {
       "path": ".devcontainer/Dockerfile",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/releasing.md",
       "author": "mikal"
     },
     {
@@ -913,10 +905,6 @@
     },
     {
       "path": "docs/extending.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/device-redirection.md",
       "author": "mikal"
     },
     {

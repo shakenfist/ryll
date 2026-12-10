@@ -101,10 +101,6 @@
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
     },
-    "docs/device-redirection.md": {
-      "sha": "906e6967a4c4d28a3be713968fbecd7038670d02",
-      "date": "2026-12-09"
-    },
     "docs/extending.md": {
       "sha": "2849a4473e119cc48e987ae2f5a3133cdd3ecb27",
       "date": "2026-12-09"
@@ -143,10 +139,6 @@
     },
     "docs/rdp-frontend.md": {
       "sha": "55decaa086a9c2127fa86e73198d00b71fe02862",
-      "date": "2026-11-20"
-    },
-    "docs/releasing.md": {
-      "sha": "06471f1a44d3558d41afe8bcd1965d2ce30174ad",
       "date": "2026-11-20"
     },
     "docs/rendering-pipeline.md": {
@@ -828,10 +820,6 @@
     "tools/proxmox-smoke.py": {
       "sha": "63a243a0d330982e367945942ef188ef58b4d4e3",
       "date": "2026-10-05"
-    },
-    "tools/publish-crates.sh": {
-      "sha": "dbaeed48732ee891733436798aa8cf6d1100cb66",
-      "date": "2026-11-08"
     },
     "tools/rdp-measure.sh": {
       "sha": "697ea111dcfe2c42cdb828a39bacf4c9bf79e32f",
