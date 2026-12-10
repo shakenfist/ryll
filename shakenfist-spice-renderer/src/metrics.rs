@@ -193,6 +193,25 @@ mod linux {
         None
     }
 
+    /// VmRSS and VmSize, in kB, from the body of
+    /// `/proc/<pid>/status` -- or None when either is missing or
+    /// does not parse.
+    ///
+    /// Pure, so the failing shapes are unit-testable; `sample` turns
+    /// a None from here into `RuntimeMetrics::unavailable`. These two
+    /// fields used to be `parse_proc_status_kb(..).unwrap_or(0)`,
+    /// which reported `rss_kb: 0` for a `/proc/self/status` that
+    /// could not be read or had been reshaped, and a reader of the
+    /// bug report could not tell that from a process using no memory.
+    /// Every other field in a Linux sample is all-or-nothing, and
+    /// these two now are too.
+    pub(super) fn memory_from_status(status: &str) -> Option<(u64, u64)> {
+        Some((
+            parse_proc_status_kb(status, "VmRSS:")?,
+            parse_proc_status_kb(status, "VmSize:")?,
+        ))
+    }
+
     /// Read a text file from /proc, returning None (with a warning)
     /// on error.
     fn read_proc(path: &str) -> Option<String> {
@@ -236,9 +255,9 @@ mod linux {
     /// Passed into `diff_snapshots` so that function performs no
     /// I/O and is unit-testable without a live /proc.
     pub(super) struct ProcReadings {
-        /// VmRSS in kB; 0 when /proc/self/status was unreadable.
+        /// VmRSS in kB.
         pub(super) rss_kb: u64,
-        /// VmSize in kB; 0 when /proc/self/status was unreadable.
+        /// VmSize in kB.
         pub(super) vm_size_kb: u64,
         /// Seconds since boot from /proc/uptime, or None when that
         /// read failed — process uptime is then reported as 0.
@@ -324,11 +343,34 @@ mod linux {
         };
 
         // Memory is a current value, not a delta, so it is read once
-        // at the end of the window.
-        let status_txt = read_proc("/proc/self/status").unwrap_or_default();
+        // at the end of the window. An unreadable or reshaped
+        // /proc/self/status fails the sample, like every other /proc
+        // read above: reporting it as zero would put "this process
+        // holds no memory" in a bug report, which is a claim rather
+        // than a gap.
+        let status_txt = match read_proc("/proc/self/status") {
+            Some(s) => s,
+            None => {
+                return RuntimeMetrics::unavailable("failed to read /proc/self/status");
+            }
+        };
+        let (rss_kb, vm_size_kb) = match memory_from_status(&status_txt) {
+            Some(pair) => pair,
+            None => {
+                return RuntimeMetrics::unavailable(
+                    "no readable VmRSS or VmSize in /proc/self/status",
+                );
+            }
+        };
+        // /proc/uptime is the one reading that still degrades rather
+        // than failing: without it `uptime_secs` is reported as 0,
+        // which `test_linux_diff_snapshots_basic` and its sibling
+        // assert deliberately. It is a different file from the three
+        // the sample is built out of, and a process uptime of zero
+        // reads as wrong where a resident size of zero reads as small.
         let readings = ProcReadings {
-            rss_kb: parse_proc_status_kb(&status_txt, "VmRSS:").unwrap_or(0),
-            vm_size_kb: parse_proc_status_kb(&status_txt, "VmSize:").unwrap_or(0),
+            rss_kb,
+            vm_size_kb,
             sys_uptime_secs: proc_uptime_secs(),
         };
 
@@ -954,6 +996,80 @@ mod tests {
         assert_eq!(stat.starttime, 5432);
     }
 
+    // The shapes the parser rejects. Both of its callers treat a None
+    // as "this snapshot cannot be taken", so a line it accepts
+    // wrongly would put invented tick counts in a bug report, and a
+    // line it rejects wrongly loses the sample. Neither was asserted:
+    // the two tests above are both well-formed, and the `)`-in-comm
+    // case they cover is the only malformed-ish input in the file.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_parse_proc_stat_rejects_malformed_lines() {
+        let fields_after_comm = concat!(
+            "1 2 3 4 5 6 7 8 9 10 ",
+            "111 222 0 0 0 0 1 0 999 ",
+            "0 0 0 0 0 0 0 0 0 0"
+        );
+
+        // No parenthesised comm at all, in either direction.
+        assert!(linux::parse_proc_stat("12345 ryll S 1 2 3").is_none());
+        assert!(
+            linux::parse_proc_stat(&format!("12345 (ryll S {fields_after_comm}")).is_none(),
+            "an unterminated comm must not parse",
+        );
+        assert!(
+            linux::parse_proc_stat(&format!("12345 ryll) S {fields_after_comm}")).is_none(),
+            "a comm with no opening paren must not parse",
+        );
+
+        // `)` before `(`, which `rfind` would otherwise read as a
+        // comm of negative length.
+        assert!(
+            linux::parse_proc_stat(&format!("12345 )ryll( S {fields_after_comm}")).is_none(),
+            "a close before the open must not parse",
+        );
+
+        // Truncated: 19 fields after the comm where 20 are needed.
+        // /proc never truncates a stat line, but a read that returns
+        // a short buffer looks exactly like this.
+        let truncated = concat!(
+            "12345 (ryll) S 1 2 3 4 5 6 7 8 9 10 ",
+            "111 222 0 0 0 0 1 0"
+        );
+        assert_eq!(truncated.split_whitespace().count(), 21);
+        assert!(
+            linux::parse_proc_stat(truncated).is_none(),
+            "19 fields after the comm must not parse",
+        );
+
+        // Non-numeric in each of the three fields that are read. A
+        // parse that fell back to 0 for any of them would report a
+        // process or thread as idle.
+        for (label, bad) in [
+            (
+                "utime",
+                "12345 (ryll) S 1 2 3 4 5 6 7 8 9 10 x 222 0 0 0 0 1 0 999 0",
+            ),
+            (
+                "stime",
+                "12345 (ryll) S 1 2 3 4 5 6 7 8 9 10 111 x 0 0 0 0 1 0 999 0",
+            ),
+            (
+                "starttime",
+                "12345 (ryll) S 1 2 3 4 5 6 7 8 9 10 111 222 0 0 0 0 1 0 x 0",
+            ),
+        ] {
+            assert!(
+                linux::parse_proc_stat(bad).is_none(),
+                "a non-numeric {label} must not parse",
+            );
+        }
+
+        // An empty line, which is what a read of a dead thread's stat
+        // file can return.
+        assert!(linux::parse_proc_stat("").is_none());
+    }
+
     // ── parse_proc_status_kb ───────────────────────────────
 
     #[cfg(target_os = "linux")]
@@ -971,6 +1087,59 @@ VmData:\t   65536 kB\n\
         assert_eq!(linux::parse_proc_status_kb(status, "VmPeak:"), Some(204800));
         // Missing key returns None.
         assert_eq!(linux::parse_proc_status_kb(status, "VmSwap:"), None);
+    }
+
+    // A value the parser cannot read is a None, not a zero. This had
+    // no test, and it is the one reading whose caller used to swallow
+    // the None.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_parse_proc_status_kb_rejects_malformed_values() {
+        assert_eq!(
+            linux::parse_proc_status_kb("VmRSS:\tnot a number kB\n", "VmRSS:"),
+            None
+        );
+        assert_eq!(linux::parse_proc_status_kb("VmRSS:\n", "VmRSS:"), None);
+        assert_eq!(linux::parse_proc_status_kb("VmRSS:\t\n", "VmRSS:"), None);
+        assert_eq!(linux::parse_proc_status_kb("", "VmRSS:"), None);
+        // A negative value does not parse into u64 either, rather
+        // than wrapping to something enormous.
+        assert_eq!(
+            linux::parse_proc_status_kb("VmRSS:\t-1 kB\n", "VmRSS:"),
+            None
+        );
+        // The key must start the line: VmRSS is a suffix of nothing
+        // in a real status file, but HugetlbPages is a prefix of
+        // nothing either and strip_prefix is what keeps that true.
+        assert_eq!(
+            linux::parse_proc_status_kb("NoVmRSS:\t4 kB\n", "VmRSS:"),
+            None
+        );
+    }
+
+    // The memory half of a sample is all-or-nothing, like every other
+    // part of it. Before this, `sample` took
+    // `parse_proc_status_kb(..).unwrap_or(0)` for both fields, so a
+    // `/proc/self/status` that could not be read or had been reshaped
+    // put `rss_kb: 0` and `vm_size_kb: 0` in the bug report, and a
+    // reader could not tell that from a process holding no memory.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn test_memory_from_status_needs_both_fields() {
+        let both = "VmSize:\t  196608 kB\nVmRSS:\t   98304 kB\n";
+        assert_eq!(linux::memory_from_status(both), Some((98304, 196608)));
+
+        // Either field missing fails the pair, in both directions.
+        assert_eq!(linux::memory_from_status("VmRSS:\t98304 kB\n"), None);
+        assert_eq!(linux::memory_from_status("VmSize:\t196608 kB\n"), None);
+
+        // A reshaped file: the keys are there and the values are not.
+        assert_eq!(linux::memory_from_status("VmSize:\t?\nVmRSS:\t?\n"), None,);
+
+        // An empty read, which is what `unwrap_or_default` used to
+        // turn an unreadable file into before handing it to the
+        // parser -- and which yielded (0, 0).
+        assert_eq!(linux::memory_from_status(""), None);
     }
 
     // ── diff_snapshots ─────────────────────────────────────
@@ -1163,16 +1332,30 @@ VmData:\t   65536 kB\n\
     }
 
     // ── RuntimeMetrics serialisation ───────────────────────
+    //
+    // These compare the whole parsed document against an expected
+    // value rather than looking for substrings in the serialised
+    // text, which is what they used to do. A substring assertion
+    // passes for a document that has gained a field, lost one it does
+    // not name, or renamed one in a way that leaves the fragment
+    // intact -- and `runtime-metrics.json`'s shape is the contract a
+    // reader of a bug report reads it by. An exact comparison also
+    // covers what the old `!json.contains("\"Linux\"")` line was
+    // reaching for, since an untagged enum that grew a tag would no
+    // longer be equal to the document below.
 
     #[test]
     fn test_unavailable_serialises() {
         let m = RuntimeMetrics::unavailable("no /proc on this platform");
-        let json = serde_json::to_string(&m).unwrap();
-        // Must contain platform and available=false and reason.
-        assert!(json.contains("\"available\":false"));
-        assert!(json.contains("\"reason\":\"no /proc on this platform\""));
-        // Must NOT contain a spurious enum tag field.
-        assert!(!json.contains("\"Unavailable\""));
+        let got: serde_json::Value = serde_json::to_value(&m).unwrap();
+        assert_eq!(
+            got,
+            serde_json::json!({
+                "platform": std::env::consts::OS,
+                "available": false,
+                "reason": "no /proc on this platform",
+            }),
+        );
     }
 
     #[test]
@@ -1192,14 +1375,23 @@ VmData:\t   65536 kB\n\
             }],
             platform: "linux".to_string(),
         };
-        let json = serde_json::to_string(&m).unwrap();
-        assert!(json.contains("\"sample_window_ms\":2000"));
-        assert!(json.contains("\"cpu_percent\":12.5"));
-        assert!(json.contains("\"rss_kb\":65536"));
-        assert!(json.contains("\"tid\":1234"));
-        assert!(json.contains("\"platform\":\"linux\""));
-        // Untagged: no enum variant name in the JSON.
-        assert!(!json.contains("\"Linux\""));
+        let got: serde_json::Value = serde_json::to_value(&m).unwrap();
+        assert_eq!(
+            got,
+            serde_json::json!({
+                "sample_window_ms": 2000,
+                "process": {
+                    "cpu_percent": 12.5,
+                    "rss_kb": 65536,
+                    "vm_size_kb": 131072,
+                    "uptime_secs": 47.2,
+                },
+                "threads": [
+                    { "tid": 1234, "name": "ryll", "cpu_percent": 5.0 },
+                ],
+                "platform": "linux",
+            }),
+        );
     }
 
     #[test]
@@ -1220,16 +1412,27 @@ VmData:\t   65536 kB\n\
             threads: Vec::new(),
             platform: "macos".to_string(),
         };
-        let json = serde_json::to_string(&m).unwrap();
-        assert!(json.contains("\"sample_window_ms\":2000"));
-        assert!(json.contains("\"cpu_percent\":18.75"));
-        assert!(json.contains("\"rss_kb\":98304"));
-        assert!(json.contains("\"vm_size_kb\":524288"));
-        assert!(json.contains("\"threads\":[]"));
-        assert!(json.contains("\"platform\":\"macos\""));
-        // Untagged: no enum variant name in the JSON.
-        assert!(!json.contains("\"MacOS\""));
-        assert!(!json.contains("\"Linux\""));
+        let got: serde_json::Value = serde_json::to_value(&m).unwrap();
+        assert_eq!(
+            got,
+            serde_json::json!({
+                "sample_window_ms": 2000,
+                "process": {
+                    "cpu_percent": 18.75,
+                    "rss_kb": 98304,
+                    "vm_size_kb": 524288,
+                    "uptime_secs": 31.4,
+                },
+                "threads": [],
+                "platform": "macos",
+            }),
+        );
+        // The empty array is serialised, not omitted: an exact
+        // comparison would also hold if `threads` were skipped and
+        // the expectation above dropped it, so say it separately.
+        assert!(serde_json::to_string(&m)
+            .unwrap()
+            .contains("\"threads\":[]"));
     }
 
     #[test]

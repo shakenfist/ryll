@@ -10,7 +10,7 @@
 # pull request description why the file should grow rather than split.
 # Comments here are not preserved when the tool rewrites this file.
 
-4400 ryll/src/bugreport.rs
+4474 ryll/src/bugreport.rs
 1795 ryll/src/capture.rs
 1703 ryll/src/config.rs
 1746 ryll/src/input_egui.rs
@@ -30,6 +30,7 @@
 2444 shakenfist-spice-renderer/src/channels/playback.rs
 2892 shakenfist-spice-renderer/src/channels/webdav.rs
 1946 shakenfist-spice-renderer/src/control/server.rs
+1685 shakenfist-spice-renderer/src/metrics.rs
 1911 shakenfist-spice-renderer/src/session.rs
 2681 shakenfist-spice-renderer/tests/control_socket.rs
 3324 shakenfist-spice-webrtc/src/bridge.rs

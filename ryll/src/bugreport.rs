@@ -2360,6 +2360,8 @@ impl BugReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shakenfist_spice_renderer::metrics::{ProcessMetrics, ThreadMetrics};
+
     use crate::testsupport::{
         entry_bytes, entry_names, entry_text, expected_entries, stub_metrics, temp_dir, TestSources,
     };
@@ -3604,15 +3606,87 @@ mod tests {
         // Verify the expected JSON shape.
         {
             let metrics_str = entry_text(&path, "runtime-metrics.json");
-            assert!(
-                metrics_str.contains("\"available\": false"),
-                "expected 'available: false' in metrics JSON"
-            );
-            assert!(
-                metrics_str.contains("\"reason\""),
-                "expected 'reason' field in metrics JSON"
-            );
+            let v: serde_json::Value = serde_json::from_str(&metrics_str).unwrap();
+            assert_eq!(v["available"], false);
+            assert_eq!(v["reason"], "stub metrics for testing");
         }
+    }
+
+    #[test]
+    fn test_bug_report_populated_runtime_metrics_in_zip() {
+        // The test above injects the `Unavailable` variant, which was
+        // the only payload any test put through the ZIP: nothing
+        // checked that a populated sample arrives with its process and
+        // per-thread fields intact. The two differ in more than their
+        // contents -- `RuntimeMetrics` is `#[serde(untagged)]`, so a
+        // variant that stopped flattening would still serialise, just
+        // into a document with a variant name wrapped round it.
+        let src = TestSources::new();
+
+        let metrics = RuntimeMetrics::Linux {
+            sample_window_ms: 2000,
+            process: ProcessMetrics {
+                cpu_percent: 12.5,
+                rss_kb: 65536,
+                vm_size_kb: 131072,
+                uptime_secs: 47.25,
+            },
+            threads: vec![
+                ThreadMetrics {
+                    tid: 1234,
+                    name: "ryll".to_string(),
+                    cpu_percent: 7.5,
+                },
+                ThreadMetrics {
+                    tid: 1235,
+                    name: "display-0".to_string(),
+                    cpu_percent: 5.0,
+                },
+            ],
+            platform: "linux".to_string(),
+        };
+        let report = BugReport::assemble(
+            BugReportType::Connection,
+            "populated runtime metrics test".to_string(),
+            None,
+            "10.0.0.1:5900",
+            &src.traffic,
+            &src.snapshots,
+            &src.app_snapshot,
+            &src.notifications,
+            None,
+            metrics,
+            None,
+            None,
+        )
+        .unwrap();
+
+        let tmp = temp_dir();
+        let path = report.write_zip(tmp.path()).unwrap();
+
+        let metrics_str = entry_text(&path, "runtime-metrics.json");
+        let v: serde_json::Value = serde_json::from_str(&metrics_str).unwrap();
+        assert_eq!(
+            v,
+            json!({
+                "sample_window_ms": 2000,
+                "process": {
+                    "cpu_percent": 12.5,
+                    "rss_kb": 65536,
+                    "vm_size_kb": 131072,
+                    "uptime_secs": 47.25,
+                },
+                "threads": [
+                    { "tid": 1234, "name": "ryll", "cpu_percent": 7.5 },
+                    { "tid": 1235, "name": "display-0", "cpu_percent": 5.0 },
+                ],
+                "platform": "linux",
+            }),
+            "the populated payload reached the ZIP reshaped: {metrics_str}",
+        );
+        // And it is not the Unavailable shape wearing a populated
+        // document's clothes.
+        assert!(v.get("available").is_none());
     }
 
     #[test]
