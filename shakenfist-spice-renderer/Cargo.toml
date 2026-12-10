@@ -91,7 +91,7 @@ lz4_flex = "0.14"
 # Extracted SPICE codecs. Path+version dual-spec: cargo uses the
 # path when building locally and the published crate when resolving
 # from crates.io. Versions are kept in lockstep via
-# cargo-release; see tools/cut-release.sh. Only the pure-Rust
+# cargo-release; see tools/propose-release.sh. Only the pure-Rust
 # decoders the display channel always needs are named here; the C
 # builds (H.264 encode and decode, mozjpeg) come in through this
 # crate's `encoder`, `h264-decode` and `mozjpeg` features.

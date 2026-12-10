@@ -133,7 +133,7 @@ lz4_flex = "0.14"
 # Extracted SPICE codecs. Path+version dual-spec: cargo uses the
 # path when building locally and the published crate when resolving
 # from crates.io. Versions are kept in lockstep with ryll via
-# cargo-release; see tools/cut-release.sh.
+# cargo-release; see tools/propose-release.sh.
 shakenfist-spice-compression = { path = "../shakenfist-spice-compression", version = "0.4.0" }
 shakenfist-spice-protocol = { path = "../shakenfist-spice-protocol", version = "0.4.0" }
 # The renderer's features are named explicitly rather than taken from
