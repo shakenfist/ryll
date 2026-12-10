@@ -101,16 +101,8 @@
       "sha": "9fbe81d852d711ce8db5b538b4d072571fb4f8a5",
       "date": "2026-12-09"
     },
-    "docs/configuration.md": {
-      "sha": "c1caa5fc22c27ecee1c059eedfd09633c59ab857",
-      "date": "2026-12-09"
-    },
     "docs/control-socket-protocol.md": {
       "sha": "bda778ff3b2485d20c8a34e9caacf57d67c4cc52",
-      "date": "2026-12-09"
-    },
-    "docs/design-decisions.md": {
-      "sha": "8faa2be1d9e2713dfcd969c6311cff7d905563b4",
       "date": "2026-12-09"
     },
     "docs/development-macos.md": {
@@ -119,10 +111,6 @@
     },
     "docs/device-redirection.md": {
       "sha": "906e6967a4c4d28a3be713968fbecd7038670d02",
-      "date": "2026-12-09"
-    },
-    "docs/diagnostics.md": {
-      "sha": "7cf61c427a19087ece004ce7bcac436d2bb2612d",
       "date": "2026-12-09"
     },
     "docs/extending.md": {
@@ -183,10 +171,6 @@
     },
     "docs/spice-protocol.md": {
       "sha": "5d235040af85aa197bd155ce00960f8fd393b14b",
-      "date": "2026-12-09"
-    },
-    "docs/troubleshooting.md": {
-      "sha": "005318c0e0f1996f827811bd399420648456a78b",
       "date": "2026-12-09"
     },
     "docs/web-frontend.md": {
@@ -864,10 +848,6 @@
     "tools/make-cloud-seed.sh": {
       "sha": "00f50deddb05a9189609a78a69e948aa8efb2d7f",
       "date": "2026-08-18"
-    },
-    "tools/measure-idle-cpu.sh": {
-      "sha": "418f251cc97af7925e22563d4ec441aa7cad6c49",
-      "date": "2026-10-16"
     },
     "tools/package-check-verify.sh": {
       "sha": "9babf75f500e8b456c40531716b4e0d0bacef690",

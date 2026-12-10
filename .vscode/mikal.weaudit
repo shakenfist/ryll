@@ -344,10 +344,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/measure-idle-cpu.sh",
-      "author": "mikal"
-    },
-    {
       "path": "tools/package-check-verify.sh",
       "author": "mikal"
     },
@@ -948,10 +944,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/troubleshooting.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/spice-protocol.md",
       "author": "mikal"
     },
@@ -961,10 +953,6 @@
     },
     {
       "path": "docs/control-socket-protocol.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/configuration.md",
       "author": "mikal"
     },
     {
@@ -980,15 +968,7 @@
       "author": "mikal"
     },
     {
-      "path": "docs/design-decisions.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/rendering-pipeline.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/diagnostics.md",
       "author": "mikal"
     },
     {
