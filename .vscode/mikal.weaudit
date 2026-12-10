@@ -304,10 +304,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/mermaid-lint.sh",
-      "author": "mikal"
-    },
-    {
       "path": ".github/workflows/export-repo-config.yml",
       "author": "mikal"
     },
@@ -664,10 +660,6 @@
       "author": "mikal"
     },
     {
-      "path": "PLAN-TEMPLATE.md",
-      "author": "mikal"
-    },
-    {
       "path": "README.md",
       "author": "mikal"
     },
@@ -972,10 +964,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/development.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/configuration.md",
       "author": "mikal"
     },
@@ -989,10 +977,6 @@
     },
     {
       "path": "docs/index.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/ci.md",
       "author": "mikal"
     },
     {

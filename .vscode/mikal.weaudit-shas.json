@@ -85,10 +85,6 @@
       "sha": "1f53f681ae0be57f075ddf35696097b2771a9b0e",
       "date": "2026-11-08"
     },
-    "PLAN-TEMPLATE.md": {
-      "sha": "5f63d3a6e67eafc022395259b69fb2024b71bf7d",
-      "date": "2026-11-08"
-    },
     "README.md": {
       "sha": "0668ae25b892fde9a87eecbfe8a2695d012be742",
       "date": "2026-11-08"
@@ -103,10 +99,6 @@
     },
     "docs/channel-diagnostics-audit.md": {
       "sha": "9fbe81d852d711ce8db5b538b4d072571fb4f8a5",
-      "date": "2026-12-09"
-    },
-    "docs/ci.md": {
-      "sha": "1eb9f8d9e395d0770d14e17b0d1c1dd389a1c6ba",
       "date": "2026-12-09"
     },
     "docs/configuration.md": {
@@ -124,10 +116,6 @@
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
-    },
-    "docs/development.md": {
-      "sha": "fbe11a9d086b2bb5ad38e91236e6345cb58e4a7a",
-      "date": "2026-12-09"
     },
     "docs/device-redirection.md": {
       "sha": "906e6967a4c4d28a3be713968fbecd7038670d02",
@@ -880,10 +868,6 @@
     "tools/measure-idle-cpu.sh": {
       "sha": "418f251cc97af7925e22563d4ec441aa7cad6c49",
       "date": "2026-10-16"
-    },
-    "tools/mermaid-lint.sh": {
-      "sha": "22f14bf915f76875950bb5589212b55ab0a91db1",
-      "date": "2026-10-05"
     },
     "tools/package-check-verify.sh": {
       "sha": "9babf75f500e8b456c40531716b4e0d0bacef690",
