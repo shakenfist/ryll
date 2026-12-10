@@ -1122,6 +1122,78 @@
     {
       "path": "shakenfist-spice-webrtc",
       "author": "mikal"
+    },
+    {
+      "path": "tools/check-offline-mount.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-check-runner-labels.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/check-runner-labels.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-wave0-scan.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/check-slim-renderer.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/check-fork-guards.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-report-fuzz-run.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/web-soak.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/check-ci-gates.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-check-ci-gates.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/report-fuzz-run.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-check-fork-guards.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-publish-crates.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/fuzz-targets.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/wave0-scan.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-crates-standalone.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/publish-crates.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/measure-idle-cpu.sh",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

@@ -821,13 +821,37 @@
       "sha": "53cce584e2735cacde250443a60ad3d66fdd93d8",
       "date": "2026-11-23"
     },
+    "tools/check-ci-gates.py": {
+      "sha": "34cbd52c76a0f021a4ecb65069e0dc20d5475c1c",
+      "date": "2026-12-11"
+    },
+    "tools/check-fork-guards.py": {
+      "sha": "1af381254dffa1628b2f0f040212e5d3b74ad81e",
+      "date": "2026-12-11"
+    },
+    "tools/check-offline-mount.sh": {
+      "sha": "10a884b8663cb9375d9cc7346c46a9d024c69a49",
+      "date": "2026-12-11"
+    },
     "tools/check-parity-matrix.py": {
       "sha": "7891e8c9d403ab30df6519b57c53dc6e45269b43",
       "date": "2026-11-08"
     },
+    "tools/check-runner-labels.py": {
+      "sha": "3816b6ac87340689ba9b2ebba943cbd2f410891b",
+      "date": "2026-12-11"
+    },
+    "tools/check-slim-renderer.sh": {
+      "sha": "19e6f0986558863778ddc84b59c08b3ba23bedf5",
+      "date": "2026-12-11"
+    },
     "tools/ci-prune-reviews.sh": {
       "sha": "3c00a9489c0b571bfdd0d1f1170344cfc33b44ff",
       "date": "2026-11-03"
+    },
+    "tools/fuzz-targets.sh": {
+      "sha": "6dc58803c8b7b58ef692b4ad72ac89a6a18ac7fc",
+      "date": "2026-12-11"
     },
     "tools/gen-swatches-jpeg/Cargo.toml": {
       "sha": "95fa743e1acfca35eab4e422ab2ea79e7ea8519d",
@@ -873,6 +897,10 @@
       "sha": "00f50deddb05a9189609a78a69e948aa8efb2d7f",
       "date": "2026-08-18"
     },
+    "tools/measure-idle-cpu.sh": {
+      "sha": "3f105227a3821dd4d725a4b7dca3492f32f46070",
+      "date": "2026-12-11"
+    },
     "tools/package-check-verify.sh": {
       "sha": "9babf75f500e8b456c40531716b4e0d0bacef690",
       "date": "2026-10-16"
@@ -884,6 +912,10 @@
     "tools/propose-release.sh": {
       "sha": "9be794dacc8a75fcea835b3eb6f9e8b532e6f79b",
       "date": "2026-11-08"
+    },
+    "tools/publish-crates.sh": {
+      "sha": "20ef3ae3fc4fb905fcde64be0e9c8d6b8a72acd8",
+      "date": "2026-12-11"
     },
     "tools/rdp-measure.sh": {
       "sha": "697ea111dcfe2c42cdb828a39bacf4c9bf79e32f",
@@ -904,6 +936,10 @@
     "tools/report-fuzz-failure.sh": {
       "sha": "3d150ad6d5fffff3521927d219e644b0d445550d",
       "date": "2026-11-08"
+    },
+    "tools/report-fuzz-run.sh": {
+      "sha": "9da30eff8c336adbb37435062464b57c8c7578a5",
+      "date": "2026-12-11"
     },
     "tools/review-tracking.sh": {
       "sha": "fcadd30b9cea7aec8c747c7f43ef1864bc01bbef",
@@ -929,6 +965,22 @@
       "sha": "16a49ce3cf6bfa3420093406c981401eaab19c90",
       "date": "2026-11-08"
     },
+    "tools/test-check-ci-gates.py": {
+      "sha": "beeca2204fc53ee6440d1287380f3bc8a343582c",
+      "date": "2026-12-11"
+    },
+    "tools/test-check-fork-guards.sh": {
+      "sha": "3320fe76cb6be785b1aba59e22a2704f16a4a169",
+      "date": "2026-12-11"
+    },
+    "tools/test-check-runner-labels.py": {
+      "sha": "f7cd555ad12b0987cfa28918f765aceffd7576cf",
+      "date": "2026-12-11"
+    },
+    "tools/test-crates-standalone.sh": {
+      "sha": "c536fcd1d02fb09f3e459cc1326f36a495e031c9",
+      "date": "2026-12-11"
+    },
     "tools/test-fuzz-targets.sh": {
       "sha": "f78dea5e65a3012838a13930a5f781bfb4b8cf68",
       "date": "2026-09-23"
@@ -936,6 +988,10 @@
     "tools/test-k1-idle.sh": {
       "sha": "f95880c02af176f074d563b4db7cf48aea3c5ad4",
       "date": "2026-07-26"
+    },
+    "tools/test-publish-crates.sh": {
+      "sha": "dda29bb76b53042fa0e0bd8a6a5491e728548653",
+      "date": "2026-12-11"
     },
     "tools/test-rdp-smoke.py": {
       "sha": "6e1373befc811e7f3c4e965bcbe58d2f56ffa5ff",
@@ -945,17 +1001,33 @@
       "sha": "ba73b4de0f35e2c98b37fc9c2e7e7fcf23c3b60f",
       "date": "2026-09-23"
     },
+    "tools/test-report-fuzz-run.sh": {
+      "sha": "e94fd11597586db74d168b19e94fb2e36bd0cec5",
+      "date": "2026-12-11"
+    },
     "tools/test-usb-disk.sh": {
       "sha": "6291194d54fb64259540757263974c4afc7c89e0",
       "date": "2026-07-26"
+    },
+    "tools/test-wave0-scan.sh": {
+      "sha": "a44059c87b7b9e0c54895596daba3c4b3a37f2b2",
+      "date": "2026-12-11"
     },
     "tools/test_click.py": {
       "sha": "d7d0c9274bc1b9bc0d90a35c574bcd6960f904f0",
       "date": "2026-07-26"
     },
+    "tools/wave0-scan.sh": {
+      "sha": "7dbe94f9258f216ec95e846397c868879937285f",
+      "date": "2026-12-11"
+    },
     "tools/web-smoke.sh": {
       "sha": "2c7ed8d71edd16d30c2311c7e275fab8f4763232",
       "date": "2026-11-08"
+    },
+    "tools/web-soak.sh": {
+      "sha": "9f971d97736769292810a35b82355338fdfb573d",
+      "date": "2026-12-11"
     }
   }
 }
