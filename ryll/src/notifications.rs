@@ -727,51 +727,54 @@ mod tests {
     fn gap_observer_pushes_warn_entry() {
         let store: SharedNotifications = Arc::new(Mutex::new(NotificationStore::new()));
         register_gap_notification_observer(store.clone());
-        warn_once!("phase3_test:k1", "msg");
+        warn_once!("gap_observer_test:k1", "msg");
         let guard = store.lock().unwrap();
         let found = guard.iter_newest_first().any(|e| {
-            e.message == "phase3_test:k1"
+            e.message == "gap_observer_test:k1"
                 && e.severity == NotifySeverity::Warn
                 && e.source == NotificationSource::Gap
         });
         assert!(
             found,
-            "expected a Warn/Gap entry with message 'phase3_test:k1'"
+            "expected a Warn/Gap entry with message 'gap_observer_test:k1'"
         );
     }
 
     #[test]
     fn gap_observer_replay_pushes_existing_keys() {
-        warn_once!("phase3_test:k_replay", "pre-registration key");
+        warn_once!("gap_observer_test:k_replay", "pre-registration key");
         let store: SharedNotifications = Arc::new(Mutex::new(NotificationStore::new()));
         register_gap_notification_observer(store.clone());
         let guard = store.lock().unwrap();
         let found = guard
             .iter_newest_first()
-            .any(|e| e.message == "phase3_test:k_replay");
-        assert!(found, "expected replay to push 'phase3_test:k_replay'");
+            .any(|e| e.message == "gap_observer_test:k_replay");
+        assert!(
+            found,
+            "expected replay to push 'gap_observer_test:k_replay'"
+        );
     }
 
     #[test]
     fn gap_observer_distinct_keys_produce_distinct_entries() {
         let store: SharedNotifications = Arc::new(Mutex::new(NotificationStore::new()));
         register_gap_notification_observer(store.clone());
-        warn_once!("phase3_test:distinct_a", "msg a");
-        warn_once!("phase3_test:distinct_b", "msg b");
+        warn_once!("gap_observer_test:distinct_a", "msg a");
+        warn_once!("gap_observer_test:distinct_b", "msg b");
         let guard = store.lock().unwrap();
         let has_a = guard
             .iter_newest_first()
-            .any(|e| e.message == "phase3_test:distinct_a");
+            .any(|e| e.message == "gap_observer_test:distinct_a");
         let has_b = guard
             .iter_newest_first()
-            .any(|e| e.message == "phase3_test:distinct_b");
+            .any(|e| e.message == "gap_observer_test:distinct_b");
         assert!(
             has_a,
-            "expected entry with message 'phase3_test:distinct_a'"
+            "expected entry with message 'gap_observer_test:distinct_a'"
         );
         assert!(
             has_b,
-            "expected entry with message 'phase3_test:distinct_b'"
+            "expected entry with message 'gap_observer_test:distinct_b'"
         );
     }
 

@@ -482,6 +482,17 @@ the threshold. `--update` only ever moves the baseline downwards.
 `--init` rewrites the baseline from the current tree and is for
 adoption only.
 
+The same walk also measures comment blocks -- runs of full-line
+comments with no code between them -- against
+`tools/comment-block-baseline`, as the enforcement half of the
+`comment-proportion` rule the pre-push audit applies. ryll has not
+adopted that pass. The baseline file does not exist, so the
+script prints a note saying how many blocks over 15 lines it found and
+passes; nothing fails on a long comment here. Adopting it would make
+lengthening any of those blocks a hand edit to a baseline, which is a
+decision for a pull request of its own rather than a side effect of
+re-copying the script.
+
 The script is vendored byte-for-byte from shakenfist/development's
 `templates/source-size-ratchet/`, so one review of the template covers
 every copy in the fleet. Change it there and re-copy it; never edit it
