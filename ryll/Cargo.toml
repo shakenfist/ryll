@@ -218,7 +218,8 @@ axum-server = { version = "0.9", features = ["tls-rustls-no-provider"] }
 # the --web axum-server listener. aws-lc-rs rather than ring:
 # rustls 0.23.48 deprecated `ring::default_provider()` because ring
 # has no post-quantum key exchange, and aws-lc-rs offers
-# X25519MLKEM768 first. It adds no C build to ryll, which already
+# X25519MLKEM768 first -- through rustls's default
+# `prefer-post-quantum` feature, so keep the defaults on. It adds no C build to ryll, which already
 # links aws-lc-sys through reqwest and the webrtc stack
 # (`cargo tree -p ryll -i aws-lc-sys`). The library crates take no
 # provider feature, so the choice stays ryll's; see

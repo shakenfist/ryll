@@ -514,7 +514,9 @@ produced.
     enable no rustls provider feature and never construct a provider
     outside their tests: TLS reads the process-wide default
     (`CryptoProvider::get_default`) and fails with a message naming
-    the remedy if there is none. A provider feature in a library
+    the remedy if there is none, which each crate's
+    `tests/no_crypto_provider.rs` checks in a process where nothing
+    installed one. A provider feature in a library
     decides which crypto library every consumer builds, and these
     crates sit under every consumer of the renderer, including
     server-role ones that want display decode and nothing else. The
@@ -528,7 +530,9 @@ produced.
     in `main()`. It used to install ring's, matching what the libraries
     then enabled, until rustls 0.23.48 deprecated
     `ring::default_provider()` because ring has no post-quantum key
-    exchange; aws-lc-rs offers `X25519MLKEM768` first. That costs ryll
+    exchange; aws-lc-rs offers `X25519MLKEM768` first, through
+    rustls's default `prefer-post-quantum` feature, so ryll keeps
+    rustls's default features on. That costs ryll
     nothing in build terms, because reqwest and the webrtc stack
     already link aws-lc-sys into it. An embedder of the library crates
     must now enable a rustls provider feature itself rather than

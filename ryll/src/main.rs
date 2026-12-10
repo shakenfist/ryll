@@ -121,18 +121,10 @@ fn main() -> Result<()> {
     })
     .expect("failed to set Ctrl+C handler");
 
-    // Idempotent rustls CryptoProvider install. rustls 0.23 panics at the
-    // no-arg `ClientConfig::builder()` call site
-    // (shakenfist-spice-protocol/src/client.rs) when feature unification
-    // across the workspace enables both `ring` and `aws-lc-rs` and no
-    // process-level default has been installed. The Linux devcontainer's
-    // resolver lands on a single provider and silently auto-detects;
-    // macOS resolves with both enabled and panics. Installing a default
-    // explicitly at startup covers every entry path.
-    // `shakenfist-spice-webrtc` no longer has a rustls dependency of its
-    // own (see docs/web-mode-internals.md), so this call is
-    // now the only thing installing a provider for the SPICE TLS and
-    // axum-server paths.
+    // The library crates enable no rustls provider feature and read the
+    // process-wide default, so this is where the binary chooses
+    // aws-lc-rs for the SPICE TLS and axum-server paths; see design
+    // decision 29 in docs/design-decisions.md. Idempotent.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     // Optional tokio-console initialisation for the K1 hang
@@ -658,11 +650,8 @@ fn run_web(
 
     let capture_for_renderer = capture.clone();
     let result = runtime.block_on(async move {
-        // Idempotent rustls CryptoProvider install, matching the one in
-        // `main()` above. `shakenfist-spice-webrtc` has no rustls dependency
-        // of its own (see docs/web-mode-internals.md), so this
-        // call is what installs a provider for the SPICE TLS and axum-server
-        // paths in the `--web` entry point.
+        // The same install as in `main()`, which this entry point does
+        // not pass through.
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
         // Build the host-side scaffolding the renderer expects.

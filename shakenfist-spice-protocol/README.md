@@ -44,6 +44,14 @@ decoding display updates, playing audio, or rendering cursors
 is the caller's job. This crate gives you the bytes on and
 off the wire, plus the connection plumbing, and stops there.
 
+## TLS crypto provider
+
+The crate enables no rustls crypto provider feature, so it adds no
+crypto library to your build. Install one process-wide before the
+first TLS connection, for example
+`rustls::crypto::aws_lc_rs::default_provider().install_default()`;
+without one, `SpiceClient::new` with a `tls_port` returns an error saying so.
+
 ## Source
 
 Extracted from the

@@ -25,6 +25,14 @@ a deliberate upgrade. The crate builds on
 [shakenfist-spice-renderer](https://github.com/shakenfist/ryll)
 for the session's surfaces and input.
 
+## TLS crypto provider
+
+The crate enables no rustls crypto provider feature, so it adds no
+crypto library to your build. Install one process-wide before the
+first TLS connection, for example
+`rustls::crypto::aws_lc_rs::default_provider().install_default()`;
+without one, `TlsIdentity::acceptor` returns an error saying so.
+
 ## Source
 
 Developed as part of the
