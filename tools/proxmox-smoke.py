@@ -186,8 +186,13 @@ MISSING_PIN_RE = re.compile(
     + r'refusing to tunnel through HTTP proxy \S+ without a host_subject: '
     + re.escape("a tunnelled connection must pin the server's certificate subject"))
 
-# Errors that mean the connection got further than the check intends.
-LATE_ERRORS = ('invalid peer certificate', 'Link error', 'Authentication failed')
+# Errors that mean the connection got further than the check intends: rustls'
+# certificate refusal (as TLS_FAILURE_RE), the prefix both LinkRefusal
+# messages share, and perform_auth's refusal (both in
+# shakenfist-spice-protocol/src/link.rs). tools/test-proxmox-smoke.sh fails
+# if an in-tree one no longer appears in the source, because this is an
+# absence check and a stale entry passes silently.
+LATE_ERRORS = ('invalid peer certificate', 'the server refused the link', 'Authentication failed')
 
 ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 

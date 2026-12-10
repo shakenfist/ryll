@@ -904,9 +904,13 @@ mod tests {
             ),
             "expected a mismatch naming the pinned subject, got {rejection}"
         );
-        let shown = err.to_string();
-        assert!(shown.contains("host_subject"), "unhelpful error {shown:?}");
-        assert!(shown.contains("CN=hv1"), "unhelpful error {shown:?}");
+        // Whole, because docs/troubleshooting.md quotes it as the
+        // symptom: it rests on rustls printing `Other` with `{:?}`.
+        assert_eq!(
+            err.to_string(),
+            "invalid peer certificate: Other(OtherError(pinned host_subject: certificate subject \
+             does not match expected \"CN=hv1\": attribute 0 (CN) value \"other\" does not match))"
+        );
     }
 
     /// The pinned-subject rejection inside a rustls error, if that is

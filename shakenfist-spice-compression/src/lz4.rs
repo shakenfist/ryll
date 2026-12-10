@@ -269,12 +269,10 @@ mod tests {
         out.extend_from_slice(compressed);
     }
 
-    /// LZ4 reports no image id, so it passes the placeholder the
-    /// crate documentation promises, and a consumer must take a
-    /// non-GLZ image's id from elsewhere. Asserted rather than
-    /// assumed: a decoder that started inventing an id here would
-    /// make the SPICE display channel's `FromCache` lookups miss
-    /// (#697).
+    /// LZ4 has no GLZ metadata, so it returns the zero placeholders
+    /// the crate documentation promises for a non-GLZ decoder, and
+    /// which a consumer must not read: the id comes from the image
+    /// descriptor instead (#697).
     #[test]
     fn lz4_reports_no_glz_metadata() {
         let body = lz4_body(true, bitmap_fmt::BIT32, &[&[1, 2, 3, 4]]);

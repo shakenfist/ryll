@@ -282,7 +282,7 @@ pub mod capabilities {
     /// which is what kerbside warns about, since it offers the
     /// capability to its own clients and needs a backend that honours
     /// it. A server-role consumer (andris) had to write the bit down
-    /// itself for want of a name here (#503).
+    /// itself for want of a name here (shakenfist/ryll#503).
     ///
     /// Ryll is a client and sends only `KEY_DOWN`/`KEY_UP`, so it
     /// neither needs the capability from a server nor means anything

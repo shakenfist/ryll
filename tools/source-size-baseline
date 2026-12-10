@@ -19,7 +19,7 @@
 2319 shakenfist-spice-compression/src/jpeg.rs
 1929 shakenfist-spice-compression/src/quic.rs
 2056 shakenfist-spice-protocol/src/client.rs
-2140 shakenfist-spice-protocol/src/link.rs
+2150 shakenfist-spice-protocol/src/link.rs
 3153 shakenfist-spice-protocol/src/messages/display.rs
 2011 shakenfist-spice-rdp/src/display.rs
 1661 shakenfist-spice-rdp/tests/loopback.rs

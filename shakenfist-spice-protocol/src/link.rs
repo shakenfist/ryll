@@ -318,13 +318,16 @@ impl SpiceLinkMess {
 /// proxy answers `NeedSecured` -- "this port is plaintext, come back
 /// over TLS" -- by retrying the backend leg with TLS, and must not
 /// retry any other refusal; matching substrings of a message for
-/// that breaks silently when the message is reworded (#671).
+/// that breaks silently when the message is reworded
+/// (shakenfist/ryll#671).
 ///
 /// `NeedSecured` is its own variant for that reason; every other code
 /// is [`LinkRefusal::Other`]. Build one with
 /// [`LinkRefusal::from_reply_error`] rather than by hand, so the
-/// split between the two is made in one place.
+/// split between the two is made in one place. Another code may yet
+/// get a variant of its own, so a `match` needs a wildcard arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
 pub enum LinkRefusal {
     /// `SpiceError::NeedSecured`: the server will only link over TLS.
     ///
@@ -337,7 +340,8 @@ pub enum LinkRefusal {
     )]
     NeedSecured,
 
-    /// Any other non-`Ok` code in the reply.
+    /// Any other non-`Ok` code in the reply. A code this crate does
+    /// not know arrives as `SpiceError::Error`, the same as code 1.
     #[error("the server refused the link: {0:?}")]
     Other(SpiceError),
 }
@@ -838,7 +842,8 @@ where
 /// own parsers accept. Both are refused here, before anything is written.
 ///
 /// Returns the server's [`SpiceLinkReply`] as parsed, without judging it:
-/// the caller inspects `reply.error`, and on success should call
+/// the caller inspects `reply.error`, normally via
+/// [`LinkRefusal::from_reply_error`], and on success should call
 /// [`SpiceLinkReply::check_client_requirements`] before [`perform_auth`].
 ///
 /// # Errors
@@ -1642,7 +1647,7 @@ mod tests {
     /// `reply.error == SpiceError::NeedSecured` (it does not early-return an
     /// `Err`): the error redirect is a well-formed link reply with a zeroed
     /// key and no capabilities, which `SpiceLinkReply::parse` accepts, so the
-    /// caller inspects `reply.error` to see the verdict.
+    /// caller inspects `reply.error`, through `LinkRefusal::from_reply_error`.
     #[tokio::test]
     async fn need_secured_redirect_surfaces_to_client() {
         let (mut client_end, mut server_end) = tokio::io::duplex(8192);
@@ -2062,9 +2067,13 @@ mod tests {
 
     /// `Ok` is not a refusal; `NeedSecured` is its own variant; every
     /// other code lands in `Other` carrying the code it came from.
+    /// Every message keeps the prefix `tools/proxmox-smoke.py`'s
+    /// `LATE_ERRORS` absence check looks for, where a reworded prefix
+    /// would pass silently.
     #[test]
     fn link_refusal_classifies_every_reply_error() {
         let phrase = "requires a secured (tls) connection";
+        let prefix = "the server refused the link";
         assert_eq!(LinkRefusal::from_reply_error(SpiceError::Ok), None);
         assert_eq!(
             LinkRefusal::from_reply_error(SpiceError::NeedSecured),
@@ -2087,6 +2096,7 @@ mod tests {
             );
             let msg = LinkRefusal::Other(other).to_string().to_lowercase();
             assert!(!msg.contains(phrase), "{msg:?} reads as NeedSecured");
+            assert!(msg.starts_with(prefix), "{msg:?} lost its prefix");
         }
         // Until kerbside adopts this type it reads the message, with
         // `msg.contains("requires tls") || msg.contains("secured")` over
@@ -2100,6 +2110,7 @@ mod tests {
             "kerbside's is_need_secured would not match {msg:?}"
         );
         assert!(msg.contains(phrase), "{msg:?} lost the distinctive phrase");
+        assert!(msg.starts_with(prefix), "{msg:?} lost its prefix");
         // The code name alone carries that match; naming it is worth
         // keeping for its own sake.
         assert!(

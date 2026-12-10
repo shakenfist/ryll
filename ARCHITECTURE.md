@@ -114,13 +114,13 @@ against one `Cargo.lock`. See
 [Releasing](docs/releasing.md) for how they are published anyway.
 
 The four image codecs share `shakenfist-spice-compression` rather
-than taking a crate each, because `DecompressedImage` is the common
-return type of three of them: splitting them would push it into a
-fifth types crate, duplicate it, or hoist it into the protocol
-crate. (`quic_decode` and the JPEG decoders return their pixels
-instead, because that struct carries GLZ's dictionary metadata --
-the crate's own documentation says why that difference is
-permanent.)
+than taking a crate each, because GLZ, LZ and LZ4 all return
+`DecompressedImage`: splitting them would push it into a fifth
+types crate, duplicate it, or hoist it into the protocol crate. The
+struct is GLZ's output shape, carrying its dictionary metadata, not
+a contract every codec meets -- `quic_decode` and the JPEG decoders
+return their pixels instead, and the crate's own documentation says
+why that difference is permanent.
 Per-algorithm dependency differences are features instead -- `glz`
 is what pulls in tokio, for the cross-channel wait on the shared GLZ
 dictionary -- so a consumer that does not need an algorithm does not

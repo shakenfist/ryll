@@ -126,8 +126,9 @@ if cn != 'pve1.test':
     presented = 'someone-else.test' if fault == 'wrong-presented' else 'pve1.test'
     log('WARN', 'TLS: rejecting certificate: pinned host_subject %s: certificate subject does not match '
         'expected "%s": attribute 2 (CN) value "%s" does not match' % (subject, subject, presented))
-    log('ERROR', 'Connection task failed: TLS handshake with %s: invalid peer certificate: NotValidForName'
-        % target)
+    log('ERROR', 'Connection task failed: TLS handshake with %s: invalid peer certificate: '
+        'Other(OtherError(pinned host_subject: certificate subject does not match expected "%s": '
+        'attribute 2 (CN) value "%s" does not match))' % (target, subject, presented))
     sys.exit(failed_rc)
 
 stop = threading.Event()
@@ -383,6 +384,33 @@ then
     green "ok: the raw log is removed and the failed write reported"
 else
     red "FAIL: a failed scrubbed write left the raw log or went unreported"
+    FAILURES=$((FAILURES + 1))
+fi
+
+echo
+echo "== every in-tree LATE_ERRORS entry is still printed by ryll =="
+# An absence check passes silently on an entry ryll no longer prints. The
+# Rust side pins the LinkRefusal prefix; this pins the driver's side.
+if python3 - "$DRIVER" "$SCRIPT_DIR/.." <<'PYEOF'
+import importlib.util
+import pathlib
+import sys
+
+spec = importlib.util.spec_from_file_location('smoke', sys.argv[1])
+smoke = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(smoke)
+source = '\n'.join(p.read_text() for p in pathlib.Path(sys.argv[2]).glob('shakenfist-spice-*/src/**/*.rs'))
+# rustls' Display for Error::InvalidCertificate, not ryll's own text.
+external = {'invalid peer certificate'}
+missing = [e for e in smoke.LATE_ERRORS if e not in external and e not in source]
+if missing:
+    print(f'not in any shakenfist-spice-* source: {missing}')
+sys.exit(1 if missing else 0)
+PYEOF
+then
+    green "ok: every in-tree LATE_ERRORS entry appears in the source"
+else
+    red "FAIL: a LATE_ERRORS entry names text ryll no longer prints"
     FAILURES=$((FAILURES + 1))
 fi
 

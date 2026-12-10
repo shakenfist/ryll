@@ -94,7 +94,7 @@ pub enum HostSubjectError {
 /// Before this type existed, every caller saw `invalid peer
 /// certificate: NotValidForName` -- indistinguishable from an ordinary
 /// hostname mismatch -- and had to pair the error with a log line to
-/// learn that a pin was involved (#684).
+/// learn that a pin was involved (shakenfist/ryll#684).
 ///
 /// A consumer that wants the reason typed rather than rendered can
 /// downcast the `OtherError`'s inner `dyn Error` to this type and ask
