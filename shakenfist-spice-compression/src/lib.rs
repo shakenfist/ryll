@@ -38,15 +38,35 @@
 //! libjpeg-turbo's C is compiled for a build that leaves the
 //! features needing them off.
 //!
-//! # A known asymmetry
+//! # What a decoder returns, and why they differ
 //!
-//! Three of the four decompression algorithms above return a
-//! [`DecompressedImage`] on success. `quic_decode` returns
-//! `Option<Vec<u8>>` and leaves the wrapping to the caller. That
-//! asymmetry is now in a published API, so closing it is a breaking
-//! change rather than the free fix it would have been before the
-//! first release: see
-//! <https://github.com/shakenfist/ryll/issues/697>.
+//! `decompress_glz`, `decompress_lz` and `decompress_spice_lz4`
+//! return a [`DecompressedImage`]. `quic_decode` returns
+//! `Option<Vec<u8>>`, and the `JpegDecoder` implementations return a
+//! `DecodedJpeg` of pixels and dimensions, leaving the wrapping to
+//! the caller. This is deliberate and will not be unified
+//! ([shakenfist/ryll#697](https://github.com/shakenfist/ryll/issues/697)).
+//!
+//! The reason is that [`DecompressedImage`] is GLZ's output shape
+//! rather than a common decoder contract. Beyond the pixels and
+//! their dimensions it carries `image_id` and `win_head_dist`, which
+//! are the GLZ dictionary's business: GLZ reads both from the image
+//! header it parses, and a consumer needs them to insert the image
+//! under its own id and to evict the entries that have fallen out of
+//! the sliding window. LZ and LZ4 have no such metadata and return
+//! `image_id: 0`, which the consumer must not read -- the SPICE
+//! display channel takes the descriptor's id for every non-GLZ
+//! image.
+//!
+//! So making QUIC return the struct would mean a fourth placeholder,
+//! or an `image_id` argument a QUIC decoder has no use for, in
+//! exchange for a uniformity that is already notional. It would also
+//! be a breaking change to a published API -- the workspace crates
+//! are past their first release -- and `DecodedJpeg` would still be
+//! the odd one out.
+//!
+//! The rule to take from this: a decoder returns its pixels, and the
+//! GLZ metadata travels only where GLZ produces it.
 //!
 //! Extracted from the
 //! [ryll](https://github.com/shakenfist/ryll) SPICE client.
@@ -132,8 +152,13 @@ pub use lz4::decompress_spice_lz4;
 pub use quic::quic_decode;
 
 /// A decompressed SPICE image: raw RGBA pixels plus their
-/// dimensions and an image id used for cross-frame GLZ
-/// dictionary lookup.
+/// dimensions and, for GLZ, the dictionary metadata its header
+/// carries.
+///
+/// Returned by the GLZ, LZ and LZ4 decoders. It is GLZ's output
+/// shape, not a contract every decoder in this crate meets: see
+/// "What a decoder returns, and why they differ" in the crate
+/// documentation.
 ///
 /// Invariant: `width` and `height` pass [`limits::rgba_len`], and
 /// `pixels.len()` is exactly the length it returns. Every
@@ -156,6 +181,14 @@ pub struct DecompressedImage {
     pub width: u32,
     pub height: u32,
     pub pixels: Vec<u8>,
+    /// From the GLZ decoder, the image's id in the shared GLZ
+    /// dictionary, read from the GLZ header. **Zero, and meaningless,
+    /// from this crate's other decoders**: `decompress_lz` and
+    /// `decompress_spice_lz4` have no id to report, so a consumer
+    /// takes a non-GLZ image's id from wherever it learned the image
+    /// was coming. Built with [`DecompressedImage::new`], it is
+    /// whatever the caller passed: the SPICE display channel passes
+    /// its image descriptor's id, which a later `FromCache` names.
     pub image_id: u64,
     /// GLZ sliding-window distance: images older than
     /// `image_id - win_head_dist` may be evicted from the

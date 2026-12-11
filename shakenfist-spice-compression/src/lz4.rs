@@ -269,6 +269,18 @@ mod tests {
         out.extend_from_slice(compressed);
     }
 
+    /// LZ4 has no GLZ metadata, so it returns the zero placeholders
+    /// the crate documentation promises for a non-GLZ decoder, and
+    /// which a consumer must not read: the id comes from the image
+    /// descriptor instead (#697).
+    #[test]
+    fn lz4_reports_no_glz_metadata() {
+        let body = lz4_body(true, bitmap_fmt::BIT32, &[&[1, 2, 3, 4]]);
+        let img = decompress_spice_lz4(&body, 1, 1).expect("a one-pixel image decodes");
+        assert_eq!(img.image_id, 0);
+        assert_eq!(img.win_head_dist, 0);
+    }
+
     /// B,G,R,X pixels as RGBA with A = 255.
     fn bgrx_to_rgba(pixels: &[u8]) -> Vec<u8> {
         pixels

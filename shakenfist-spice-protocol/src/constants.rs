@@ -173,9 +173,9 @@ pub mod capabilities {
     // The word every channel without its own default advertises: the main
     // channel's caps as they were before AGENT_CONNECTED_TOKENS. Capability
     // bits are per channel type, so on those channels these bits mean
-    // something else (bit 0 is KEY_SCANCODE on inputs) and are kept
-    // unchanged here. Playback used to take this word too, which offered
-    // CELT_0_5_1 and OPUS by accident; it has DEFAULT_PLAYBACK now.
+    // something else (INPUTS_KEY_SCANCODE is bit 0 on inputs) and are
+    // kept unchanged here. Playback used to take this word too, which
+    // offered CELT_0_5_1 and OPUS by accident; it has DEFAULT_PLAYBACK now.
     pub const DEFAULT_OTHER: u32 = MAIN_SEMI_SEAMLESS_MIGRATE | MAIN_SEAMLESS_MIGRATE;
 
     // Display channel capabilities (SPICE_DISPLAY_CAP_*)
@@ -261,6 +261,43 @@ pub mod capabilities {
         (DISPLAY_CODEC_H264, "codec_h264"),
         (DISPLAY_PREF_VIDEO_CODEC_TYPE, "pref_video_codec_type"),
     ];
+
+    // Inputs channel capabilities (SPICE_INPUTS_CAP_*, protocol.h).
+    /// The peer accepts
+    /// [`inputs_client::KEY_SCANCODE`](super::inputs_client::KEY_SCANCODE),
+    /// the raw-scancode key message, as well as
+    /// [`KEY_DOWN`](super::inputs_client::KEY_DOWN) and
+    /// [`KEY_UP`](super::inputs_client::KEY_UP)
+    /// (`SPICE_INPUTS_CAP_KEY_SCANCODE`, the only inputs capability
+    /// spice-protocol defines).
+    ///
+    /// This one belongs to the **server** role. spice-server sets it
+    /// in its own inputs-channel word
+    /// (`server/inputs-channel.cpp`, `InputsChannel::InputsChannel`)
+    /// and handles the message; a client tests the *server's* word
+    /// before sending a scancode (spice-gtk's
+    /// `src/channel-inputs.c`, `send_key`), and spice-server never
+    /// tests a client inputs capability. So a server that leaves it
+    /// out tells every client to use `KEY_DOWN`/`KEY_UP` instead --
+    /// which is what kerbside warns about, since it offers the
+    /// capability to its own clients and needs a backend that honours
+    /// it. A server-role consumer (andris) had to write the bit down
+    /// itself for want of a name here (shakenfist/ryll#503).
+    ///
+    /// Ryll is a client and sends only `KEY_DOWN`/`KEY_UP`, so it
+    /// neither needs the capability from a server nor means anything
+    /// by the bit when [`DEFAULT_OTHER`] sets it on the inputs
+    /// channel. That coincidence is pinned by
+    /// `tests::inputs_word_still_carries_key_scancode` rather than
+    /// relied on.
+    pub const INPUTS_KEY_SCANCODE: u32 = 1 << 0;
+
+    // Cursor channel capabilities: spice-protocol defines none.
+    // protocol.h has an enum for every other channel's capabilities
+    // and no SPICE_CURSOR_CAP_* at all, so there is nothing to name
+    // here and a cursor channel's word is empty of meaning. Said
+    // explicitly because the absence is otherwise indistinguishable
+    // from an omission (#503).
 
     // Playback channel capabilities (SPICE_PLAYBACK_CAP_*,
     // protocol.h:117-122). Ryll advertises DEFAULT_PLAYBACK; a server
@@ -943,6 +980,30 @@ mod tests {
         assert_eq!(audio_data_mode::OPUS, 3);
         assert_eq!(audio_fmt::INVALID, 0);
         assert_eq!(audio_fmt::S16, 1);
+    }
+
+    #[test]
+    fn inputs_word_still_carries_key_scancode() {
+        // protocol.h's `SPICE_INPUTS_CAP_KEY_SCANCODE` is the first and
+        // only member of its enum, so the capability is bit 0.
+        assert_eq!(capabilities::INPUTS_KEY_SCANCODE, 1);
+        // The word ryll sends on the inputs channel sets that bit.
+        // Nothing reads it -- spice-server advertises the capability
+        // rather than testing a client's copy, and ryll sends only
+        // KEY_DOWN/KEY_UP -- so this pins a coincidence rather than a
+        // requirement: DEFAULT_OTHER carries main's bit 0
+        // (SEMI_SEAMLESS_MIGRATE) and the inputs channel reuses the
+        // word. Asserted so that the coincidence is stated where a
+        // change to DEFAULT_OTHER will see it, rather than left in a
+        // comment for a reader to rediscover from two bit numbers
+        // (#503).
+        assert_ne!(
+            crate::link::default_channel_caps(ChannelType::Inputs)
+                & capabilities::INPUTS_KEY_SCANCODE,
+            0,
+            "DEFAULT_OTHER no longer sets inputs bit 0. Ryll means nothing by it, so that is \
+             fine: delete this assertion and the note on INPUTS_KEY_SCANCODE"
+        );
     }
 
     #[test]

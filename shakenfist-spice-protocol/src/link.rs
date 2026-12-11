@@ -311,6 +311,57 @@ impl SpiceLinkMess {
     }
 }
 
+/// Why a SPICE server refused a link, typed so that a caller can act
+/// on the reason.
+///
+/// The reply's `error` field is a [`SpiceError`] code. kerbside's
+/// proxy answers `NeedSecured` -- "this port is plaintext, come back
+/// over TLS" -- by retrying the backend leg with TLS, and must not
+/// retry any other refusal; matching substrings of a message for
+/// that breaks silently when the message is reworded
+/// (shakenfist/ryll#671).
+///
+/// `NeedSecured` is its own variant for that reason; every other code
+/// is [`LinkRefusal::Other`]. Build one with
+/// [`LinkRefusal::from_reply_error`] rather than by hand, so the
+/// split between the two is made in one place. Another code may yet
+/// get a variant of its own, so a `match` needs a wildcard arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum LinkRefusal {
+    /// `SpiceError::NeedSecured`: the server will only link over TLS.
+    ///
+    /// The message says "secured" and names TLS for kerbside's text
+    /// match. The bare word also matches `Other(NeedUnsecured)`: text
+    /// matching wants "requires a secured (TLS) connection" instead.
+    #[error(
+        "the server refused the link because it requires a secured (TLS) connection \
+         (NeedSecured): connect to its TLS port instead"
+    )]
+    NeedSecured,
+
+    /// Any other non-`Ok` code in the reply. A code this crate does
+    /// not know arrives as `SpiceError::Error`, the same as code 1.
+    #[error("the server refused the link: {0:?}")]
+    Other(SpiceError),
+}
+
+impl LinkRefusal {
+    /// The refusal a reply's `error` field carries, or `None` when the
+    /// reply is [`SpiceError::Ok`] and so not a refusal at all.
+    ///
+    /// The only place `NeedSecured` is separated from the rest, so a
+    /// second call site cannot classify it differently.
+    #[must_use]
+    pub fn from_reply_error(error: SpiceError) -> Option<Self> {
+        match error {
+            SpiceError::Ok => None,
+            SpiceError::NeedSecured => Some(Self::NeedSecured),
+            other => Some(Self::Other(other)),
+        }
+    }
+}
+
 /// SpiceLinkReply - server response
 #[derive(Debug)]
 pub struct SpiceLinkReply {
@@ -791,7 +842,8 @@ where
 /// own parsers accept. Both are refused here, before anything is written.
 ///
 /// Returns the server's [`SpiceLinkReply`] as parsed, without judging it:
-/// the caller inspects `reply.error`, and on success should call
+/// the caller inspects `reply.error`, normally via
+/// [`LinkRefusal::from_reply_error`], and on success should call
 /// [`SpiceLinkReply::check_client_requirements`] before [`perform_auth`].
 ///
 /// # Errors
@@ -1595,7 +1647,7 @@ mod tests {
     /// `reply.error == SpiceError::NeedSecured` (it does not early-return an
     /// `Err`): the error redirect is a well-formed link reply with a zeroed
     /// key and no capabilities, which `SpiceLinkReply::parse` accepts, so the
-    /// caller inspects `reply.error` to see the verdict.
+    /// caller inspects `reply.error`, through `LinkRefusal::from_reply_error`.
     #[tokio::test]
     async fn need_secured_redirect_surfaces_to_client() {
         let (mut client_end, mut server_end) = tokio::io::duplex(8192);
@@ -2011,6 +2063,60 @@ mod tests {
             assert_eq!(default_channel_caps(other), capabilities::DEFAULT_OTHER);
         }
         assert_eq!(capabilities::DEFAULT_OTHER, 0b1001);
+    }
+
+    /// `Ok` is not a refusal; `NeedSecured` is its own variant; every
+    /// other code lands in `Other` carrying the code it came from.
+    /// Every message keeps the prefix `tools/proxmox-smoke.py`'s
+    /// `LATE_ERRORS` absence check looks for, where a reworded prefix
+    /// would pass silently.
+    #[test]
+    fn link_refusal_classifies_every_reply_error() {
+        let phrase = "requires a secured (tls) connection";
+        let prefix = "the server refused the link";
+        assert_eq!(LinkRefusal::from_reply_error(SpiceError::Ok), None);
+        assert_eq!(
+            LinkRefusal::from_reply_error(SpiceError::NeedSecured),
+            Some(LinkRefusal::NeedSecured)
+        );
+        for other in [
+            SpiceError::Error,
+            SpiceError::InvalidMagic,
+            SpiceError::InvalidData,
+            SpiceError::VersionMismatch,
+            SpiceError::NeedUnsecured,
+            SpiceError::PermissionDenied,
+            SpiceError::BadConnectionId,
+            SpiceError::ChannelUnavailable,
+        ] {
+            assert_eq!(
+                LinkRefusal::from_reply_error(other),
+                Some(LinkRefusal::Other(other)),
+                "{other:?} should be an Other refusal carrying its own code"
+            );
+            let msg = LinkRefusal::Other(other).to_string().to_lowercase();
+            assert!(!msg.contains(phrase), "{msg:?} reads as NeedSecured");
+            assert!(msg.starts_with(prefix), "{msg:?} lost its prefix");
+        }
+        // kerbside's `is_need_secured` (`rust/kerbside-proxy/src/backend.rs`)
+        // matches "requires tls" or "secured" in the lowercased error chain,
+        // so a rewording that would break its TLS retry fails here (#671);
+        // "secured" also matches "needunsecured", hence the full phrase
+        // above. Delete these text assertions once it downcasts to
+        // `LinkRefusal` instead (kerbside#815).
+        let msg = LinkRefusal::NeedSecured.to_string().to_lowercase();
+        assert!(
+            msg.contains("requires tls") || msg.contains("secured"),
+            "kerbside's is_need_secured would not match {msg:?}"
+        );
+        assert!(msg.contains(phrase), "{msg:?} lost the distinctive phrase");
+        assert!(msg.starts_with(prefix), "{msg:?} lost its prefix");
+        // The code name alone carries that match; naming it is worth
+        // keeping for its own sake.
+        assert!(
+            LinkRefusal::NeedSecured.to_string().contains("NeedSecured"),
+            "the message should name the SPICE error code"
+        );
     }
 
     /// By default the display channel advertises exactly the defaults,

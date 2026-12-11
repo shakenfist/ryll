@@ -12,19 +12,20 @@ use tokio_rustls::rustls::client::WebPkiServerVerifier;
 use tokio_rustls::rustls::crypto::CryptoProvider;
 use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use tokio_rustls::rustls::{
-    CertificateError, ClientConfig, DigitallySignedStruct, Error, RootCertStore, SignatureScheme,
+    CertificateError, ClientConfig, DigitallySignedStruct, Error, OtherError, RootCertStore,
+    SignatureScheme,
 };
 use tokio_rustls::TlsConnector;
 use tracing::{debug, info, warn};
 
 use crate::constants::capabilities;
-use crate::host_subject::{parse_host_subject, ExpectedSubject};
+use crate::host_subject::{parse_host_subject, ExpectedSubject, PinnedSubjectRejected};
 use crate::link::{
-    check_advertised_caps, default_channel_caps, perform_auth, perform_link_with_caps,
+    check_advertised_caps, default_channel_caps, perform_auth, perform_link_with_caps, LinkRefusal,
     SpiceLinkReply, SpiceStream,
 };
 use crate::proxy::{establish_tunnel, CONNECT_EXCHANGE_TIMEOUT};
-use crate::{ChannelType, ConnectionConfig, SpiceError};
+use crate::{ChannelType, ConnectionConfig};
 
 /// TLS certificate verifier that trusts a caller-supplied CA and, for
 /// that CA alone, tolerates a hostname mismatch. SPICE self-signed
@@ -109,7 +110,17 @@ impl SpiceCaVerifier {
             }
             Err(e) => {
                 warn!("TLS: rejecting certificate: pinned host_subject {expected}: {e}");
-                Err(Error::InvalidCertificate(CertificateError::NotValidForName))
+                // `Other` carrying the reason, not `NotValidForName`:
+                // that variant is what an ordinary hostname mismatch
+                // gives, so a caller could not tell a pin refusal from
+                // one, and the reason reached the log alone (#684).
+                // It costs a different TLS alert -- certificate_unknown
+                // rather than bad_certificate -- which is the alert RFC
+                // 5246 defines for "some other unspecified issue arose
+                // in processing the certificate".
+                Err(Error::InvalidCertificate(CertificateError::Other(
+                    OtherError(Arc::new(PinnedSubjectRejected::new(e))),
+                )))
             }
         }
     }
@@ -533,17 +544,13 @@ impl SpiceClient {
             )
         })??;
 
-        // Check for errors
-        match reply.error {
-            SpiceError::Ok => {}
-            SpiceError::NeedSecured => {
-                return Err(anyhow!(
-                    "Server requires TLS connection. Use tls-port in config."
-                ));
-            }
-            err => {
-                return Err(anyhow!("Link error: {:?}", err));
-            }
+        // A refusal reaches the caller as a typed `LinkRefusal` rather
+        // than as a message: kerbside retries the backend leg over TLS
+        // for `NeedSecured` and must not retry any other refusal, and
+        // it had nothing but the message text to tell them apart
+        // (#671).
+        if let Some(refusal) = LinkRefusal::from_reply_error(reply.error) {
+            return Err(refusal.into());
         }
 
         // perform_auth assumes the server offers auth selection and SPICE
@@ -701,6 +708,10 @@ impl SpiceClient {
 mod tests {
     use super::*;
 
+    // Not imported above: the client's own code path reaches the
+    // reply's error code only through `LinkRefusal::from_reply_error`,
+    // so only the fake servers here name `SpiceError` now.
+    use crate::SpiceError;
     use rcgen::{
         BasicConstraints, CertificateParams, DistinguishedName, DnType, DnValue, IsCa, Issuer,
         KeyPair,
@@ -879,11 +890,38 @@ mod tests {
         )
         .unwrap();
 
-        let result = verify(&verifier, &leaf, "localhost");
-        assert!(matches!(
-            result,
-            Err(Error::InvalidCertificate(CertificateError::NotValidForName))
-        ));
+        let err = verify(&verifier, &leaf, "localhost").expect_err("the pin should refuse this");
+        // The refusal says a pinned subject refused it, and names both
+        // subjects, rather than rendering as the bare `NotValidForName`
+        // an ordinary hostname mismatch gives (#684).
+        let rejection = pinned_subject_rejection(&err)
+            .unwrap_or_else(|| panic!("expected a pinned-subject rejection, got {err:?}"));
+        assert!(
+            matches!(
+                rejection.error(),
+                crate::host_subject::HostSubjectError::Mismatch { expected, .. } if expected == "CN=hv1"
+            ),
+            "expected a mismatch naming the pinned subject, got {rejection}"
+        );
+        // Whole, because docs/troubleshooting.md's pinned host_subject
+        // section and the fake ryll in tools/test-proxmox-smoke.sh quote
+        // it: it rests on rustls printing `Other` with `{:?}`.
+        assert_eq!(
+            err.to_string(),
+            "invalid peer certificate: Other(OtherError(pinned host_subject: certificate subject \
+             does not match expected \"CN=hv1\": attribute 0 (CN) value \"other\" does not match))"
+        );
+    }
+
+    /// The pinned-subject rejection inside a rustls error, if that is
+    /// what refused the certificate.
+    fn pinned_subject_rejection(err: &Error) -> Option<&PinnedSubjectRejected> {
+        match err {
+            Error::InvalidCertificate(CertificateError::Other(other)) => {
+                other.0.downcast_ref::<PinnedSubjectRejected>()
+            }
+            _ => None,
+        }
     }
 
     #[test]
@@ -1604,13 +1642,23 @@ mod tests {
         let rustls_err = err
             .downcast_ref::<std::io::Error>()
             .and_then(|e| e.get_ref())
-            .and_then(|e| e.downcast_ref::<Error>());
+            .and_then(|e| e.downcast_ref::<Error>())
+            .unwrap_or_else(|| panic!("expected a rustls error, got {err:?}"));
+        // What a caller sees -- kerbside's audit event keeps this whole
+        // chain -- names the pin and both subjects, so the refusal can
+        // be attributed without pairing it with a log line (#684).
         assert!(
-            matches!(
-                rustls_err,
-                Some(Error::InvalidCertificate(CertificateError::NotValidForName))
-            ),
-            "expected a certificate rejection, got {err:?}"
+            pinned_subject_rejection(rustls_err).is_some(),
+            "expected a pinned-subject rejection, got {err:?}"
+        );
+        // `{:#}`, because that is how ryll renders a connection
+        // failure for the user (`app/connection.rs`) and how the
+        // session logs one; `to_string()` alone shows only the
+        // outermost context.
+        let shown = format!("{err:#}");
+        assert!(
+            shown.contains("host_subject") && shown.contains("CN=hv1"),
+            "unhelpful error {shown:?}"
         );
 
         assert_connect_target(&proxy.await.unwrap());
@@ -1712,6 +1760,50 @@ mod tests {
             Err(_) => false,
         };
         (link_mess, authed)
+    }
+
+    /// A plaintext SPICE server on `listener` that reads one link
+    /// message and refuses it with `error`, sending the same reply a
+    /// real refusing server does.
+    async fn refusing_server(listener: TcpListener, error: SpiceError) {
+        use crate::link::{read_link_mess, send_link_reply};
+        let (tcp, _) = listener.accept().await.unwrap();
+        let mut stream = SpiceStream::Plain(tcp);
+        read_link_mess(&mut stream).await.unwrap();
+        send_link_reply(&mut stream, &SpiceLinkReply::error_reply(error))
+            .await
+            .unwrap();
+    }
+
+    /// A refused link reaches the caller as a `LinkRefusal` it can
+    /// downcast to, not as a message it has to match on, and the
+    /// refusal that kerbside retries over TLS is its own variant
+    /// (#671).
+    #[tokio::test]
+    async fn refused_link_is_a_typed_refusal() {
+        for (code, want) in [
+            (SpiceError::NeedSecured, LinkRefusal::NeedSecured),
+            (
+                SpiceError::PermissionDenied,
+                LinkRefusal::Other(SpiceError::PermissionDenied),
+            ),
+        ] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let server = tokio::spawn(refusing_server(listener, code));
+
+            let client = SpiceClient::new(plain_config(port)).unwrap();
+            let err = match client.connect_channel(1, ChannelType::Main, 0).await {
+                Err(e) => e,
+                Ok(_) => panic!("a link refused with {code:?} must fail"),
+            };
+            assert_eq!(
+                err.downcast_ref::<LinkRefusal>(),
+                Some(&want),
+                "{code:?} should arrive as {want:?}, got {err:?}"
+            );
+            server.await.unwrap();
+        }
     }
 
     fn plain_config(port: u16) -> ConnectionConfig {

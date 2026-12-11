@@ -126,8 +126,9 @@ if cn != 'pve1.test':
     presented = 'someone-else.test' if fault == 'wrong-presented' else 'pve1.test'
     log('WARN', 'TLS: rejecting certificate: pinned host_subject %s: certificate subject does not match '
         'expected "%s": attribute 2 (CN) value "%s" does not match' % (subject, subject, presented))
-    log('ERROR', 'Connection task failed: TLS handshake with %s: invalid peer certificate: NotValidForName'
-        % target)
+    log('ERROR', 'Connection task failed: TLS handshake with %s: invalid peer certificate: '
+        'Other(OtherError(pinned host_subject: certificate subject does not match expected "%s": '
+        'attribute 2 (CN) value "%s" does not match))' % (target, subject, presented))
     sys.exit(failed_rc)
 
 stop = threading.Event()
@@ -189,7 +190,7 @@ run_driver() {
     export FAKE_STATE="$WORK/state-$CASE"
     RUN_WORKDIR="$WORK/run-$CASE"
     mkdir -p "$FAKE_STATE"
-    OUT="$(FAKE_TTL=1.0 python3 "$DRIVER" \
+    OUT="$(FAKE_TTL=1.0 python3 -I "$DRIVER" \
         --ryll "$WORK/fake-ryll" --mint-script "$WORK/fake-mint" \
         --api-url https://pve1.test:8006 --node pve1 --vmid 100 \
         --token-id 'console@pve!smoke' --token-file /dev/null --ca-file /dev/null \
@@ -360,7 +361,7 @@ echo "== the scrubbed ryll log cannot be written =="
 SCRUB_DIR="$WORK/scrub-write-fails"
 mkdir -p "$SCRUB_DIR"
 echo "hello" > "$SCRUB_DIR/ryll.raw.log"
-if python3 - "$DRIVER" "$SCRUB_DIR" <<'PYEOF'
+if python3 -I - "$DRIVER" "$SCRUB_DIR" <<'PYEOF'
 import importlib.util
 import os
 import sys
@@ -383,6 +384,33 @@ then
     green "ok: the raw log is removed and the failed write reported"
 else
     red "FAIL: a failed scrubbed write left the raw log or went unreported"
+    FAILURES=$((FAILURES + 1))
+fi
+
+echo
+echo "== every in-tree LATE_ERRORS entry is still printed by ryll =="
+# An absence check passes silently on an entry ryll no longer prints. The
+# Rust side pins the LinkRefusal prefix; this pins the driver's side.
+if python3 -I - "$DRIVER" "$SCRIPT_DIR/.." <<'PYEOF'
+import importlib.util
+import pathlib
+import sys
+
+spec = importlib.util.spec_from_file_location('smoke', sys.argv[1])
+smoke = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(smoke)
+source = '\n'.join(p.read_text() for p in pathlib.Path(sys.argv[2]).glob('shakenfist-spice-*/src/**/*.rs'))
+# rustls' Display for Error::InvalidCertificate, not ryll's own text.
+external = {'invalid peer certificate'}
+missing = [e for e in smoke.LATE_ERRORS if e not in external and e not in source]
+if missing:
+    print(f'not in any shakenfist-spice-* source: {missing}')
+sys.exit(1 if missing else 0)
+PYEOF
+then
+    green "ok: every in-tree LATE_ERRORS entry appears in the source"
+else
+    red "FAIL: a LATE_ERRORS entry names text ryll no longer prints"
     FAILURES=$((FAILURES + 1))
 fi
 
