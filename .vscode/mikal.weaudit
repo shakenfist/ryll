@@ -1118,6 +1118,90 @@
     {
       "path": "tools/report-fuzz-failure.sh",
       "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/surface.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/menu_keyboard.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/signalling.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/keys.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/lock_keys.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/rdp.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/pointer_grab.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/main.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/bugreport.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/connection.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/assets/app.js",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/inputs.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/audio.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/stats_bar.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/server.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/input_egui.rs",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],
