@@ -12,9 +12,10 @@
 
 4469 ryll/src/bugreport.rs
 1795 ryll/src/capture.rs
-1703 ryll/src/config.rs
+1860 ryll/src/config.rs
 1773 ryll/src/input_egui.rs
 1660 ryll/src/main.rs
+1593 ryll/src/rdp.rs
 1588 ryll/src/web/signalling.rs
 2319 shakenfist-spice-compression/src/jpeg.rs
 1929 shakenfist-spice-compression/src/quic.rs

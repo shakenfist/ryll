@@ -282,8 +282,9 @@ pub struct Args {
 
     /// Serve the SPICE session to stock RDP clients. Listens on
     /// port 3389, or an ephemeral port if 3389 is in use, and prints
-    /// the address, the username, a per-launch random password and
-    /// the fingerprint of a per-launch self-signed certificate.
+    /// the address, the username, a per-launch random password (only
+    /// when it generated one) and the fingerprint of a per-launch
+    /// self-signed certificate.
     /// Clients authenticate with TLS unless --rdp-security says
     /// otherwise. A reachability fallback for users with no SPICE
     /// client: --usb-disk and --share-dir still reach the guest, but
@@ -310,11 +311,24 @@ pub struct Args {
     pub rdp_user: String,
 
     /// Password RDP clients log in with in --rdp mode. Defaults to
-    /// a random password generated and printed at each launch.
-    /// Visible to other users of this host in the process list, so
-    /// prefer the generated one on a shared machine.
+    /// a random password generated and printed at each launch; a
+    /// password given here is not printed. Visible to other users of
+    /// this host in the process list, so prefer the generated one on
+    /// a shared machine, or --rdp-password-file for a service.
     #[arg(long)]
     pub rdp_password: Option<String>,
+
+    /// Read the password RDP clients log in with from <PATH>, so it
+    /// is not in this host's process list. One trailing newline is
+    /// stripped, as for --password-file. Only valid with --rdp, and
+    /// not with --rdp-password.
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "rdp",
+        conflicts_with = "rdp_password"
+    )]
+    pub rdp_password_file: Option<PathBuf>,
 
     /// How RDP clients authenticate in --rdp mode (default tls).
     #[arg(long, value_enum, default_value_t = RdpSecurityMode::Tls)]
@@ -527,6 +541,30 @@ pub fn web_ice_servers(args: &Args) -> Result<Vec<String>> {
     Ok(args.web_ice_server.clone())
 }
 
+/// The password `--rdp` clients log in with, when the operator chose
+/// one: from `--rdp-password`, or read from `--rdp-password-file`.
+///
+/// `None` means neither flag was given, and the caller generates one
+/// per launch. The distinction is the caller's to act on and is
+/// deliberately not collapsed here: a generated password has to be
+/// printed, because nobody else knows it, and a chosen one must not
+/// be, because printing it puts it in the journal of every service
+/// that runs ryll with `StandardOutput=journal`.
+///
+/// Resolved at startup, like the other flags validated in this
+/// module, so an unreadable or empty password file fails the launch
+/// rather than the first login attempt. Generation stays with the
+/// caller because `generate_password` lives behind the `rdp` feature.
+#[cfg(feature = "rdp")]
+pub fn rdp_password(args: &Args) -> Result<Option<String>> {
+    match (&args.rdp_password, &args.rdp_password_file) {
+        // clap's `conflicts_with` refuses both at once.
+        (Some(password), _) => Ok(Some(password.clone())),
+        (None, Some(path)) => Ok(Some(read_password_file("--rdp-password-file", path)?)),
+        (None, None) => Ok(None),
+    }
+}
+
 /// SPICE connection configuration
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -614,7 +652,7 @@ impl Config {
         } else if let Some(direct) = &args.direct {
             let mut config = Self::from_direct(direct)?;
             if let Some(path) = &args.password_file {
-                config.password = Some(read_password_file(path)?);
+                config.password = Some(read_password_file("--password-file", path)?);
             }
             Ok(config)
         } else {
@@ -909,22 +947,27 @@ fn validate_disk_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Read a SPICE password from `path` for `--password-file`.
+/// Read a password from `path` for `flag`, which is
+/// `--password-file` or `--rdp-password-file`.
 ///
 /// One trailing line ending (`\n` or `\r\n`) is stripped, so a
 /// ticket file written with `echo` or by a SPICE server works as-is;
 /// any other whitespace is part of the password. An empty password is
 /// refused, because it almost always means the wrong file. Errors name
-/// the path but never echo the file's contents.
-fn read_password_file(path: &Path) -> Result<String> {
-    let content = fs::read_to_string(path)
-        .map_err(|e| anyhow!("--password-file {}: {}", path.display(), e))?;
+/// the flag and the path but never echo the file's contents.
+///
+/// `flag` is passed in rather than hardcoded because both password
+/// flags read a file the same way, and an error that names the wrong
+/// flag sends the reader to the wrong line of their unit file.
+fn read_password_file(flag: &str, path: &Path) -> Result<String> {
+    let content =
+        fs::read_to_string(path).map_err(|e| anyhow!("{flag} {}: {}", path.display(), e))?;
     let password = content
         .strip_suffix('\n')
         .map(|s| s.strip_suffix('\r').unwrap_or(s))
         .unwrap_or(&content);
     if password.is_empty() {
-        bail!("--password-file {}: the file is empty", path.display());
+        bail!("{flag} {}: the file is empty", path.display());
     }
     Ok(password.to_string())
 }
@@ -1420,6 +1463,7 @@ delete-this-file=1\n";
         assert_eq!(args.rdp_port, None);
         assert_eq!(args.rdp_user, "ryll");
         assert_eq!(args.rdp_password, None);
+        assert_eq!(args.rdp_password_file, None);
         assert_eq!(args.rdp_security, RdpSecurityMode::Tls);
         assert_eq!(args.rdp_tls_cert, None);
         assert_eq!(args.rdp_tls_key, None);
@@ -1450,6 +1494,119 @@ delete-this-file=1\n";
         assert_eq!(args.rdp_security, RdpSecurityMode::Nla);
         assert_eq!(args.rdp_tls_cert, Some(PathBuf::from("cert.pem")));
         assert_eq!(args.rdp_tls_key, Some(PathBuf::from("key.pem")));
+    }
+
+    // `rdp_password` is compiled only with the `rdp` feature, so its
+    // tests are too; the flag-parsing tests above need no feature,
+    // because `Args` carries the RDP flags either way.
+    #[cfg(feature = "rdp")]
+    mod rdp_password_file {
+        use super::*;
+
+        // ── --rdp-password-file ─────────────────────────────────
+
+        /// Resolve `--rdp-password-file` over a file holding `content`.
+        ///
+        /// The `TempDir` comes back with the result because dropping it
+        /// removes the file, and on a failing assertion the path is worth
+        /// still existing.
+        fn resolve_rdp_password_file(content: &str) -> (tempfile::TempDir, Result<Option<String>>) {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("rdp-password");
+            fs::write(&path, content).unwrap();
+            let args = rdp_args(&["--rdp-password-file", path.to_str().unwrap()]);
+            let resolved = rdp_password(&args);
+            (tmp, resolved)
+        }
+
+        #[test]
+        fn no_rdp_password_flag_leaves_the_caller_to_generate_one() {
+            // `None` is what tells run_rdp to generate one, and so also
+            // what tells it the password is safe to print.
+            assert_eq!(rdp_password(&rdp_args(&[])).expect("resolve"), None);
+        }
+
+        #[test]
+        fn rdp_password_is_taken_from_the_flag() {
+            let args = rdp_args(&["--rdp-password", "s3cret"]);
+            assert_eq!(
+                rdp_password(&args).expect("resolve").as_deref(),
+                Some("s3cret")
+            );
+        }
+
+        #[test]
+        fn rdp_password_file_strips_one_trailing_newline() {
+            let (_tmp, resolved) = resolve_rdp_password_file("s3cret\n");
+            assert_eq!(resolved.expect("resolve").as_deref(), Some("s3cret"));
+        }
+
+        #[test]
+        fn rdp_password_file_strips_crlf() {
+            let (_tmp, resolved) = resolve_rdp_password_file("s3cret\r\n");
+            assert_eq!(resolved.expect("resolve").as_deref(), Some("s3cret"));
+        }
+
+        #[test]
+        fn rdp_password_file_without_newline_is_used_verbatim() {
+            let (_tmp, resolved) = resolve_rdp_password_file(" s3cret ");
+            assert_eq!(resolved.expect("resolve").as_deref(), Some(" s3cret "));
+        }
+
+        #[test]
+        fn rdp_password_file_that_is_empty_is_refused() {
+            let (_tmp, resolved) = resolve_rdp_password_file("\n");
+            let msg = resolved
+                .expect_err("an empty password file must fail")
+                .to_string();
+            assert!(msg.contains("the file is empty"), "{msg}");
+            // Naming the flag the operator used, not its SPICE sibling:
+            // the two read a file the same way, and an error naming the
+            // wrong one sends them to the wrong line of their unit file.
+            assert!(msg.contains("--rdp-password-file"), "{msg}");
+        }
+
+        #[test]
+        fn rdp_password_file_that_is_missing_names_the_path_and_the_flag() {
+            let args = rdp_args(&["--rdp-password-file", "/nonexistent/rdp-password"]);
+            let msg = rdp_password(&args)
+                .expect_err("a missing password file must fail")
+                .to_string();
+            assert!(msg.contains("/nonexistent/rdp-password"), "{msg}");
+            assert!(msg.contains("--rdp-password-file"), "{msg}");
+        }
+
+        #[test]
+        fn the_two_rdp_password_flags_conflict() {
+            let err = Args::try_parse_from([
+                "ryll",
+                "--rdp",
+                "--file",
+                "x.vv",
+                "--rdp-password",
+                "s3cret",
+                "--rdp-password-file",
+                "/etc/ryll/rdp-password",
+            ])
+            .expect_err("the two RDP password flags should conflict");
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+
+        #[test]
+        fn rdp_password_file_needs_rdp_mode() {
+            // The same rule as --password-file, which requires --direct: a
+            // password file for a mode that is not running is a mistake
+            // worth failing on rather than ignoring.
+            let err = Args::try_parse_from([
+                "ryll",
+                "--file",
+                "x.vv",
+                "--rdp-password-file",
+                "/etc/ryll/rdp-password",
+            ])
+            .expect_err("--rdp-password-file should require --rdp");
+            assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        }
     }
 
     #[test]

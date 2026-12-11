@@ -86,11 +86,12 @@ clients are served, certificates and running it as a service, is
 
 | Option | Default | Description |
 |--------|---------|-------------|
-| `--rdp` | false | Run as a SPICE → RDP server. Prints the address, username, password and security mode at launch, and the certificate fingerprint when the certificate is generated. Mutually exclusive with `--web` and `--headless`; `--control-socket` works with it |
+| `--rdp` | false | Run as a SPICE → RDP server. Prints the address, username and security mode at launch, the password when ryll generated it, and the certificate fingerprint when the certificate is generated. Mutually exclusive with `--web` and `--headless`; `--control-socket` works with it |
 | `--rdp-host <ADDR>` | `127.0.0.1` | Bind address for the RDP listener. Use `0.0.0.0` for LAN access |
 | `--rdp-port <PORT>` | 3389, or an ephemeral port if 3389 is taken | TCP port to listen on. The port actually bound is printed at launch. A port given explicitly is used or the launch fails; `0` asks for an ephemeral port |
 | `--rdp-user <NAME>` | `ryll` | Username RDP clients log in with |
-| `--rdp-password <PASSWORD>` | generated | Password RDP clients log in with. When absent, a random password is generated and printed at each launch. A password on the command line is visible to other users of the host in the process list, so prefer the generated one on a shared machine |
+| `--rdp-password <PASSWORD>` | generated | Password RDP clients log in with. When absent, a random password is generated and printed at each launch; a password given here is not printed. A password on the command line is visible to other users of the host in the process list, so prefer the generated one on a shared machine, or `--rdp-password-file` for a service |
+| `--rdp-password-file <PATH>` | none | Read the RDP password from this file instead, keeping it out of the process list. One trailing newline is stripped; an empty file is refused. Requires `--rdp`, and conflicts with `--rdp-password` |
 | `--rdp-security <MODE>` | `tls` | How clients authenticate: `tls` (TLS with the credentials checked by ryll; every client speaks it) or `nla` (CredSSP, which refuses clients that cannot do it) |
 | `--rdp-tls-cert <PATH>` | self-signed, generated at launch | PEM-encoded TLS certificate chain. Requires `--rdp-tls-key` as well |
 | `--rdp-tls-key <PATH>` | none | PEM-encoded TLS private key. Required with `--rdp-tls-cert` |
