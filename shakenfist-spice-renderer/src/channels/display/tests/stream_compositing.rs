@@ -264,6 +264,28 @@ async fn a_dest_larger_than_its_surface_is_painted_only_on_the_surface() {
 }
 
 #[tokio::test]
+async fn an_oversized_surface_bounds_its_streams_as_the_mirror_holds_it() {
+    // The mirror clamps a surface declared past the cap rather than
+    // refusing it, so it has pixels for a stream to paint into.
+    use crate::display::MAX_SURFACE_DIMENSION;
+    let declared = (MAX_SURFACE_DIMENSION + 1, TEST_FRAME.1);
+    let (painted, _) = stream_frame_paints_on(
+        Some(declared),
+        TEST_FRAME,
+        TEST_FRAME,
+        Clip::none(),
+        None,
+        stream_flags::TOP_DOWN,
+        (0, 0, declared.0, declared.1),
+    )
+    .await;
+    assert_eq!(
+        painted_rects(&painted),
+        vec![(0, 0, MAX_SURFACE_DIMENSION, TEST_FRAME.1)]
+    );
+}
+
+#[tokio::test]
 async fn a_stream_on_a_surface_never_created_paints_nothing() {
     // Without a surface there is no extent to bound the work by,
     // and the surface mirror has nowhere to put the pixels.

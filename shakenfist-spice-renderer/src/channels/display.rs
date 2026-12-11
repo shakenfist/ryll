@@ -893,10 +893,9 @@ pub struct DisplayChannel {
     jpeg_decoder: Arc<dyn JpegDecoder>,
     image_cache: BoundedImageCache,
     streams: HashMap<u32, StreamState>,
-    /// Each live surface's size as `SURFACE_CREATE` gave it, which is
-    /// what bounds the pixels a stream frame is composed into. Ids the
-    /// surface mirror would refuse are not held, so a server cannot
-    /// grow this without limit.
+    /// Each live surface's size, clamped as the surface mirror clamps
+    /// it: the bound on what a stream frame is composed into. Ids the
+    /// mirror would refuse are not held, so a server cannot grow this.
     surface_sizes: HashMap<u32, (u32, u32)>,
     capture: Option<Arc<dyn CaptureSink>>,
     byte_counter: Arc<ByteCounter>,
@@ -1446,8 +1445,8 @@ impl DisplayChannel {
                         .publish(surface.width, surface.height);
                 }
                 if surface.surface_id < MAX_SURFACE_ID {
-                    self.surface_sizes
-                        .insert(surface.surface_id, (surface.width, surface.height));
+                    let size = crate::DisplaySurface::clamped_size(surface.width, surface.height);
+                    self.surface_sizes.insert(surface.surface_id, size);
                 }
 
                 self.events

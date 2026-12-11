@@ -53,20 +53,19 @@ Version history:
   channel has linked, including in every build without the `audio`
   feature.  Additive.
 - **1.7** — added `frames_dropped_empty_dest` to each stream in the
-  `stats` result, counting frames a server sent with a dest rect that
-  encloses no pixels, which used to be counted as painted.  Added the
-  `paste_not_enabled` error code, returned by `paste` in a session
-  started without `--enable-paste-as-keystrokes`.  Added
+  `stats` result, counting frames decoded but not painted (the
+  field's row lists why), which had been counted as painted.  It
+  first counted only an empty dest rect; the other reasons came
+  later without a version bump, as the field's shape did not change.
+  Added the `paste_not_enabled` error code, returned by `paste` in a
+  session started without `--enable-paste-as-keystrokes`.  Added
   `starts_refused` to the `playback` object, counting `PLAYBACK_START`
   messages refused for a channel count or sample rate no output could
   serve; `starts` now counts only the STARTs acted on.  The fields and
   the code are additive; the `paste` answer is a deliberate behaviour
   change: in such a session v1.6 answered `ok` and then typed nothing
   and sent no event, so a client that took that `ok` as success was
-  already wrong, and now hears so.  `frames_dropped_empty_dest`
-  later came to count every frame decoded and not painted, whatever
-  the reason, without a version change: its shape is unchanged, and
-  "decoded but not painted" is what a client reading it learns.
+  already wrong, and now hears so.
 - **1.8** — added `channel_id` to [`screenshot`](#screenshot)'s
   params.  A multi-monitor SPICE session gives each monitor its own
   display channel, each with its own surface 0, so before this only

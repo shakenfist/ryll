@@ -101,6 +101,15 @@ impl fmt::Display for Unpainted {
 /// builds and nothing else, or why nothing may be painted at all.
 /// `surface` is `None` for a surface the channel has not seen created.
 ///
+/// A frame with no surface is refused, where a draw would have the
+/// surface mirror auto-create one sized by its own extent: that extent
+/// is the server-chosen dest, the one thing this function exists not
+/// to trust. No supported server streams before the surface exists.
+/// spice-server puts every stream on surface 0 (`marshall_stream_start`
+/// in `dcc-send.cpp`), and `dcc_start`, GL scanout and the
+/// streaming-agent channel each send `SURFACE_CREATE` before any
+/// `STREAM_CREATE`; andris does the same.
+///
 /// The surface bounds the work, not only the picture. The server picks
 /// the dest, and the wire's edges allow one four billion pixels wide;
 /// scaling a 2x2 frame to fill even a 16384x4096 dest would build
