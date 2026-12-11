@@ -7041,7 +7041,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "ryll"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "arboard",
@@ -7372,7 +7372,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-compression"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -7396,7 +7396,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -7417,7 +7417,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-rdp"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -7445,7 +7445,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-renderer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -7477,7 +7477,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-usbredir"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -7485,7 +7485,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-webrtc"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "async-trait",
