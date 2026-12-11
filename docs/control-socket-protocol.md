@@ -900,7 +900,7 @@ Each stream object:
 | `frames_received` | u64 | Frames received, decodable or not. |
 | `frames_decoded_ok` | u64 | Frames decoded and painted. |
 | `frames_decode_failed` | u64 | Frames the decoder failed on. |
-| `frames_dropped_empty_dest` | u64 | From v1.7. Frames decoded but not painted, because the stream's dest rect encloses no pixels (`right <= left`, or `bottom <= top`). A server chooses that rect, so it can send one. |
+| `frames_dropped_empty_dest` | u64 | From v1.7. Frames decoded but not painted: the stream's dest rect encloses no pixels (`right <= left`, or `bottom <= top`) or is larger than any surface could hold, or the stream's clip leaves none of that dest visible or is too complex to merge. The server chooses the rect and the clip, so it can send any of these; ryll's log says which. The first reason is the one v1.7 introduced the counter for; the others were added to it without a version change, because the field's shape is unchanged and a client reading it learns only that frames went unpainted. |
 | `created_at_secs` | f64 | When the stream was created, in seconds since the session started. |
 | `destroyed_at_secs` | f64 or null | When the stream was destroyed, on the same clock; `null` while it is open. |
 

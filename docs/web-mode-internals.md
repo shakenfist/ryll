@@ -291,7 +291,10 @@ Three properties are worth knowing before reading that file:
 - **The loop only lowers.** `EncoderTask` holds an offer to the
   target the encoder derived from its surface, so an estimate above
   the derived target changes nothing and a session on a fat path
-  encodes exactly what it encoded before any of this existed. A
+  encodes exactly what it encoded before any of this existed. The
+  estimator starts at, and is capped at, the encoder's 20 Mbit/s
+  clamp plus the non-video allowance an offer takes off the top, so
+  its best estimate offers video the whole clamp. A
   resize re-derives the ceiling and puts the standing offer back on
   the new encoder.
 - **There is no pacer.** `configure_congestion_control` would install
@@ -707,7 +710,12 @@ from the wire to the encoder:
   feedback — is for the interceptors rather than for this crate.
 - `run_video_rtcp_pump` (`bridge.rs`) polls the video track for
   `TrackLocalEvent::OnRtcpPacket` and turns a marked keyframe request
-  into `EncoderControl::RequestKeyframe`. Its join handle joins the
+  into `EncoderControl::RequestKeyframe`, answering at most one every
+  500 ms (`MIN_KEYFRAME_INTERVAL` in `rtcp.rs`). A viewer waiting for a
+  keyframe re-asks until one arrives, and a lossy one can ask
+  continuously; each answer makes the next frame an IDR, so answering
+  them all would multiply the bitrate on the path the congestion loop
+  is trying to relieve. Its join handle joins the
   same list as the datachannel pumps, so `close()` reaps it.
 - `BridgeEvents::request_keyframe` is the one place a request is
   made, shared with the `Connected` path, so a full channel is

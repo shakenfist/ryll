@@ -21,18 +21,95 @@
 //!   is exactly why it is worth having: the first server that does
 //!   will not have to be debugged through an upside-down desktop.
 //!
-//! [`compose`] does the pixel work for all three and hands back the
-//! pieces to paint. Deciding *where* a clip allows painting is not its
-//! job: that is [`crate::display::clip::clip_area`], which the draw
-//! path has used since clips were honoured there, and a stream's clip
-//! is the same clip with the same rules. This module is the pixels
-//! alone, and lives outside the display channel because that file is
-//! 6,500 lines of message handling already.
+//! [`visible_area`] says where a frame may be painted, or why it may
+//! not be painted anywhere, and [`compose`] does the pixel work for all
+//! three and hands back the pieces to paint. The clip itself is reduced
+//! by [`crate::display::clip::clip_area`], which the draw path has used
+//! since clips were honoured there: a stream's clip is the same clip
+//! with the same rules.
+
+use std::fmt;
 
 use shakenfist_spice_compression::limits;
 use shakenfist_spice_compression::video::{DecodedFrame, VideoDecoderError};
+use shakenfist_spice_protocol::messages::Clip;
 
-use crate::display::clip::Ltrb;
+use crate::display::clip::{clip_area, ClipArea, Ltrb, MAX_CLIP_RECTS};
+
+/// Why a decoded stream frame paints nothing.
+///
+/// Every one of these is counted in `frames_dropped_empty_dest`, the
+/// "decoded but not painted" counter; this is what the log line says
+/// to tell them apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Unpainted {
+    /// The dest encloses no pixels.
+    EmptyDest,
+    /// The dest is larger than any surface could hold.
+    DestTooLarge,
+    /// The clip and the dest do not meet.
+    Hidden,
+    /// The clip needs more than [`MAX_CLIP_RECTS`] rectangles once
+    /// merged, so what it leaves visible is unknown and nothing is
+    /// painted. `sent` is how many rectangles the server listed.
+    ClipTooComplex { sent: usize },
+}
+
+impl Unpainted {
+    /// The reasons a new clip can change.
+    pub(crate) const BY_CLIP: u8 = Self::Hidden.bit() | Self::ClipTooComplex { sent: 0 }.bit();
+
+    /// A bit of its own per reason, so a stream can remember which it
+    /// has already warned about.
+    pub(crate) const fn bit(self) -> u8 {
+        match self {
+            Self::EmptyDest => 1,
+            Self::DestTooLarge => 2,
+            Self::Hidden => 4,
+            Self::ClipTooComplex { .. } => 8,
+        }
+    }
+}
+
+impl fmt::Display for Unpainted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::EmptyDest => f.write_str("encloses no pixels"),
+            Self::DestTooLarge => f.write_str("is larger than any surface can hold"),
+            Self::Hidden => f.write_str("is wholly outside the stream's clip"),
+            Self::ClipTooComplex { sent } => write!(
+                f,
+                "has a clip of {sent} rectangles that needs more than \
+                 {MAX_CLIP_RECTS} once merged, so what it leaves visible is unknown"
+            ),
+        }
+    }
+}
+
+/// The size of a dest a frame can be painted into, or why it cannot.
+///
+/// The cap is the one every decoder sizes its output with. Scaling to
+/// a dest past it would allocate the absurd size before anyone
+/// noticed: the wire's edges allow a dest four billion pixels wide,
+/// which is 64 GiB of RGBA.
+fn paintable_size(dest: Ltrb) -> Result<(u32, u32), Unpainted> {
+    let (width, height) = size_of(dest).ok_or(Unpainted::EmptyDest)?;
+    limits::rgba_len(width as usize, height as usize).ok_or(Unpainted::DestTooLarge)?;
+    Ok((width, height))
+}
+
+/// Where a frame for `dest` may be painted under `clip`: the visible
+/// rectangles as [`compose`] takes them, an empty list meaning the
+/// whole dest, or why nothing may be painted at all.
+pub(crate) fn visible_area(clip: &Clip, dest: Ltrb) -> Result<Vec<Ltrb>, Unpainted> {
+    paintable_size(dest)?;
+    match clip_area(clip, dest) {
+        ClipArea::Whole => Ok(Vec::new()),
+        ClipArea::Rects(rects) => Ok(rects),
+        ClipArea::Nothing => Err(Unpainted::Hidden),
+        ClipArea::TooComplex { sent } => Err(Unpainted::ClipTooComplex { sent }),
+    }
+}
 
 /// One piece of a stream frame, with where it goes.
 ///
@@ -171,28 +248,31 @@ fn sub_image(rgba: &[u8], width: u32, origin: (u32, u32), window: Ltrb) -> Optio
 
 /// Compose a decoded stream frame into the tiles that may be painted.
 ///
-/// `frame` is the decoder's output. `stream_size` is the size
-/// `STREAM_CREATE` declared, which is the picture inside it — pass
-/// `(0, 0)` to take the decoder's word for it. `dest` is where the
-/// frame goes, and `clip` is that dest's visible rectangles as
-/// [`crate::display::clip::clip_area`] reduced them, with an empty
-/// slice meaning the whole dest, exactly as a draw's event carries it.
+/// `frame` is the decoder's output. `stream_size` is the size the
+/// message declared for the picture inside it: `STREAM_DATA_SIZED`'s
+/// own, or `STREAM_CREATE`'s for a plain `STREAM_DATA` — pass `(0, 0)`
+/// to take the decoder's word for it. `dest` is where the frame goes,
+/// and `clip` is what [`visible_area`] made of it: that dest's visible
+/// rectangles, with an empty slice meaning the whole dest exactly as a
+/// draw's event carries it, or `None` when nothing is visible.
 ///
 /// The order is crop, flip, scale, slice: the padding is not picture
 /// and must go before the rows are counted, and the clip is in surface
 /// coordinates, so it can only be applied once the pixels are at their
 /// final size and place.
 ///
-/// Returns an empty list when there is nothing to paint: a dest that
-/// encloses no pixels, or one no surface could hold. Returns an error
-/// only for a frame too short for the dimensions it claims, or one
-/// with no pixels at all, each of which is a decode failure and is
-/// counted as one.
+/// Returns an empty list when there is nothing to paint: no clip, a
+/// dest that encloses no pixels, or one no surface could hold — the
+/// latter two are what [`visible_area`] reports, checked again so no
+/// caller can make this allocate for them. Returns an error only for a
+/// frame too short for the dimensions it claims, or one with no pixels
+/// at all, each of which is a decode failure and is counted as one,
+/// whether or not it would have been painted.
 pub(crate) fn compose(
     frame: DecodedFrame,
     stream_size: (u32, u32),
     dest: Ltrb,
-    clip: &[Ltrb],
+    clip: Option<&[Ltrb]>,
     top_down: bool,
 ) -> Result<Vec<Tile>, VideoDecoderError> {
     let DecodedFrame {
@@ -218,22 +298,16 @@ pub(crate) fn compose(
             "decoder produced a {src_w}x{src_h} picture"
         )));
     }
+    // Checked after the frame, so a short one still counts as a decode
+    // failure, and before any pixel moves, so a stream under a window
+    // that covers it costs no scale per frame.
+    let (Some(clip), Ok((dest_w, dest_h))) = (clip, paintable_size(dest)) else {
+        return Ok(Vec::new());
+    };
     // A buffer longer than its own picture would shear every step
     // below, each of which indexes by stride.
     rgba.truncate(needed.unwrap_or(0));
     let (src_w, src_h) = crop_to(&mut rgba, (src_w, src_h), stream_size);
-
-    let Some((dest_w, dest_h)) = size_of(dest) else {
-        return Ok(Vec::new());
-    };
-    // The same cap every decoder sizes its output with. A dest no
-    // surface could hold is a dest nothing can be painted into, and
-    // scaling to it would allocate the absurd size before anyone
-    // noticed: the wire's edges allow a dest four billion pixels wide,
-    // which is 64 GiB of RGBA.
-    if limits::rgba_len(dest_w as usize, dest_h as usize).is_none() {
-        return Ok(Vec::new());
-    }
 
     if !top_down {
         flip_rows(&mut rgba, src_w, src_h);
@@ -275,7 +349,7 @@ mod tests {
     /// Take the decoder's word for the picture's size.
     const NO_DECLARED_SIZE: (u32, u32) = (0, 0);
     /// No clip: the whole dest is visible.
-    const UNCLIPPED: &[Ltrb] = &[];
+    const UNCLIPPED: Option<&[Ltrb]> = Some(&[]);
 
     /// A frame whose every pixel encodes its own position, so a
     /// scale, a flip or an offset is visible in the bytes.
@@ -447,7 +521,7 @@ mod tests {
             marked_frame(4, 4),
             NO_DECLARED_SIZE,
             (0, 0, 4, 4),
-            &[(2, 0, 4, 2)],
+            Some(&[(2, 0, 4, 2)]),
             true,
         )
         .expect("compose");
@@ -467,7 +541,7 @@ mod tests {
             marked_frame(4, 4),
             NO_DECLARED_SIZE,
             (0, 0, 4, 4),
-            &[(0, 0, 1, 1), (3, 3, 4, 4)],
+            Some(&[(0, 0, 1, 1), (3, 3, 4, 4)]),
             true,
         )
         .expect("compose");
@@ -487,7 +561,7 @@ mod tests {
             marked_frame(2, 2),
             NO_DECLARED_SIZE,
             (0, 0, 4, 4),
-            &[(2, 2, 4, 4)],
+            Some(&[(2, 2, 4, 4)]),
             true,
         )
         .expect("compose");
@@ -506,7 +580,7 @@ mod tests {
             marked_frame(4, 4),
             NO_DECLARED_SIZE,
             (0, 0, 4, 4),
-            &[(100, 100, 104, 104), (0, 0, 1, 1)],
+            Some(&[(100, 100, 104, 104), (0, 0, 1, 1)]),
             true,
         )
         .expect("compose");
@@ -523,7 +597,7 @@ mod tests {
             marked_frame(4, 4),
             NO_DECLARED_SIZE,
             (0, 0, 4, 4),
-            &[(1, 1, 1, 3), (2, 2, 4, 4)],
+            Some(&[(1, 1, 1, 3), (2, 2, 4, 4)]),
             true,
         )
         .expect("compose");
@@ -596,5 +670,68 @@ mod tests {
             compose(frame, NO_DECLARED_SIZE, (0, 0, 4, 4), UNCLIPPED, true).expect("compose");
         assert_eq!(tiles[0].rgba.len(), 4 * 4 * 4);
         assert_eq!(pixel(&tiles[0], 3, 3), [3, 3, 0, 255]);
+    }
+
+    #[test]
+    fn a_frame_with_nothing_visible_is_checked_but_not_painted() {
+        let tiles = compose(
+            marked_frame(4, 4),
+            NO_DECLARED_SIZE,
+            (0, 0, 4, 4),
+            None,
+            true,
+        )
+        .expect("compose");
+        assert!(tiles.is_empty());
+        let short = DecodedFrame {
+            rgba: vec![0; 2 * 2 * 4 - 1],
+            width: 2,
+            height: 2,
+        };
+        assert!(
+            compose(short, NO_DECLARED_SIZE, (0, 0, 4, 4), None, true).is_err(),
+            "a short frame is a decode failure whether or not any of it shows"
+        );
+    }
+
+    #[test]
+    fn visible_area_says_why_nothing_may_be_painted() {
+        use shakenfist_spice_protocol::messages::Rect;
+
+        fn rect((left, top, right, bottom): (i32, i32, i32, i32)) -> Rect {
+            Rect {
+                left,
+                top,
+                right,
+                bottom,
+            }
+        }
+        let dest = (0, 0, 64, 64);
+        assert_eq!(visible_area(&Clip::none(), dest), Ok(Vec::new()));
+        assert_eq!(
+            visible_area(&Clip::rects(vec![rect((0, 0, 8, 8))]), dest),
+            Ok(vec![(0, 0, 8, 8)])
+        );
+        assert_eq!(
+            visible_area(&Clip::none(), (10, 10, 10, 20)),
+            Err(Unpainted::EmptyDest)
+        );
+        assert_eq!(
+            visible_area(&Clip::none(), (0, 0, 20_000, 4)),
+            Err(Unpainted::DestTooLarge)
+        );
+        assert_eq!(
+            visible_area(&Clip::rects(vec![rect((100, 100, 120, 120))]), dest),
+            Err(Unpainted::Hidden)
+        );
+        let diagonal: Vec<Rect> = (0..=MAX_CLIP_RECTS as i32)
+            .map(|i| rect((i, i, i + 1, i + 1)))
+            .collect();
+        assert_eq!(
+            visible_area(&Clip::rects(diagonal), (0, 0, 4096, 4096)),
+            Err(Unpainted::ClipTooComplex {
+                sent: MAX_CLIP_RECTS + 1
+            })
+        );
     }
 }

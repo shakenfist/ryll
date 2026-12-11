@@ -387,7 +387,9 @@ dest, else the stream's) as soon as it arrives, by
 things in this order:
 
 1. **Crops the padding.** A decoder may hand back a picture larger than the
-   stream declared, because H.264 dimensions round up to whole macroblocks.
+   message declared — `STREAM_DATA_SIZED`'s own width and height, else
+   `STREAM_CREATE`'s — because H.264 dimensions round up to whole
+   macroblocks.
    The surplus is padding, not picture, and scaling it in would squash the
    real pixels by the padding's width.
 2. **Flips the rows**, unless `STREAM_CREATE` set `TOP_DOWN`. spice-server
@@ -404,13 +406,15 @@ things in this order:
    a clipped draw is. A clip too complex to merge skips the frame, as it
    skips a draw.
 
-A dest rect that encloses no pixels (`right <= left`, or `bottom <= top`),
-or one no surface could hold, is still decoded, because an H.264 decoder
-that misses a packet loses its reference state, but nothing is painted and
-the frame is counted in the stream's `frames_dropped_empty_dest` rather
-than its `frames_decoded_ok`. A frame whose clip leaves none of its dest
-visible is counted there too: that counter is every frame that decoded and
-was not painted, and the log line says which of the two it was.
+A frame with nowhere to be painted is still decoded, because an H.264
+decoder that misses a packet loses its reference state, but nothing is
+painted, nothing is scaled, and the frame is counted in the stream's
+`frames_dropped_empty_dest` rather than its `frames_decoded_ok`. That
+counter is every frame that decoded and was not painted, for any of four
+reasons: the dest rect encloses no pixels (`right <= left`, or
+`bottom <= top`), the dest is larger than any surface could hold, the
+clip leaves none of the dest visible, or the clip is too complex to
+merge. The stream's warning, once per reason, says which.
 
 Currently supported codec types:
 - `1` (MJPEG): decoded by `MJpegVideoDecoder`, which wraps the

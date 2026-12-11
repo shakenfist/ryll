@@ -537,8 +537,8 @@ pub struct StreamStats {
     pub frames_decode_failed: u64,
     /// Frames decoded but not painted: the dest rect encloses no
     /// pixels or is larger than any surface could be, or the
-    /// stream's clip leaves none of that dest visible. The server's
-    /// log says which.
+    /// stream's clip leaves none of that dest visible or is too
+    /// complex to merge. The server's log says which.
     ///
     /// `#[serde(default)]` because v1.6 and earlier do not send it:
     /// minor versions interoperate in both directions, so a client

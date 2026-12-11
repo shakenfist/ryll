@@ -79,13 +79,15 @@ const FLOOR_BPS: f64 = 200_000.0;
 ///
 /// High on purpose: 20 Mbit/s is the ceiling the encoder's own
 /// derived target is clamped to (`target_bitrate_bps` in
-/// `shakenfist-spice-compression`), so an estimate at or above it
-/// cannot move the encoder, and a connection on a fat path behaves
-/// exactly as it did before this loop existed. Starting at a
-/// conservative rate instead — GCC's own 300 kbit/s default — would
-/// throttle every session on a LAN for the first few seconds while
-/// the estimator ramped up to a limit that was never there.
-const INITIAL_ESTIMATE_BPS: f64 = 20_000_000.0;
+/// `shakenfist-spice-compression`), and this is that plus the
+/// [`NON_VIDEO_ALLOWANCE_BPS`] an offer takes off the top, so an
+/// estimate at or above it offers video the whole clamp and cannot
+/// move the encoder: a connection on a fat path behaves exactly as it
+/// did before this loop existed. Starting at a conservative rate
+/// instead — GCC's own 300 kbit/s default — would throttle every
+/// session on a LAN for the first few seconds while the estimator
+/// ramped up to a limit that was never there.
+const INITIAL_ESTIMATE_BPS: f64 = 20_000_000.0 + NON_VIDEO_ALLOWANCE_BPS;
 
 /// GCC's floor for its own target. Deliberately below [`FLOOR_BPS`]:
 /// the estimator should be free to say how bad the path really is,
@@ -321,6 +323,17 @@ mod tests {
             "video is not alone on the link; the allowance is what keeps the \
              budget honourable"
         );
+    }
+
+    #[tokio::test]
+    async fn an_estimate_at_the_ceiling_offers_video_the_whole_clamp() {
+        // The ceiling is where the estimator starts and the most it
+        // will say, so a perfect path reports it. Offering less than
+        // the encoder's own 20 Mbit/s clamp would lower the largest
+        // surfaces on a LAN, where nothing should change.
+        let (mut offers, mut rx) = offers();
+        offers.offer(ESTIMATOR_CEILING_BPS);
+        assert_eq!(offered(&mut rx), vec![20_000_000]);
     }
 
     #[tokio::test]

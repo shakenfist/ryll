@@ -25,7 +25,7 @@
 //! that event.
 
 use std::collections::VecDeque;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rtc::interceptor::{Attribute, Interceptor, Packet, Slot, StreamInfo, TaggedPacket};
 use rtc::rtcp::payload_feedbacks::full_intra_request::FullIntraRequest;
@@ -46,19 +46,6 @@ use webrtc::peer_connection::Registry;
 /// generator or an arrival recorder.
 pub(crate) const KEYFRAME_FORWARDER_SLOT: usize = 14_000;
 
-/// Passes inbound keyframe requests to the application and drops
-/// every other inbound RTCP packet.
-///
-/// Marking is per packet rather than per batch: a browser bundles a
-/// PLI with the receiver report it was due to send anyway, and the
-/// report is the interceptors' business. What this keeps, it narrows
-/// the batch down to.
-///
-/// Re-emitting a copy would not work in place of marking. On the
-/// interceptor belt a packet an interceptor emits rejoins the list
-/// *behind* itself, so there is no position from which to forward
-/// past the end of the chain; the mark instead lets the packet finish
-/// the walk, and the stage that ends the inbound RTCP path reads it.
 /// Put the keyframe-request forwarder on `registry`.
 ///
 /// Inbound RTCP stops at the end of the chain unless something on the
@@ -72,6 +59,19 @@ pub(crate) fn configure_keyframe_forwarding(registry: Registry) -> Registry {
     )
 }
 
+/// Passes inbound keyframe requests to the application and drops
+/// every other inbound RTCP packet.
+///
+/// Marking is per packet rather than per batch: a browser bundles a
+/// PLI with the receiver report it was due to send anyway, and the
+/// report is the interceptors' business. What this keeps, it narrows
+/// the batch down to.
+///
+/// Re-emitting a copy would not work in place of marking. On the
+/// interceptor belt a packet an interceptor emits rejoins the list
+/// *behind* itself, so there is no position from which to forward
+/// past the end of the chain; the mark instead lets the packet finish
+/// the walk, and the stage that ends the inbound RTCP path reads it.
 pub(crate) struct KeyframeRequestForwarder {
     read_queue: VecDeque<TaggedPacket>,
     write_queue: VecDeque<TaggedPacket>,
@@ -151,7 +151,8 @@ impl Interceptor for KeyframeRequestForwarder {
 
 /// Whether a packet batch carries a keyframe request.
 ///
-/// Used by the bridge's RTCP pump on the batch
+/// Used by the bridge's RTCP pump, through
+/// [`KeyframeRequestThrottle::answer`], on the batch
 /// `TrackLocalEvent::OnRtcpPacket` delivers. The forwarder has
 /// already narrowed that batch to keyframe requests, so this is a
 /// second check rather than the only one: a batch reaches the pump
@@ -161,6 +162,59 @@ pub(crate) fn asks_for_keyframe(packets: &[Box<dyn rtc::rtcp::Packet>]) -> bool 
     packets
         .iter()
         .any(|packet| is_keyframe_request(packet.as_ref()))
+}
+
+/// The least time between two keyframes answered for a viewer's RTCP
+/// requests.
+///
+/// A viewer waiting for a keyframe asks again every few hundred
+/// milliseconds until one arrives, and a lossy or misbehaving one can
+/// ask continuously. Each answered request makes the next frame an
+/// IDR, several times the size of the frames around it, so answering
+/// every one would multiply the bitrate on exactly the path the
+/// congestion loop is trying to relieve. A request inside the interval
+/// is already being answered by the keyframe the last one asked for.
+pub(crate) const MIN_KEYFRAME_INTERVAL: Duration = Duration::from_millis(500);
+
+/// Decides which of a viewer's keyframe requests to answer.
+///
+/// Only RTCP requests pass through here. The keyframe the bridge asks
+/// for when a viewer connects does not, so a request that arrives just
+/// after it is still answered.
+#[derive(Default)]
+pub(crate) struct KeyframeRequestThrottle {
+    last_answered: Option<Instant>,
+    /// Requests refused since the last one answered.
+    suppressed: u64,
+}
+
+impl KeyframeRequestThrottle {
+    /// Whether `packets`, arriving at `now`, ask for a keyframe that
+    /// should be made.
+    pub(crate) fn answer(&mut self, packets: &[Box<dyn rtc::rtcp::Packet>], now: Instant) -> bool {
+        asks_for_keyframe(packets) && self.admit(now)
+    }
+
+    fn admit(&mut self, now: Instant) -> bool {
+        if self
+            .last_answered
+            .is_some_and(|at| now.saturating_duration_since(at) < MIN_KEYFRAME_INTERVAL)
+        {
+            self.suppressed = self.suppressed.saturating_add(1);
+            return false;
+        }
+        // Taken outside the macro, which evaluates nothing when debug
+        // logging is off.
+        let suppressed = std::mem::take(&mut self.suppressed);
+        if suppressed > 0 {
+            tracing::debug!(
+                suppressed,
+                "WebrtcBridge: keyframe requests inside the minimum interval went unanswered",
+            );
+        }
+        self.last_answered = Some(now);
+        true
+    }
 }
 
 #[cfg(test)]
@@ -317,5 +371,38 @@ mod tests {
         );
         assert!(forwarder.poll_write().is_some(), "second out");
         assert!(forwarder.poll_write().is_none());
+    }
+
+    #[test]
+    fn keyframe_requests_inside_the_interval_are_not_answered() {
+        let mut throttle = KeyframeRequestThrottle::default();
+        let start = Instant::now();
+        assert!(
+            throttle.answer(&[pli()], start),
+            "the first request is answered"
+        );
+        assert!(
+            !throttle.answer(&[receiver_report()], start + MIN_KEYFRAME_INTERVAL),
+            "a batch that asks for nothing is not answered"
+        );
+        for ms in [1, 100, 499] {
+            assert!(
+                !throttle.answer(&[pli()], start + Duration::from_millis(ms)),
+                "{ms} ms after an answered request"
+            );
+        }
+        assert_eq!(throttle.suppressed, 3);
+        assert!(
+            throttle.answer(&[pli()], start + MIN_KEYFRAME_INTERVAL),
+            "the next request after the interval is answered"
+        );
+        assert_eq!(throttle.suppressed, 0, "and the refusals were reported");
+        assert!(
+            !throttle.answer(
+                &[pli()],
+                start + MIN_KEYFRAME_INTERVAL + Duration::from_millis(1)
+            ),
+            "the interval runs from the last answered request, not the first"
+        );
     }
 }

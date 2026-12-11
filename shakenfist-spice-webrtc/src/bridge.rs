@@ -38,7 +38,7 @@ use tokio::task::JoinHandle;
 use crate::bind_addrs::UdpBindPolicy;
 use crate::bitrate::configure_send_side_estimate;
 use crate::gathering::GATHER_TIMEOUT;
-use crate::rtcp::{asks_for_keyframe, configure_keyframe_forwarding};
+use crate::rtcp::{configure_keyframe_forwarding, KeyframeRequestThrottle};
 use crate::sticky::StickySignal;
 
 // The protocol-level types come from `rtc`, the sans-io core, because
@@ -600,11 +600,8 @@ async fn run_dc_pump(dc: Arc<dyn DataChannel>, events: Arc<BridgeEvents>, source
 ///
 /// A viewer that has lost its IDR — a packet NACK could not recover,
 /// a backgrounded tab, a decoder reset — says so with RTCP, and the
-/// only thing that can answer is the encoder behind this bridge.
-/// Before this pump existed ryll advertised `nack pli` in every
-/// answer (`configure_nack` registers it on the media engine) and
-/// read none of it, so a viewer's only way back to a picture was to
-/// reconnect (#789).
+/// only thing that can answer is the encoder behind this bridge. The
+/// answers are throttled; see [`KeyframeRequestThrottle`].
 ///
 /// `OnRtcpPacket` only fires for packets an interceptor marked
 /// [`Attribute::DeliverToApplication`](rtc::interceptor::Attribute),
@@ -615,13 +612,14 @@ async fn run_dc_pump(dc: Arc<dyn DataChannel>, events: Arc<BridgeEvents>, source
 /// causes — the same exit `run_dc_pump` has, and the reason
 /// `close()` aborts the handles only as a backstop.
 async fn run_video_rtcp_pump(track: Arc<TrackLocalStaticRTP>, events: Arc<BridgeEvents>) {
+    let mut throttle = KeyframeRequestThrottle::default();
     while let Some(event) = track.poll().await {
         // `TrackLocalEvent` is `#[non_exhaustive]`, and a variant
         // this bridge has no answer for is not an error.
         let TrackLocalEvent::OnRtcpPacket(packets) = event else {
             continue;
         };
-        if asks_for_keyframe(&packets) {
+        if throttle.answer(&packets, std::time::Instant::now()) {
             events.request_keyframe("rtcp keyframe request");
         }
     }
