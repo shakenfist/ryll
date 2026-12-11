@@ -97,10 +97,6 @@
       "sha": "2849a4473e119cc48e987ae2f5a3133cdd3ecb27",
       "date": "2026-12-09"
     },
-    "docs/features.md": {
-      "sha": "b3186aff08d5eebad17de6374917a7f6c8887363",
-      "date": "2026-12-09"
-    },
     "docs/index.md": {
       "sha": "9bdff52ca680138f7d69702a18567bda29b4a911",
       "date": "2026-12-09"
@@ -121,10 +117,6 @@
       "sha": "518de92ccf3999ad33e5104a4a519d0d1fb24b51",
       "date": "2026-08-18"
     },
-    "docs/multi-mode-parity.md": {
-      "sha": "7554ddbb6fdc61a7ac785cd4bec72decff0d46ad",
-      "date": "2026-12-09"
-    },
     "docs/portability.md": {
       "sha": "dc06c44e9d9a0e7fe4888d35adb50908ab37fc7d",
       "date": "2026-10-16"
@@ -140,10 +132,6 @@
     "docs/session-lifecycle.md": {
       "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
       "date": "2026-12-09"
-    },
-    "docs/web-frontend.md": {
-      "sha": "80dad03e781c51dd81ec8ba1b6bc73f2af4a1a58",
-      "date": "2026-11-29"
     },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
@@ -197,20 +185,12 @@
       "sha": "d4c035f75ff736716422ecdd2ecd129d146eac89",
       "date": "2026-11-22"
     },
-    "ryll/src/app/ui/keys.rs": {
-      "sha": "883d705349a37f962f783d9120ce68c51cecdb9f",
-      "date": "2026-11-27"
-    },
     "ryll/src/app/ui/notifications_panel.rs": {
       "sha": "bfd2f2ece562396c31566edbd8142fcd6c89e0a7",
       "date": "2026-11-22"
     },
     "ryll/src/app/ui/region_select.rs": {
       "sha": "64cc3cece0b360ea24b10f2e5b53dcd555ec2d01",
-      "date": "2026-11-22"
-    },
-    "ryll/src/app/ui/surface.rs": {
-      "sha": "2d608ad604e5b08daa8c6582a63dd3753f397b25",
       "date": "2026-11-22"
     },
     "ryll/src/app/ui_state.rs": {
@@ -224,14 +204,6 @@
     "ryll/src/config.rs": {
       "sha": "02ab9fde0444561003cf645f7918666177dce78c",
       "date": "2026-11-22"
-    },
-    "ryll/src/input_egui.rs": {
-      "sha": "44b5e6e108ab73c57fadd40d5e279be56694ff12",
-      "date": "2026-11-03"
-    },
-    "ryll/src/rdp.rs": {
-      "sha": "81e0ca0cc6a37d6df2e647c0133fe63ac229182c",
-      "date": "2026-11-23"
     },
     "ryll/src/reconnect_policy.rs": {
       "sha": "ea6dece117a787eda8c7eb2a8f01fbc41455f4a2",
@@ -252,10 +224,6 @@
     "ryll/src/web/assets.rs": {
       "sha": "14bf58b6af695a60888196dc18be4d8f69c2ed8c",
       "date": "2026-09-18"
-    },
-    "ryll/src/web/assets/app.js": {
-      "sha": "6828b0038ebbfe077d6c5deb98c904288557f9b4",
-      "date": "2026-11-03"
     },
     "ryll/src/web/assets/index.html": {
       "sha": "d2000983e09c5a1db2688664c4420a16cb9c4e80",
@@ -485,10 +453,6 @@
       "sha": "cc827463f21058b34732ffb42bc4dcb120bee6c5",
       "date": "2026-11-23"
     },
-    "shakenfist-spice-renderer/src/channels/inputs.rs": {
-      "sha": "c04dec6af016ebf70ab1fed067fa2c4cbde511b9",
-      "date": "2026-11-23"
-    },
     "shakenfist-spice-renderer/src/channels/test_support.rs": {
       "sha": "be4d5a1a4dd9a7a0e6245ee72c76c1ba5669841b",
       "date": "2026-11-07"
@@ -537,10 +501,6 @@
       "sha": "1983ac9f5a058874e3894f188050bce525a6ad62",
       "date": "2026-11-07"
     },
-    "shakenfist-spice-renderer/src/lib.rs": {
-      "sha": "e58afb1d1a8981b0a3c51643bb8b87a8fad26074",
-      "date": "2026-11-23"
-    },
     "shakenfist-spice-renderer/src/log_config.rs": {
       "sha": "7339aea51a0a9ff9efbb09f489e17bae62df7315",
       "date": "2026-07-21"
@@ -560,10 +520,6 @@
     "shakenfist-spice-renderer/src/opcode_counters.rs": {
       "sha": "6f04c73ca1a65cfe0cb5bda88a53e2633dfb0d02",
       "date": "2026-09-19"
-    },
-    "shakenfist-spice-renderer/src/pointer.rs": {
-      "sha": "57850ef107d48b82b58569cc6b3256ef5501d264",
-      "date": "2026-11-07"
     },
     "shakenfist-spice-renderer/src/session_state.rs": {
       "sha": "cf5eb172a1a1a2422cfba88de023c7c3a8ebfdcc",
