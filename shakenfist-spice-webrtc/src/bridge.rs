@@ -197,21 +197,21 @@ const OPUS_PAYLOAD_TYPE: u8 = 111;
 
 /// Opus RTP clock rate per RFC 7587 §4.1: always 48 kHz, even for
 /// narrowband mono streams.
-const AUDIO_SAMPLE_RATE_HZ: u32 = 48_000;
+pub(crate) const AUDIO_SAMPLE_RATE_HZ: u32 = 48_000;
 
 /// One Opus frame per 20 ms RTP packet — the WebRTC default and the
 /// "standard" Opus frame size per RFC 6716 §2.1.4. 50 packets/s.
 const AUDIO_FRAME_DURATION_MS: u64 = 20;
 
 /// 48 kHz × 20 ms = 960 samples per Opus frame, mono.
-const AUDIO_SAMPLES_PER_FRAME: usize =
+pub(crate) const AUDIO_SAMPLES_PER_FRAME: usize =
     (AUDIO_SAMPLE_RATE_HZ as usize / 1000) * (AUDIO_FRAME_DURATION_MS as usize);
 
 /// Output buffer size for the Opus encoder. Opus packets at 64 kbps
 /// for 20 ms frames are well under 200 bytes, but the libopus API
 /// wants a generously-sized scratch buffer; 1500 fits any
 /// realistic configuration.
-const AUDIO_OPUS_BUF_BYTES: usize = 1500;
+pub(crate) const AUDIO_OPUS_BUF_BYTES: usize = 1500;
 
 /// Synthetic-tone frequency for the synthetic audio pump.
 const AUDIO_TONE_HZ: f64 = 440.0;
