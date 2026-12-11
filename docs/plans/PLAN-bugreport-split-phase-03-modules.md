@@ -793,7 +793,7 @@ Also in this commit:
 | A move commit quietly changes behaviour, and `make test` stays green because the test moved with it | The function-name invariant in the *Definition of done* is the mechanical guard: it fails if any function is lost, gained or renamed anywhere in `ryll/src`. Decision 4's table is the guard for tests specifically -- the reviewer checks each destination against it rather than counting. The master plan's own review note applies: `make test` is not evidence on its own. |
 | A sub-agent reformats, renames or improves while moving | Every brief carries the three-sentence prohibition above, and the management session reads each diff for edits that are not the move before committing. This is the failure mode the master plan names for every phase. |
 | `allow(dead_code)` ends up on modules that do not need it, hiding future dead code | Decision 3 inverts the default: add none, let the slim clippy lane name the modules, add only those, and record the list. The lane exists because of phase 2's review round 1; before that there was nothing to ask. |
-| `bugreport/zip.rs` lands over the 800-line target | Decision 1 accepts it with the measurement stated, and the *Definition of done* pins it at no more than 830 so an accident still fails. Phase 4 removes about 25 lines from this file. |
+| `bugreport/zip.rs` lands over the 800-line target | Decision 1 accepts it with the measurement stated, and the *Definition of done* pins it at no more than 910 so an accident still fails. It was pinned at 830 until the 2026-12-12 rebase carried `develop`'s 72-line `test_bug_report_populated_runtime_metrics_in_zip` into this file. Phase 4 removes about 25 lines from it. |
 | The split leaves a `use` cycle between `traffic` and `bugreport` | `traffic/budget.rs` holds `write_newest_pcap` and `report_pcap_budget`, which `bugreport/zip.rs` calls, and nothing in `traffic/` calls into `bugreport/`. Rust permits module cycles anyway; the check is that the dependency stays one-way, and step 3b reports if it cannot. |
 
 ## Definition of done
@@ -809,26 +809,45 @@ Also in this commit:
   ```
   names() { git grep -hoP '^\s*(pub(\([a-z():]+\))? )?(async )?fn \K\w+' \
     $1 -- ryll/src | sort; }
-  diff <(names honest-stats-2026-11-29) <(names HEAD)
+  diff <(names 01016f0f) <(names HEAD)
   ```
 
-  On `honest-stats-2026-11-29`, which is this branch's base,
-  that extraction yields 947 names with md5
-  `3ef655360c7f3b765ca1cd91176c4d6b`. Every move is name-preserving,
-  so any other line in the diff is a function this phase lost,
-  gained or renamed by accident.
+  `01016f0f` is this branch's base: `origin/develop` at the
+  2026-12-12 rebase. That extraction yields 1,165 names with md5
+  `38f72a78e73eab17916419ebda9f4eb3`. Every move is
+  name-preserving, so any other line in the diff is a function
+  this phase lost, gained or renamed by accident.
 
-  This criterion catches a test *deleted* during a move, which a
-  green `make test` does not. It does **not** catch a test
-  *disabled* during a move: strip a `#[test]` attribute and the
-  function is still there, so the census still reads 947 and
-  `make test` still exits 0, two tests short and silent about it.
-  Only the 460 figure below catches that, and step 3c is where it
-  happened. The two criteria are not redundant and neither
-  substitutes for the other.
-* Of the eleven files this phase creates, none exceeds 840
-  lines, and the two over 800 are `bugreport/assemble.rs` at 837
-  and `bugreport/zip.rs` at 830:
+  **Name the commit, never the branch.** This criterion read
+  `names honest-stats-2026-11-29` until 2026-12-12. That branch
+  kept moving after the phase was measured against it, reaching
+  1,055 names, so running the criterion as written reported about
+  110 functions lost -- which looks like catastrophic damage and
+  was an artefact of the baseline, not of the phase. A criterion
+  whose baseline can change underneath it is not a criterion.
+
+  This catches a test *deleted* during a move, which a green
+  `make test` does not. It does **not** catch a test *disabled*
+  during a move: strip a `#[test]` attribute and the function is
+  still there, so the census is unchanged and `make test` still
+  exits 0, two tests short and silent about it. Step 3c is where
+  that happened. What catches it is the attribute census, which
+  must print the same number twice:
+
+  ```
+  for r in 01016f0f HEAD; do \
+    git grep -h '^\s*#\[test\]' $r -- ryll/src | wc -l; done
+  ```
+
+  Both reads are **503**. This replaces the "ryll binary's
+  unit-test count is still 460" criterion that stood here until
+  2026-12-12: 460 was measured on a base that `develop` has long
+  since passed, so the figure could only ever be checked by
+  rebuilding that base, while the attribute census compares the
+  two trees that actually matter and needs no build at all.
+* Of the eleven files this phase creates, none exceeds 910
+  lines, and the two over 800 are `bugreport/zip.rs` at 900
+  and `bugreport/assemble.rs` at 837:
 
   ```
   wc -l ryll/src/traffic/*.rs ryll/src/snapshot/*.rs \
@@ -907,9 +926,12 @@ Also in this commit:
 * `make lint` exits 0, printing "Slim renderer check passed",
   and includes the `-p ryll --no-default-features --all-targets`
   lane phase 2 added. `make test` reports no failures
-  workspace-wide, and the ryll binary's unit-test count is still
-  460, the figure measured on this branch's base and recorded in
-  the *Execution notes*.
+  workspace-wide: 2,129 passed, 0 failed, of which the ryll
+  binary's own unit tests are 608 (607 passed, 1 ignored). That
+  608 is a figure to compare against `develop`, not a constant
+  this phase preserves -- `develop` gained 148 ryll tests between
+  this branch's first base and its second. The invariant that
+  binds is the `#[test]` census above.
 * `pre-commit run --all-files` exits 0.
 * No `.git-blame-ignore-revs` is added, and `git blame -C -C`
   on three spot-checked moved functions -- one in
@@ -925,10 +947,13 @@ Also in this commit:
   the file and read the line you want out of the output. Checked
   the wrong way first here, and it looked like two of the three
   spot-checks had failed.
-* `git diff --name-only honest-stats-2026-11-29` lists only:
+* `git diff --name-only 01016f0f` lists only:
   `ryll/src/main.rs`, `ryll/src/testsupport.rs`, the eleven new
   files, the deleted `ryll/src/bugreport.rs`, the repointed
-  consumers under `ryll/src/`, `tools/source-size-baseline`,
+  consumers under `ryll/src/` -- which the 2026-12-12 rebase
+  added `ryll/src/app/ui/stats_bar.rs` to, because `develop`
+  taught that file to read `AppSnapshot` after this phase moved
+  it -- `tools/source-size-baseline`,
   `ARCHITECTURE.md`, and these five documentation files --
   `docs/diagnostics.md`, `docs/channel-diagnostics-audit.md`,
   `docs/multi-mode-parity.md`, `docs/rendering-pipeline.md` --
@@ -959,15 +984,16 @@ Also in this commit:
   the footnote from finding 11, and the *Execution* table
   records phase 2 as complete with merge commit `c0aedd8`.
 
-The diff criteria name `honest-stats-2026-11-29` rather than
-`origin/develop` because this branch was rebased onto that one
-before step 3a, so its commits are not in `origin/develop` yet
-and diffing against it would attribute `honest-stats`' changes
-to this phase. They name neither as plain `develop` for the
-reason phase 2 recorded: the primary clone keeps `develop`
-checked out, so a worktree's local branch is routinely several
-merges behind. Once #831 is on `develop` the two baselines
-coincide and either reads the same.
+The diff criteria named `honest-stats-2026-11-29` while that
+branch was this one's base and unmerged. #831 landed by squash on
+2026-12-05, so those commits are in `origin/develop` under
+different shas and that base is not an ancestor of it. The
+criteria now name `01016f0f`, the `origin/develop` commit this
+branch was rebased onto on 2026-12-12. They name the sha rather
+than `develop` or `origin/develop` for two reasons: the primary
+clone keeps `develop` checked out, so a worktree's local
+`develop` is routinely several merges behind, and a moving
+baseline is what broke the function-name census above.
 
 ## Execution notes
 
@@ -1334,11 +1360,83 @@ references fixed where the plan listed two, and three left alone
 as still-true or as accurate history. Both figures in the
 file-size criterion moved by one, from 836 and 829 to 837 and
 830, because step 3f added an import line to each of those two
-files after step 3e measured them.
+files after step 3e measured them. `bugreport/zip.rs` moved again
+on 2026-12-12, to 900, when the rebase carried `develop`'s
+72-line runtime-metrics test into it; the measured sizes that
+bind are the ones in the *Definition of done*, and the table
+above is the point-in-time reading step 3e took.
 
 **Back brief question 3 answered: yes.** This session may push
 and open the pull request once the *Definition of done* passes,
 on the same terms as phase 2.
+
+### 2026-12-12: the rebase onto `develop`, and what it had to carry
+
+The phase was implemented on 2026-11-30 and then sat unpushed
+until 2026-12-05 and unmerged until now. Two things had to be
+true before it could open a pull request, and the second is the
+only part of this phase that was not mechanical.
+
+**#831 merged by squash, so the base was never an ancestor of
+`develop`.** A plain `git rebase origin/develop` tries to
+re-apply #831's own commits and conflicts in six files for
+nothing. The command that works is
+`git rebase --onto origin/develop 0d59f45`, which replays only
+this phase's seventeen commits.
+
+**`develop` changed `ryll/src/bugreport.rs` in exactly the
+regions this phase moves.** Seven commits did, for 132
+insertions and 29 deletions, and `bugreport.rs` resolves as a
+single delete-vs-modify block: taking this branch's side of it
+silently reverts all seven, and the function-name census does
+**not** notice, because it compares names and not bodies. A body
+reverted to its pre-migration form still reads 1,165 names, and
+`make test` still passes. Each hunk was therefore read into
+whichever module now owns those lines:
+
+| `develop` commit | What it changed | Carried into |
+|---|---|---|
+| `1875e42a` Migrate the pcap writers to pcap-file 3 | `PcapPacket::new` became fallible; the error type moved to `pcap_file::pcap::PcapError` | `traffic/ring.rs`, `traffic/budget.rs` |
+| `79de8202` Derive the traffic filters from the channel list | `CHANNELS` became `pub(crate)`, with its doc and `TrafficBuffers`' rewritten | `traffic/mod.rs` |
+| `f186c1e9` Count the auto-snapshots that are on disk | `auto_snapshots_on_disk` became `Option<u64>`, with its doc, its `Default` and the issue-#433 fixture | `snapshot/mod.rs` |
+| `1e3f4d09` Say "?" when nothing has counted the zips | the null-not-zero assertions, and `stats_bar.rs` learning to read `AppSnapshot` | `snapshot/mod.rs`, `app/ui/stats_bar.rs` |
+| `83b49b25` Report no memory reading, not a zero one | `test_bug_report_populated_runtime_metrics_in_zip`, 72 lines | `bugreport/zip.rs` |
+| `3fa36362`, `a8ceccc5` | the `Unavailable` payload checked as JSON rather than substrings | `bugreport/zip.rs` |
+
+Two checks stood in for "nothing was silently reverted", because
+neither the census nor `make test` can see it:
+
+1. A grep per hunk, eighteen of them, asserting the `develop`
+   side of each change is present in the module that now owns it.
+   Run before the rebase it failed seventeen of eighteen, which
+   is what makes passing afterwards mean something.
+2. Every non-blank line of `develop`'s `bugreport.rs`, stripped
+   and sorted, compared against the same of the eleven new files
+   plus `testsupport.rs`. Forty-two lines of `develop`'s file
+   have no counterpart, and each is an import, a module doc, a
+   `pub(super)` the move added, the `entry_bytes` ->
+   `zip_entry_bytes` rename, or part of the re-export block step
+   3f deletes on purpose. **No function body is among them**,
+   which is the result the census cannot give.
+
+One thing the rebase broke that only the compiler caught:
+`develop` had added `AppSnapshot` to `stats_bar.rs`'s
+`use crate::bugreport::{...}`, a line this phase never touched
+because the pre-rebase branch did not import it there. The merge
+kept `develop`'s line naming a module that no longer holds the
+type, and `make build` failed on it. The fix is one import,
+amended into step 3c -- the commit that moves `AppSnapshot` --
+so every commit still builds.
+
+`tools/source-size-baseline` conflicted three times, trivially
+each time: `develop`'s figures were kept over the stale ones, and
+the phase's deletion of the `ryll/src/bugreport.rs` entry stands.
+
+Two items of bookkeeping that notes left outstanding turned out
+not to be: the master plan records phase 2 as complete with merge
+commit `c0aedd8`, which is right, and it records phase 3 as `In
+progress`, which is also right -- that cell becomes `Complete`
+when phase 4 closes it out, not here.
 
 ## Back brief
 
@@ -1386,7 +1484,11 @@ answers are recorded inline below.
    Neither alternative was taken -- not splitting the core from
    its five entry points, and not adopting out-of-line test
    modules. The *Definition of done* pins the file at no more
-   than 830, so an accidental overrun still fails.
+   than 910, so an accidental overrun still fails. It landed at
+   830 and the 2026-12-12 rebase took it to 900, all 70 of them
+   a test `develop` wrote for a file this phase had already
+   carved; the ceiling moved rather than the test being dropped
+   or the file split inside a rebase.
 
 3. **May this session push and open the pull request when the
    phase is implemented?** Phase 2's answer was yes, and the
