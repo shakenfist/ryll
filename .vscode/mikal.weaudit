@@ -720,10 +720,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/web/audio.rs",
-      "author": "mikal"
-    },
-    {
       "path": "docs/installation.md",
       "author": "mikal"
     },
@@ -1004,10 +1000,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-webrtc/src/bridge.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-webrtc/src/sticky.rs",
       "author": "mikal"
     },
@@ -1020,23 +1012,11 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-webrtc/src/lib.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-webrtc/src/test_client.rs",
       "author": "mikal"
     },
     {
       "path": "shakenfist-spice-webrtc/src/offer.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-webrtc/src",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-webrtc",
       "author": "mikal"
     },
     {
@@ -1156,10 +1136,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/web-mode-internals.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/channel-diagnostics-audit.md",
       "author": "mikal"
     },
@@ -1181,10 +1157,6 @@
     },
     {
       "path": "AGENTS.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/development.md",
       "author": "mikal"
     },
     {

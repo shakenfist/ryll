@@ -133,10 +133,6 @@
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
     },
-    "docs/development.md": {
-      "sha": "c4d72dae2d5d82003e3690d1c958b7c2ca369d9e",
-      "date": "2026-12-11"
-    },
     "docs/device-redirection.md": {
       "sha": "4b9be93f69f5242e100bca2c41c20cfc7d5169ed",
       "date": "2026-12-11"
@@ -184,10 +180,6 @@
     "docs/session-lifecycle.md": {
       "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
       "date": "2026-12-09"
-    },
-    "docs/web-mode-internals.md": {
-      "sha": "14b67c2be0582eb43db304c4a14e4f3cb0bef5dd",
-      "date": "2026-12-11"
     },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
@@ -336,10 +328,6 @@
     "ryll/src/web/assets/style.css": {
       "sha": "b8619914ce82816fb3f9f8897d472d6e1e32be7b",
       "date": "2026-09-23"
-    },
-    "ryll/src/web/audio.rs": {
-      "sha": "520fb87c1ac90128ef5e3546f961b3fe0c22c790",
-      "date": "2026-11-27"
     },
     "ryll/src/web/control.rs": {
       "sha": "3af3da761d733c9511595a43c84e5d140dea0291",
@@ -809,16 +797,8 @@
       "sha": "95efb18b4844d5a9a2ae47ad1c62eb49510761bf",
       "date": "2026-12-11"
     },
-    "shakenfist-spice-webrtc/src/bridge.rs": {
-      "sha": "ca14f816c4ca667652b55831205aeb3dc7a13a37",
-      "date": "2026-12-11"
-    },
     "shakenfist-spice-webrtc/src/gathering.rs": {
       "sha": "0b844b3d1595ad6b25cbdbb8f23591b3743bda47",
-      "date": "2026-12-11"
-    },
-    "shakenfist-spice-webrtc/src/lib.rs": {
-      "sha": "2d09d1b5bb43dce332c7440d186cefed43191e37",
       "date": "2026-12-11"
     },
     "shakenfist-spice-webrtc/src/offer.rs": {
