@@ -12,7 +12,7 @@
 
 4469 ryll/src/bugreport.rs
 1795 ryll/src/capture.rs
-1860 ryll/src/config.rs
+2112 ryll/src/config.rs
 1773 ryll/src/input_egui.rs
 1660 ryll/src/main.rs
 1593 ryll/src/rdp.rs
@@ -34,4 +34,4 @@
 1664 shakenfist-spice-renderer/src/metrics.rs
 1925 shakenfist-spice-renderer/src/session.rs
 2681 shakenfist-spice-renderer/tests/control_socket.rs
-3404 shakenfist-spice-webrtc/src/bridge.rs
+3458 shakenfist-spice-webrtc/src/bridge.rs

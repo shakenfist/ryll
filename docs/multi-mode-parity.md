@@ -217,7 +217,7 @@ socket), supervises SPICE reconnects, and hands the session to the
 | **Authentication / Session Token** | | | | |
 | Per-launch URL token (web mode only) | n/a — intrinsic (no HTTP server) | n/a — intrinsic (no HTTP server) | available (MVP; random 32-byte token printed to stdout) | n/a — intrinsic (no HTTP server; the RDP counterpart is the generated password in the RDP frontend section) |
 | TLS for browser-facing endpoint | n/a — intrinsic | n/a — intrinsic | available (`--web-tls-cert` / `--web-tls-key` flags; axum-server with rustls) | n/a — intrinsic (no browser; RDP's own TLS is in the RDP frontend section) |
-| WebRTC media socket binding | n/a — intrinsic (no WebRTC) | n/a — intrinsic (no WebRTC) | available (`--web-media-addr` takes an address or an interface name, `--web-media-port` pins the UDP port for a firewall rule, `--web-ice-server` supplies STUN/TURN URLs) | n/a — intrinsic (no WebRTC) |
+| WebRTC media socket binding | n/a — intrinsic (no WebRTC) | n/a — intrinsic (no WebRTC) | available (`--web-media-addr` takes an address or an interface name, `--web-media-port` pins the UDP port for a firewall rule, `--web-ice-server` supplies STUN/TURN URLs, with TURN credentials from `--web-turn-user` and `--web-turn-credential[-file]`) | n/a — intrinsic (no WebRTC) |
 | **Web frontend (--web mode)** | | | | |
 | HTTP server with per-launch URL token | n/a — intrinsic | n/a — intrinsic | available (`ryll/src/web/server.rs`) | n/a — intrinsic (no HTTP server) |
 | Embedded browser shell (HTML/JS/CSS via include_bytes!) | n/a — intrinsic | n/a — intrinsic | available | n/a — intrinsic (no browser) |

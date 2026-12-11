@@ -10,7 +10,7 @@ use shakenfist_spice_protocol::constants::image_compression;
 use shakenfist_spice_protocol::link::H264Offer;
 use shakenfist_spice_protocol::proxy::{parse_proxy_uri, HttpProxy};
 use shakenfist_spice_protocol::ConnectionConfig;
-use shakenfist_spice_webrtc::{BindSelector, UdpBindPolicy};
+use shakenfist_spice_webrtc::{BindSelector, IceServer, UdpBindPolicy};
 use tracing::warn;
 
 // Device-shaped configuration (the value types passed into the
@@ -280,6 +280,33 @@ pub struct Args {
     #[arg(long = "web-ice-server", value_name = "URL")]
     pub web_ice_server: Vec<String>,
 
+    /// Username for the TURN servers given with --web-ice-server. A
+    /// turn: or turns: URL cannot be used without one, and needs a
+    /// credential as well.
+    #[arg(long = "web-turn-user", value_name = "USERNAME")]
+    pub web_turn_user: Option<String>,
+
+    /// Credential (password or token) for the TURN servers given with
+    /// --web-ice-server. Visible to other users of this host in the
+    /// process list, so prefer --web-turn-credential-file.
+    #[arg(
+        long = "web-turn-credential",
+        value_name = "CREDENTIAL",
+        requires = "web_turn_user"
+    )]
+    pub web_turn_credential: Option<String>,
+
+    /// Read the TURN credential from <PATH>, so it is not in this
+    /// host's process list. One trailing newline is stripped, as for
+    /// --password-file.
+    #[arg(
+        long = "web-turn-credential-file",
+        value_name = "PATH",
+        requires = "web_turn_user",
+        conflicts_with = "web_turn_credential"
+    )]
+    pub web_turn_credential_file: Option<PathBuf>,
+
     /// Serve the SPICE session to stock RDP clients. Listens on
     /// port 3389, or an ephemeral port if 3389 is in use, and prints
     /// the address, the username, a per-launch random password (only
@@ -524,8 +551,26 @@ fn reject_malformed_address(value: &str) -> Result<()> {
 /// from "WebRTC is broken". Reachability is not checked — a STUN
 /// server that is down now may be up when a viewer arrives, the same
 /// reasoning that keeps interface names out of `validate`.
-pub fn web_ice_servers(args: &Args) -> Result<Vec<String>> {
+pub fn web_ice_servers(args: &Args) -> Result<Vec<IceServer>> {
     const SCHEMES: [&str; 4] = ["stun:", "stuns:", "turn:", "turns:"];
+    let credential = match (&args.web_turn_credential, &args.web_turn_credential_file) {
+        // clap's `conflicts_with` refuses both at once, and `requires`
+        // refuses either without a username.
+        (Some(credential), _) => Some(credential.clone()),
+        (None, Some(path)) => Some(read_password_file("--web-turn-credential-file", path)?),
+        (None, None) => None,
+    };
+    let username = args.web_turn_user.clone();
+    if username.is_some() && credential.is_none() {
+        bail!(
+            "--web-turn-user needs a credential as well: give \
+             --web-turn-credential-file (preferred, since a credential on the command \
+             line is readable from this host's process list) or --web-turn-credential"
+        );
+    }
+
+    let mut servers = Vec::with_capacity(args.web_ice_server.len());
+    let mut turn_seen = false;
     for url in &args.web_ice_server {
         let Some(scheme) = SCHEMES.iter().find(|s| url.starts_with(*s)) else {
             bail!(
@@ -537,8 +582,46 @@ pub fn web_ice_servers(args: &Args) -> Result<Vec<String>> {
         if url[scheme.len()..].is_empty() {
             bail!("--web-ice-server: `{url}` names no host after `{scheme}`");
         }
+
+        let is_turn = *scheme == "turn:" || *scheme == "turns:";
+        turn_seen |= is_turn;
+        if is_turn && credential.is_none() {
+            // Refused here rather than at the first viewer: webrtc-rs
+            // rejects a TURN URL with no credentials
+            // (`ErrNoTurnCredentials`, the W3C rule at
+            // <https://www.w3.org/TR/webrtc/#set-the-configuration>
+            // step 11.3.2) while configuring the peer connection, which
+            // fails every `POST /offer` -- including the STUN servers
+            // that would otherwise have worked.
+            bail!(
+                "--web-ice-server: `{url}` is a TURN URL, which cannot be used without \
+                 credentials — give --web-turn-user and --web-turn-credential-file. \
+                 There is no anonymous TURN: a TURN URL with no credentials fails every \
+                 WebRTC offer, not just that server"
+            );
+        }
+
+        servers.push(if is_turn {
+            IceServer {
+                url: url.clone(),
+                username: username.clone().unwrap_or_default(),
+                credential: credential.clone().unwrap_or_default(),
+            }
+        } else {
+            // STUN takes no credentials, and webrtc-rs ignores any set
+            // on a stun: URL, so saying so here keeps the two in step.
+            IceServer::stun(url.clone())
+        });
     }
-    Ok(args.web_ice_server.clone())
+
+    if username.is_some() && !turn_seen {
+        bail!(
+            "--web-turn-user was given with no TURN server to use it on: add a \
+             `turn:` or `turns:` URL with --web-ice-server, or drop the credential flags"
+        );
+    }
+
+    Ok(servers)
 }
 
 /// The password `--rdp` clients log in with, when the operator chose
@@ -1820,7 +1903,7 @@ delete-this-file=1\n";
                 "stun:stun.example.com:3478"
             ]))
             .expect("a well-formed stun URL"),
-            vec!["stun:stun.example.com:3478".to_string()]
+            vec![IceServer::stun("stun:stun.example.com:3478")]
         );
     }
 
@@ -1847,14 +1930,183 @@ delete-this-file=1\n";
 
     #[test]
     fn ice_servers_accept_every_documented_scheme() {
-        for url in [
-            "stun:stun.example.com:3478",
-            "stuns:stun.example.com:5349",
-            "turn:turn.example.com:3478",
-            "turns:turn.example.com:5349",
-        ] {
+        for url in ["stun:stun.example.com:3478", "stuns:stun.example.com:5349"] {
             web_ice_servers(&web_args(&["--web-ice-server", url]))
                 .unwrap_or_else(|e| panic!("{url} should be accepted: {e}"));
         }
+        // The TURN schemes need credentials with them; see
+        // `turn_url_without_credentials_is_refused`.
+        for url in ["turn:turn.example.com:3478", "turns:turn.example.com:5349"] {
+            web_ice_servers(&web_args(&[
+                "--web-ice-server",
+                url,
+                "--web-turn-user",
+                "ryll",
+                "--web-turn-credential",
+                "s3cret",
+            ]))
+            .unwrap_or_else(|e| panic!("{url} should be accepted with credentials: {e}"));
+        }
+    }
+
+    // ── TURN credentials ────────────────────────────────────
+
+    #[test]
+    fn turn_credentials_are_attached_to_turn_urls_only() {
+        let servers = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "stun:stun.example.com:3478",
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential",
+            "s3cret",
+        ]))
+        .expect("a stun and a turn server");
+        assert_eq!(
+            servers,
+            vec![
+                // STUN takes no credentials, and webrtc-rs ignores any
+                // set on a stun: URL.
+                IceServer::stun("stun:stun.example.com:3478"),
+                IceServer {
+                    url: "turn:turn.example.com:3478".into(),
+                    username: "ryll".into(),
+                    credential: "s3cret".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn turn_credentials_can_come_from_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("turn-credential");
+        fs::write(&path, "s3cret\n").unwrap();
+        let servers = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential-file",
+            path.to_str().unwrap(),
+        ]))
+        .expect("a turn server with a credential file");
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].credential, "s3cret");
+        assert_eq!(servers[0].username, "ryll");
+    }
+
+    #[test]
+    fn turn_credential_file_that_is_missing_names_the_flag() {
+        let err = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential-file",
+            "/nonexistent/turn-credential",
+        ]))
+        .expect_err("a missing credential file must fail the launch");
+        let msg = err.to_string();
+        assert!(msg.contains("--web-turn-credential-file"), "{msg}");
+        assert!(msg.contains("/nonexistent/turn-credential"), "{msg}");
+    }
+
+    #[test]
+    fn turn_url_without_credentials_is_refused() {
+        // Not a quiet degradation to STUN: webrtc-rs returns
+        // ErrNoTurnCredentials while configuring the peer connection,
+        // so an uncredentialed TURN URL fails every POST /offer,
+        // including the STUN servers beside it.
+        let err = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "stun:stun.example.com:3478",
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+        ]))
+        .expect_err("a TURN URL with no credentials must be refused");
+        let msg = err.to_string();
+        assert!(msg.contains("turn:turn.example.com:3478"), "{msg}");
+        assert!(msg.contains("--web-turn-user"), "{msg}");
+        assert!(msg.contains("--web-turn-credential-file"), "{msg}");
+    }
+
+    #[test]
+    fn turn_credentials_with_no_turn_url_are_refused() {
+        // They would do nothing, which looks the same as TURN not
+        // working.
+        let err = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "stun:stun.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential",
+            "s3cret",
+        ]))
+        .expect_err("credentials with no TURN server must be refused");
+        assert!(err.to_string().contains("no TURN server"), "{err}");
+    }
+
+    #[test]
+    fn turn_user_without_a_credential_is_refused() {
+        let err = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+        ]))
+        .expect_err("a username with no credential must be refused");
+        let msg = err.to_string();
+        assert!(msg.contains("needs a credential"), "{msg}");
+        // Pointing at the flag that does not expose it in `ps`.
+        assert!(msg.contains("--web-turn-credential-file"), "{msg}");
+    }
+
+    #[test]
+    fn a_turn_credential_needs_a_username() {
+        for flag in ["--web-turn-credential", "--web-turn-credential-file"] {
+            let err = Args::try_parse_from(["ryll", "--web", "--file", "x.vv", flag, "value"])
+                .expect_err("a credential with no username should be refused");
+            assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        }
+    }
+
+    #[test]
+    fn the_two_turn_credential_flags_conflict() {
+        let err = Args::try_parse_from([
+            "ryll",
+            "--web",
+            "--file",
+            "x.vv",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential",
+            "s3cret",
+            "--web-turn-credential-file",
+            "/etc/ryll/turn",
+        ])
+        .expect_err("the two TURN credential flags should conflict");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn a_turn_credential_is_redacted_in_debug_output() {
+        let servers = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential",
+            "s3cret",
+        ]))
+        .expect("a turn server");
+        let shown = format!("{servers:?}");
+        assert!(!shown.contains("s3cret"), "credential printed: {shown}");
+        assert!(shown.contains("<redacted>"), "{shown}");
+        // The username is not a secret, and is what identifies the
+        // account in a TURN server's own logs.
+        assert!(shown.contains("ryll"), "{shown}");
     }
 }

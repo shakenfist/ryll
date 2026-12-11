@@ -24,6 +24,7 @@
 //! [`register_sendable_codecs`] for the rest of the reasoning,
 //! including why no RTCP feedback is registered.
 
+use std::fmt;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -625,13 +626,65 @@ async fn run_video_rtcp_pump(track: Arc<TrackLocalStaticRTP>, events: Arc<Bridge
     }
 }
 
+/// One STUN or TURN server for the ICE agent to use.
+///
+/// A bare URL was enough while only STUN was reachable. A `turn:` or
+/// `turns:` URL needs credentials with it: webrtc-rs refuses one with
+/// an empty `username` or `credential` (`ErrNoTurnCredentials`, from
+/// the W3C rule at <https://www.w3.org/TR/webrtc/#set-the-configuration>
+/// step 11.3.2), and that refusal fails the whole peer connection, not
+/// just the one server. There is no such thing as an open TURN server
+/// as far as this stack is concerned.
+///
+/// `username` and `credential` are empty for STUN, where they mean
+/// nothing, and that is how [`RTCIceServer`] spells "absent" too.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct IceServer {
+    /// A `stun:`, `stuns:`, `turn:` or `turns:` URL.
+    pub url: String,
+    /// TURN username, or empty for STUN.
+    pub username: String,
+    /// TURN password or token, or empty for STUN.
+    pub credential: String,
+}
+
+impl IceServer {
+    /// A STUN server, which takes no credentials.
+    pub fn stun(url: impl Into<String>) -> Self {
+        Self {
+            url: url.into(),
+            ..Self::default()
+        }
+    }
+}
+
+/// Redacting: a TURN credential is a password, and an ICE server list
+/// is the sort of thing a diagnostic dump prints whole.
+impl fmt::Debug for IceServer {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IceServer")
+            .field("url", &self.url)
+            .field("username", &self.username)
+            .field(
+                "credential",
+                &if self.credential.is_empty() {
+                    ""
+                } else {
+                    "<redacted>"
+                },
+            )
+            .finish()
+    }
+}
+
 /// Configuration for [`WebrtcBridge::new`].
 pub struct WebrtcBridgeConfig {
-    /// ICE servers (STUN). Empty by default; the LAN-only assumption
-    /// (master plan Resolution §3) means STUN is often unnecessary,
-    /// but operators that need it can populate this list with
-    /// `stun:host:port` URLs.
-    pub ice_servers: Vec<String>,
+    /// ICE servers. Empty by default; the LAN-only assumption (master
+    /// plan Resolution §3) means STUN is often unnecessary, but
+    /// operators that need it can populate this list from
+    /// `--web-ice-server`, with TURN credentials from
+    /// `--web-turn-user` and `--web-turn-credential[-file]`.
+    pub ice_servers: Vec<IceServer>,
     /// Sender for [`EncoderControl`] so the bridge can ask the
     /// encoder for an IDR keyframe whenever a viewer reaches
     /// `Connected`.
@@ -932,9 +985,10 @@ impl WebrtcBridge {
                             config
                                 .ice_servers
                                 .iter()
-                                .map(|url| RTCIceServer {
-                                    urls: vec![url.clone()],
-                                    ..Default::default()
+                                .map(|server| RTCIceServer {
+                                    urls: vec![server.url.clone()],
+                                    username: server.username.clone(),
+                                    credential: server.credential.clone(),
                                 })
                                 .collect(),
                         )
