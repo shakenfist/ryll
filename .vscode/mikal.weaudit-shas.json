@@ -77,6 +77,26 @@
       "sha": "1f53f681ae0be57f075ddf35696097b2771a9b0e",
       "date": "2026-11-08"
     },
+    "AGENTS.md": {
+      "sha": "8e78821abb5a778a2a2d1185233602bd6cb7d69c",
+      "date": "2026-12-11"
+    },
+    "Cargo.toml": {
+      "sha": "213bebf11c998456e3e53b5db8aef0270a8ba06b",
+      "date": "2026-12-11"
+    },
+    "MERGE-TEMPLATE.md": {
+      "sha": "0140d2ec3450f2d92a459e06b03f17b20e97eabf",
+      "date": "2026-12-11"
+    },
+    "PLAN-TEMPLATE.md": {
+      "sha": "c0fc58b147072382bc18fe444c9a7b0ca5e56265",
+      "date": "2026-12-11"
+    },
+    "PUSH-AUDIT.md": {
+      "sha": "4170580840429fbd00337163bd2f241549b087e0",
+      "date": "2026-12-11"
+    },
     "README.md": {
       "sha": "0668ae25b892fde9a87eecbfe8a2695d012be742",
       "date": "2026-11-08"
@@ -85,13 +105,41 @@
       "sha": "6a462431712cca819d2b86ac012a8b3d9d10ae1a",
       "date": "2026-07-29"
     },
+    "SECURITY.md": {
+      "sha": "f5b7858877792de47955ff4e45c944199b05cb52",
+      "date": "2026-12-11"
+    },
+    "STYLEGUIDE.md": {
+      "sha": "e79fe76b2308041376cbf6e72f7bcaa1d151b960",
+      "date": "2026-12-11"
+    },
     "clippy.toml": {
       "sha": "aae995e6645b33813fb2570d0e0819a5be05c9e3",
       "date": "2026-11-23"
     },
+    "deny.toml": {
+      "sha": "563cccba794c97855b9f7c0ff475f40135e6149e",
+      "date": "2026-12-11"
+    },
+    "docs/channel-diagnostics-audit.md": {
+      "sha": "62657ff4e6c57a4811d6074399e9cc5a53659ec0",
+      "date": "2026-12-11"
+    },
+    "docs/control-socket-protocol.md": {
+      "sha": "733d20124ee32feca9fc6308c1c4bd736465caf4",
+      "date": "2026-12-11"
+    },
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
+    },
+    "docs/development.md": {
+      "sha": "c4d72dae2d5d82003e3690d1c958b7c2ca369d9e",
+      "date": "2026-12-11"
+    },
+    "docs/device-redirection.md": {
+      "sha": "4b9be93f69f5242e100bca2c41c20cfc7d5169ed",
+      "date": "2026-12-11"
     },
     "docs/extending.md": {
       "sha": "2849a4473e119cc48e987ae2f5a3133cdd3ecb27",
@@ -125,6 +173,10 @@
       "sha": "55decaa086a9c2127fa86e73198d00b71fe02862",
       "date": "2026-11-20"
     },
+    "docs/releasing.md": {
+      "sha": "2e1341f86bd7a1e2a3e3b4c309a81fd885d2bf29",
+      "date": "2026-12-11"
+    },
     "docs/rendering-pipeline.md": {
       "sha": "816f2518904484d08f74a5d9d8916db083c0accd",
       "date": "2026-12-09"
@@ -133,6 +185,10 @@
       "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
       "date": "2026-12-09"
     },
+    "docs/web-mode-internals.md": {
+      "sha": "14b67c2be0582eb43db304c4a14e4f3cb0bef5dd",
+      "date": "2026-12-11"
+    },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
       "date": "2026-09-17"
@@ -140,6 +196,10 @@
     "examples/ryll-web.service": {
       "sha": "ffeba1d4155450125fa098094f1167ed0cdbc9d2",
       "date": "2026-09-17"
+    },
+    "renovate.json": {
+      "sha": "7b28efecc2ff149044b41afa480331c15ef297f1",
+      "date": "2026-12-11"
     },
     "ryll/build.rs": {
       "sha": "b0803d125978073b943df8c6a6207879c41f5157",
@@ -156,6 +216,10 @@
     "ryll/src/app/bug_report.rs": {
       "sha": "0d1c0069cc8b89ba59ffdb2ff626b9eee7254de8",
       "date": "2026-11-22"
+    },
+    "ryll/src/app/events.rs": {
+      "sha": "8d754a954dd0d2a968f05a550401db758f4dd9db",
+      "date": "2026-12-11"
     },
     "ryll/src/app/notification_snapshots.rs": {
       "sha": "76c732cf34ff7fb901bd042373fd699b8bac1d1f",
@@ -181,9 +245,21 @@
       "sha": "ed09cfccba9f2163154b4c8e58ae44bcd20b9ea4",
       "date": "2026-11-27"
     },
+    "ryll/src/app/trigger_snapshot.rs": {
+      "sha": "c6adac386c286edce7d71e1928860f1aee956e41",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/ui/channel_panel.rs": {
+      "sha": "cd0089016015809fb3feeea5a5b7ce0aa986d487",
+      "date": "2026-12-11"
+    },
     "ryll/src/app/ui/cursor.rs": {
       "sha": "d4c035f75ff736716422ecdd2ecd129d146eac89",
       "date": "2026-11-22"
+    },
+    "ryll/src/app/ui/dialogs.rs": {
+      "sha": "e754e971669937a92b099aca137b4e03df905bda",
+      "date": "2026-12-11"
     },
     "ryll/src/app/ui/notifications_panel.rs": {
       "sha": "bfd2f2ece562396c31566edbd8142fcd6c89e0a7",
@@ -193,9 +269,29 @@
       "sha": "64cc3cece0b360ea24b10f2e5b53dcd555ec2d01",
       "date": "2026-11-22"
     },
+    "ryll/src/app/ui/traffic_panel.rs": {
+      "sha": "78cd368fb252ef5c2b7ee8eb79b38475230971ef",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/ui/usb_panel.rs": {
+      "sha": "111e6384d94e0e69a4fd3bfc018ed4193abd6051",
+      "date": "2026-12-11"
+    },
+    "ryll/src/app/ui/webdav_panel.rs": {
+      "sha": "342f7aaf8da0d51f5ce46d8720a8793e58cc75c6",
+      "date": "2026-12-11"
+    },
     "ryll/src/app/ui_state.rs": {
       "sha": "169d3f68cb04a342c5122753af309ba37f68e31d",
       "date": "2026-11-03"
+    },
+    "ryll/src/auto_snapshot.rs": {
+      "sha": "20209ad6965a3b5ca8794060dd404e600f5af94e",
+      "date": "2026-12-11"
+    },
+    "ryll/src/capture.rs": {
+      "sha": "b7903caf894bc2efbb869b0e13c2d02107071ad2",
+      "date": "2026-12-11"
     },
     "ryll/src/clipboard_arboard.rs": {
       "sha": "058ef513df12824921acda54af01c9b1893f4197",
@@ -204,6 +300,14 @@
     "ryll/src/config.rs": {
       "sha": "02ab9fde0444561003cf645f7918666177dce78c",
       "date": "2026-11-22"
+    },
+    "ryll/src/display_gui.rs": {
+      "sha": "2f9b12b80f25168000538e48b7b1f826149f404e",
+      "date": "2026-12-11"
+    },
+    "ryll/src/notifications.rs": {
+      "sha": "ec7d6578fd892af30e6271f1e44cd742c80cbadf",
+      "date": "2026-12-11"
     },
     "ryll/src/reconnect_policy.rs": {
       "sha": "ea6dece117a787eda8c7eb2a8f01fbc41455f4a2",
@@ -241,13 +345,25 @@
       "sha": "3af3da761d733c9511595a43c84e5d140dea0291",
       "date": "2026-10-17"
     },
+    "ryll/src/web/cursor.rs": {
+      "sha": "a7484c172efa6e4866c9b14cf5725631b732bddb",
+      "date": "2026-12-11"
+    },
     "ryll/src/web/lifecycle.rs": {
       "sha": "967ab380e98263eb90f84ca1310741b13a9d5c7b",
       "date": "2026-11-30"
     },
+    "ryll/src/web/mod.rs": {
+      "sha": "2c7a25cf49d8e6de3cd8c733e26196d1f6e06e17",
+      "date": "2026-12-11"
+    },
     "ryll/src/web/notifications.rs": {
       "sha": "ad37da6b6ee2c4107a1c14039dff3b8c72869965",
       "date": "2026-11-30"
+    },
+    "ryll/src/web/scancode_parity.rs": {
+      "sha": "2f9c17f4e84473a599b3a44d66ae38505dde98fd",
+      "date": "2026-12-11"
     },
     "scripts/check-rust.sh": {
       "sha": "6b134226743b654c751c04352cc9072f20476bb9",
@@ -425,6 +541,10 @@
       "sha": "08a9e10cbcd8f0ccac8f3f9ed69b2ccfd6728d79",
       "date": "2026-11-07"
     },
+    "shakenfist-spice-rdp/src/clipboard.rs": {
+      "sha": "368349608663206283798c024300dea7db9028e0",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-rdp/src/cursor.rs": {
       "sha": "591778595d265fb0a25c1369d495250f5a24709f",
       "date": "2026-11-07"
@@ -437,6 +557,10 @@
       "sha": "5d105b0a03b6ea4b01261be9d23601fea537157d",
       "date": "2026-11-07"
     },
+    "shakenfist-spice-renderer/Cargo.toml": {
+      "sha": "40e9d1a76d6775a1fbc9fb3fcf4958cb9873f629",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-renderer/README.md": {
       "sha": "e85ae5e7398447de9a1833174114082bcd150647",
       "date": "2026-11-07"
@@ -444,6 +568,10 @@
     "shakenfist-spice-renderer/src/byte_counter.rs": {
       "sha": "43acd97960c831cc1716f3a160b017e29cbf72d0",
       "date": "2026-11-23"
+    },
+    "shakenfist-spice-renderer/src/capture_sink.rs": {
+      "sha": "30f6355f5d5801ffe49a810b1f1fb61025a0ca57",
+      "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/channels/agent_queue.rs": {
       "sha": "a950f922ebef76486b9317f7169bf0fd9248e52b",
@@ -453,9 +581,29 @@
       "sha": "cc827463f21058b34732ffb42bc4dcb120bee6c5",
       "date": "2026-11-23"
     },
+    "shakenfist-spice-renderer/src/channels/display.rs": {
+      "sha": "7ffc74ea2613039a2c0b1b8df3cef347646a1bb2",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/src/channels/main_channel.rs": {
+      "sha": "19fcd537dc32fb49438d7aba6e772845d3979d8c",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/src/channels/mod.rs": {
+      "sha": "b0f3a7b94448f4e4e2676ef20e837c4b52776f7c",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/src/channels/playback.rs": {
+      "sha": "d0207bd5b3ff8d4728a6ae51a600ef7e43d74ae4",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-renderer/src/channels/test_support.rs": {
       "sha": "be4d5a1a4dd9a7a0e6245ee72c76c1ba5669841b",
       "date": "2026-11-07"
+    },
+    "shakenfist-spice-renderer/src/channels/usbredir.rs": {
+      "sha": "0b38ee217e4d0981afe011d74829d5d4032bd10d",
+      "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/channels/volume.rs": {
       "sha": "c4d93576f940ad4089e4791164bbd114e3f1ffb4",
@@ -465,9 +613,25 @@
       "sha": "f5a71924c175312fc6ee96cd5e23f99703596048",
       "date": "2026-09-19"
     },
+    "shakenfist-spice-renderer/src/channels/webdav.rs": {
+      "sha": "31ce9479011a757964415e81b25808ada688d1ea",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/src/clipboard.rs": {
+      "sha": "37372e892f28cf050b8835f8259b483fa6793ddf",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-renderer/src/control/mod.rs": {
       "sha": "b807d6af9a8855f39a31d2e25e0f89e17c11f84e",
       "date": "2026-11-07"
+    },
+    "shakenfist-spice-renderer/src/control/protocol.rs": {
+      "sha": "fd887bd6d224931d27b17e90b47cd0487d39b365",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/src/control/server.rs": {
+      "sha": "d1d825471c22b7ca51f12f765f0a70d768361fdc",
+      "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/device_config.rs": {
       "sha": "908c55fe61f547a541546bf450d3835820e76370",
@@ -489,6 +653,14 @@
       "sha": "29e0cf9ddc4cac700a7f112ebe4320221f562236",
       "date": "2026-11-23"
     },
+    "shakenfist-spice-renderer/src/display/surface.rs": {
+      "sha": "2233ca372e6c47c5ceb0faadf14c38e33bab0a51",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/src/encoder/frame_source.rs": {
+      "sha": "155b1fc18331107b35a8e3b43ac5f12e686f7d91",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-renderer/src/encoder/h264.rs": {
       "sha": "2585e79f746e0805588a65a5c65133481b6e0f5c",
       "date": "2026-11-07"
@@ -497,9 +669,21 @@
       "sha": "3ce7395dd32e5fc95869a05a5bfb40a37fbaaee3",
       "date": "2026-11-07"
     },
+    "shakenfist-spice-renderer/src/encoder/task.rs": {
+      "sha": "03a75f4738a591e05f6e3cd5119184f060c90232",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-renderer/src/encoder/types.rs": {
       "sha": "1983ac9f5a058874e3894f188050bce525a6ad62",
       "date": "2026-11-07"
+    },
+    "shakenfist-spice-renderer/src/event_bus.rs": {
+      "sha": "7123b0be2efe639676dbf4c1177f0fcda722e6b8",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/src/image_cache.rs": {
+      "sha": "a394bc9a079be6eda3df83ac03e3e52e15ac10f9",
+      "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/log_config.rs": {
       "sha": "7339aea51a0a9ff9efbb09f489e17bae62df7315",
@@ -521,17 +705,37 @@
       "sha": "6f04c73ca1a65cfe0cb5bda88a53e2633dfb0d02",
       "date": "2026-09-19"
     },
+    "shakenfist-spice-renderer/src/playback_sink.rs": {
+      "sha": "c472212183dc98a9aa8b817f031fed8dcc5c184f",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-renderer/src/session_state.rs": {
       "sha": "cf5eb172a1a1a2422cfba88de023c7c3a8ebfdcc",
       "date": "2026-11-23"
+    },
+    "shakenfist-spice-renderer/src/snapshots.rs": {
+      "sha": "034c7c0eebb1aec0ab5fd2f9a2e5dca0f9faadfc",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/src/surface_mirror.rs": {
+      "sha": "0c4925449133a880fd5daa6170c272de54ba86df",
+      "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/traffic.rs": {
       "sha": "ef5d6e5db8499bf3eddb2beaeb0419d18c3e522c",
       "date": "2026-07-21"
     },
+    "shakenfist-spice-renderer/src/usb/mod.rs": {
+      "sha": "32c6114d524e18412cc78164349fc558045d9f19",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-renderer/src/usb/real.rs": {
       "sha": "560381d9c53fa63b95c2d3cfef6ed2cce75d6012",
       "date": "2026-07-09"
+    },
+    "shakenfist-spice-renderer/src/usb/virtual_msc.rs": {
+      "sha": "a624b52bbbab58c8e027dc4b0771fcd9381ab8ef",
+      "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/webdav/mod.rs": {
       "sha": "3e11750e4b684a523a2dc0d1ab48b3a2f6f59218",
@@ -545,6 +749,14 @@
       "sha": "7f87d7fcda4646aef034dbae3ca07aa775d1d483",
       "date": "2026-07-21"
     },
+    "shakenfist-spice-renderer/tests/codec_type_constants.rs": {
+      "sha": "8065862d4f4b71bd6be1bff99961705298f9c321",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/tests/control_socket.rs": {
+      "sha": "ae3d0d164d2f8ea336e353507f367e70bd2bc202",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-renderer/tests/encoder_smoke.rs": {
       "sha": "ddf75a7edc8fef716eaf555e4577a64a65ed4375",
       "date": "2026-08-18"
@@ -552,6 +764,14 @@
     "shakenfist-spice-renderer/tests/headless_connect_failure.rs": {
       "sha": "61dfb37eb973efec10fa13ff8cf9e4ea4ffde886",
       "date": "2026-11-07"
+    },
+    "shakenfist-spice-renderer/tests/snapshots.rs": {
+      "sha": "bb9a565fc56092a97f60ac27097dd917c1421d31",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-renderer/tests/webrtc_h264_smoke.rs": {
+      "sha": "63fc6170862401d8fca9313824a2cfea785719a6",
+      "date": "2026-12-11"
     },
     "shakenfist-spice-usbredir/Cargo.toml": {
       "sha": "8339c8126af209dd7c2e165e8defd2087c88cad6",
@@ -577,13 +797,49 @@
       "sha": "70308378d11d123fbed6f75df2e54e2e887382f8",
       "date": "2026-07-22"
     },
+    "shakenfist-spice-webrtc/Cargo.toml": {
+      "sha": "106b0654a692b13a0eadca0467286ea0f5dd524b",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-webrtc/README.md": {
       "sha": "19072e84e4fdec20fad7c35b04a26db76d5e35f0",
       "date": "2026-08-02"
     },
+    "shakenfist-spice-webrtc/src/bind_addrs.rs": {
+      "sha": "95efb18b4844d5a9a2ae47ad1c62eb49510761bf",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/bridge.rs": {
+      "sha": "ca14f816c4ca667652b55831205aeb3dc7a13a37",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/gathering.rs": {
+      "sha": "0b844b3d1595ad6b25cbdbb8f23591b3743bda47",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/lib.rs": {
+      "sha": "2d09d1b5bb43dce332c7440d186cefed43191e37",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/offer.rs": {
+      "sha": "79c7eb9929eb86268eec5b5b68b1be5787d0ff25",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/sticky.rs": {
+      "sha": "57949694b19b4a06c5f9fa04b129c5982c71e77e",
+      "date": "2026-12-11"
+    },
+    "shakenfist-spice-webrtc/src/test_client.rs": {
+      "sha": "291cd47539c62c0d0e6a4512d5d2abc5db77a194",
+      "date": "2026-12-11"
+    },
     "shakenfist-spice-webrtc/tests/lifecycle.rs": {
       "sha": "358f02d4af6b88acd5491765c494aefb31f750b6",
       "date": "2026-09-19"
+    },
+    "shakenfist-spice-webrtc/tests/loopback.rs": {
+      "sha": "6cc440c3fe9cb3e26b81e590c48ddb70566edd5b",
+      "date": "2026-12-11"
     },
     "tools/audit/audit-range.sh": {
       "sha": "7d2ec8fd099b53103c5734e2dc3c891b409e6226",
@@ -629,13 +885,33 @@
       "sha": "53cce584e2735cacde250443a60ad3d66fdd93d8",
       "date": "2026-11-23"
     },
+    "tools/check-ci-gates.py": {
+      "sha": "34cbd52c76a0f021a4ecb65069e0dc20d5475c1c",
+      "date": "2026-12-11"
+    },
+    "tools/check-fork-guards.py": {
+      "sha": "1af381254dffa1628b2f0f040212e5d3b74ad81e",
+      "date": "2026-12-11"
+    },
+    "tools/check-offline-mount.sh": {
+      "sha": "10a884b8663cb9375d9cc7346c46a9d024c69a49",
+      "date": "2026-12-11"
+    },
     "tools/check-parity-matrix.py": {
       "sha": "7891e8c9d403ab30df6519b57c53dc6e45269b43",
       "date": "2026-11-08"
     },
+    "tools/check-runner-labels.py": {
+      "sha": "3816b6ac87340689ba9b2ebba943cbd2f410891b",
+      "date": "2026-12-11"
+    },
     "tools/ci-prune-reviews.sh": {
       "sha": "3c00a9489c0b571bfdd0d1f1170344cfc33b44ff",
       "date": "2026-11-03"
+    },
+    "tools/fuzz-targets.sh": {
+      "sha": "6dc58803c8b7b58ef692b4ad72ac89a6a18ac7fc",
+      "date": "2026-12-11"
     },
     "tools/gen-swatches-jpeg/Cargo.toml": {
       "sha": "95fa743e1acfca35eab4e422ab2ea79e7ea8519d",
@@ -681,6 +957,10 @@
       "sha": "00f50deddb05a9189609a78a69e948aa8efb2d7f",
       "date": "2026-08-18"
     },
+    "tools/measure-idle-cpu.sh": {
+      "sha": "3f105227a3821dd4d725a4b7dca3492f32f46070",
+      "date": "2026-12-11"
+    },
     "tools/package-check-verify.sh": {
       "sha": "9babf75f500e8b456c40531716b4e0d0bacef690",
       "date": "2026-10-16"
@@ -692,6 +972,10 @@
     "tools/propose-release.sh": {
       "sha": "9be794dacc8a75fcea835b3eb6f9e8b532e6f79b",
       "date": "2026-11-08"
+    },
+    "tools/publish-crates.sh": {
+      "sha": "20ef3ae3fc4fb905fcde64be0e9c8d6b8a72acd8",
+      "date": "2026-12-11"
     },
     "tools/rdp-measure.sh": {
       "sha": "697ea111dcfe2c42cdb828a39bacf4c9bf79e32f",
@@ -733,6 +1017,22 @@
       "sha": "16a49ce3cf6bfa3420093406c981401eaab19c90",
       "date": "2026-11-08"
     },
+    "tools/test-check-ci-gates.py": {
+      "sha": "beeca2204fc53ee6440d1287380f3bc8a343582c",
+      "date": "2026-12-11"
+    },
+    "tools/test-check-fork-guards.sh": {
+      "sha": "3320fe76cb6be785b1aba59e22a2704f16a4a169",
+      "date": "2026-12-11"
+    },
+    "tools/test-check-runner-labels.py": {
+      "sha": "f7cd555ad12b0987cfa28918f765aceffd7576cf",
+      "date": "2026-12-11"
+    },
+    "tools/test-crates-standalone.sh": {
+      "sha": "c536fcd1d02fb09f3e459cc1326f36a495e031c9",
+      "date": "2026-12-11"
+    },
     "tools/test-fuzz-targets.sh": {
       "sha": "f78dea5e65a3012838a13930a5f781bfb4b8cf68",
       "date": "2026-09-23"
@@ -740,6 +1040,10 @@
     "tools/test-k1-idle.sh": {
       "sha": "f95880c02af176f074d563b4db7cf48aea3c5ad4",
       "date": "2026-07-26"
+    },
+    "tools/test-publish-crates.sh": {
+      "sha": "dda29bb76b53042fa0e0bd8a6a5491e728548653",
+      "date": "2026-12-11"
     },
     "tools/test-rdp-smoke.py": {
       "sha": "6e1373befc811e7f3c4e965bcbe58d2f56ffa5ff",
@@ -753,9 +1057,17 @@
       "sha": "d7d0c9274bc1b9bc0d90a35c574bcd6960f904f0",
       "date": "2026-07-26"
     },
+    "tools/wave0-scan.sh": {
+      "sha": "7dbe94f9258f216ec95e846397c868879937285f",
+      "date": "2026-12-11"
+    },
     "tools/web-smoke.sh": {
       "sha": "2c7ed8d71edd16d30c2311c7e275fab8f4763232",
       "date": "2026-11-08"
+    },
+    "tools/web-soak.sh": {
+      "sha": "9f971d97736769292810a35b82355338fdfb573d",
+      "date": "2026-12-11"
     }
   }
 }

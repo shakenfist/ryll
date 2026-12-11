@@ -870,6 +870,350 @@
     {
       "path": "shakenfist-spice-protocol/src/proxy.rs",
       "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/tests/webrtc_h264_smoke.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/channels/usbredir.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/playback_sink.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/encoder/task.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/tests/snapshots.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/event_bus.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/usb/virtual_msc.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/capture_sink.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/tests/control_socket.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/image_cache.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/usb/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/usb",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/display/surface.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/display",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/control/server.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/channels/webdav.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/channels/playback.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/encoder/frame_source.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/encoder",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/clipboard.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/snapshots.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/channels/display.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/channels/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/tests/codec_type_constants.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/tests",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/channels/main_channel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/surface_mirror.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/control/protocol.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-renderer/src/control",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/tests/loopback.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/tests",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/src/bind_addrs.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/src/bridge.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/src/sticky.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/src/gathering.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/src/lib.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/src/test_client.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/src/offer.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc/src",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-webrtc",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/check-offline-mount.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-check-runner-labels.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/check-runner-labels.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/check-fork-guards.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/web-soak.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/check-ci-gates.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-check-ci-gates.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-check-fork-guards.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-publish-crates.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/fuzz-targets.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/wave0-scan.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-crates-standalone.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/publish-crates.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/measure-idle-cpu.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/events.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/scancode_parity.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/notifications.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/trigger_snapshot.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/traffic_panel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/channel_panel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/dialogs.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/capture.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/display_gui.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/webdav_panel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/app/ui/usb_panel.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/auto_snapshot.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/cursor.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "PLAN-TEMPLATE.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/web-mode-internals.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/channel-diagnostics-audit.md",
+      "author": "mikal"
+    },
+    {
+      "path": "MERGE-TEMPLATE.md",
+      "author": "mikal"
+    },
+    {
+      "path": "renovate.json",
+      "author": "mikal"
+    },
+    {
+      "path": "STYLEGUIDE.md",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp/src/clipboard.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "AGENTS.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/development.md",
+      "author": "mikal"
+    },
+    {
+      "path": "SECURITY.md",
+      "author": "mikal"
+    },
+    {
+      "path": "deny.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/device-redirection.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/releasing.md",
+      "author": "mikal"
+    },
+    {
+      "path": "PUSH-AUDIT.md",
+      "author": "mikal"
+    },
+    {
+      "path": "Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/control-socket-protocol.md",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],
