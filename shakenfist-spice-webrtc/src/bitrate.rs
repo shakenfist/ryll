@@ -8,7 +8,7 @@
 //! packets and nothing read the feedback that came back, so the
 //! encoder ran open-loop: on a constrained path it kept aiming at the
 //! target it derived from the surface, and the browser saw loss
-//! rather than a softer picture (#550).
+//! rather than a smaller stream (#550).
 //!
 //! What closes the loop:
 //!

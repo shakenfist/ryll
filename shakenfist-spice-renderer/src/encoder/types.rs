@@ -30,8 +30,8 @@ pub enum EncoderControl {
     /// so an estimate above that changes nothing and a connection
     /// with a fat path behaves exactly as it did before anything
     /// estimated anything. What the estimate can do is make the
-    /// encoder aim lower, so a constrained path gets a complete
-    /// softer picture instead of a stream of losses.
+    /// encoder aim lower, so a constrained path gets fewer bytes
+    /// instead of a stream of losses.
     SetTargetBitrate(u32),
     /// Stop the task. The task returns `Ok(())` after the
     /// current encode (if any) completes.

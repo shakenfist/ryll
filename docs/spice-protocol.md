@@ -399,22 +399,27 @@ things in this order:
    size is not the dest's. A server scales a region down to save bandwidth
    and expects the client to scale it back; painting the frame at its own
    size filled the dest's top-left corner and left the rest of the region
-   stale.
+   stale. Only the part of the dest on its surface is built: the server
+   picks the dest, and scaling a tiny frame into the whole of a huge one
+   would allocate hundreds of megabytes per frame for pixels nothing shows.
 4. **Applies the stream's clip** — from `STREAM_CREATE`, replaced by each
    `STREAM_CLIP` — reduced by `display::clip::clip_area`, the same reducer
    the draw path uses, and painted one image per rectangle of its union, as
-   a clipped draw is. A clip too complex to merge skips the frame, as it
-   skips a draw.
+   a clipped draw is.
 
 A frame with nowhere to be painted is still decoded, because an H.264
 decoder that misses a packet loses its reference state, but nothing is
-painted, nothing is scaled, and the frame is counted in the stream's
-`frames_dropped_empty_dest` rather than its `frames_decoded_ok`. That
-counter is every frame that decoded and was not painted, for any of four
-reasons: the dest rect encloses no pixels (`right <= left`, or
-`bottom <= top`), the dest is larger than any surface could hold, the
-clip leaves none of the dest visible, or the clip is too complex to
-merge. The stream's warning, once per reason, says which.
+scaled or painted, and the frame is counted in the stream's
+`frames_dropped_empty_dest` rather than its `frames_decoded_ok`. The
+stream's warning, once per reason, says which of these applied:
+
+- the dest rect encloses no pixels (`right <= left`, or `bottom <= top`);
+- the stream's surface was never created, or has been destroyed;
+- the dest lies wholly outside its surface;
+- the part of the dest on its surface is larger than any surface could
+  hold, because the surface is;
+- the clip leaves none of the dest visible;
+- the clip is too complex to merge, which skips a draw too.
 
 Currently supported codec types:
 - `1` (MJPEG): decoded by `MJpegVideoDecoder`, which wraps the

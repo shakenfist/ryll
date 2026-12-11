@@ -119,10 +119,9 @@ impl H264Encoder {
     /// Re-budget to `bps` bits a second.
     ///
     /// Live: openh264 takes a new target on a running encoder without
-    /// an IDR, so a viewer sees the picture soften rather than
-    /// restart. Fails only if `bps` is outside openh264's range or
-    /// the encoder has already failed, and on failure the previous
-    /// target is left in place.
+    /// an IDR, so the viewer's stream does not restart. Fails only if
+    /// `bps` is outside openh264's range or the encoder has already
+    /// failed, and on failure the previous target is left in place.
     pub fn set_target_bitrate_bps(&mut self, bps: u32) -> Result<()> {
         self.inner.set_bitrate(bps)
     }

@@ -45,7 +45,13 @@ use crate::display::clip::{clip_area, ClipArea, Ltrb, MAX_CLIP_RECTS};
 pub(crate) enum Unpainted {
     /// The dest encloses no pixels.
     EmptyDest,
-    /// The dest is larger than any surface could hold.
+    /// The stream's surface was never created, or has been destroyed,
+    /// so there is nowhere to paint and no extent to bound the work by.
+    NoSurface,
+    /// The dest lies wholly outside its surface.
+    OffSurface,
+    /// The part of the dest on its surface is larger than any surface
+    /// could hold, because the surface itself is.
     DestTooLarge,
     /// The clip and the dest do not meet.
     Hidden,
@@ -67,6 +73,8 @@ impl Unpainted {
             Self::DestTooLarge => 2,
             Self::Hidden => 4,
             Self::ClipTooComplex { .. } => 8,
+            Self::NoSurface => 16,
+            Self::OffSurface => 32,
         }
     }
 }
@@ -75,6 +83,8 @@ impl fmt::Display for Unpainted {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyDest => f.write_str("encloses no pixels"),
+            Self::NoSurface => f.write_str("is on a surface the server never created"),
+            Self::OffSurface => f.write_str("lies wholly outside its surface"),
             Self::DestTooLarge => f.write_str("is larger than any surface can hold"),
             Self::Hidden => f.write_str("is wholly outside the stream's clip"),
             Self::ClipTooComplex { sent } => write!(
@@ -86,25 +96,29 @@ impl fmt::Display for Unpainted {
     }
 }
 
-/// The size of a dest a frame can be painted into, or why it cannot.
+/// Where a frame for `dest` may be painted on a surface of size
+/// `surface` under `clip`: the visible rectangles, which [`compose`]
+/// builds and nothing else, or why nothing may be painted at all.
+/// `surface` is `None` for a surface the channel has not seen created.
 ///
-/// The cap is the one every decoder sizes its output with. Scaling to
-/// a dest past it would allocate the absurd size before anyone
-/// noticed: the wire's edges allow a dest four billion pixels wide,
-/// which is 64 GiB of RGBA.
-fn paintable_size(dest: Ltrb) -> Result<(u32, u32), Unpainted> {
-    let (width, height) = size_of(dest).ok_or(Unpainted::EmptyDest)?;
+/// The surface bounds the work, not only the picture. The server picks
+/// the dest, and the wire's edges allow one four billion pixels wide;
+/// scaling a 2x2 frame to fill even a 16384x4096 dest would build
+/// 256 MiB of RGBA per frame for pixels no surface shows. Only the part
+/// of the dest on its surface is ever composed, and that part must also
+/// pass the cap every decoder sizes its output with.
+pub(crate) fn visible_area(
+    clip: &Clip,
+    dest: Ltrb,
+    surface: Option<(u32, u32)>,
+) -> Result<Vec<Ltrb>, Unpainted> {
+    size_of(dest).ok_or(Unpainted::EmptyDest)?;
+    let (surface_w, surface_h) = surface.ok_or(Unpainted::NoSurface)?;
+    let on_surface = (dest.0, dest.1, dest.2.min(surface_w), dest.3.min(surface_h));
+    let (width, height) = size_of(on_surface).ok_or(Unpainted::OffSurface)?;
     limits::rgba_len(width as usize, height as usize).ok_or(Unpainted::DestTooLarge)?;
-    Ok((width, height))
-}
-
-/// Where a frame for `dest` may be painted under `clip`: the visible
-/// rectangles as [`compose`] takes them, an empty list meaning the
-/// whole dest, or why nothing may be painted at all.
-pub(crate) fn visible_area(clip: &Clip, dest: Ltrb) -> Result<Vec<Ltrb>, Unpainted> {
-    paintable_size(dest)?;
-    match clip_area(clip, dest) {
-        ClipArea::Whole => Ok(Vec::new()),
+    match clip_area(clip, on_surface) {
+        ClipArea::Whole => Ok(vec![on_surface]),
         ClipArea::Rects(rects) => Ok(rects),
         ClipArea::Nothing => Err(Unpainted::Hidden),
         ClipArea::TooComplex { sent } => Err(Unpainted::ClipTooComplex { sent }),
@@ -113,10 +127,9 @@ pub(crate) fn visible_area(clip: &Clip, dest: Ltrb) -> Result<Vec<Ltrb>, Unpaint
 
 /// One piece of a stream frame, with where it goes.
 ///
-/// A frame with no clip, or one whose clip covers its dest entirely,
-/// composes to a single tile. A clip that covers part of the dest
-/// produces one tile per rectangle of its union, which is how the
-/// draw path paints a clipped image too.
+/// A frame wholly visible composes to a single tile. A clip that
+/// covers part of the dest produces one tile per rectangle of its
+/// union, which is how the draw path paints a clipped image too.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Tile {
     /// Where the tile's left edge sits on the surface.
@@ -193,44 +206,73 @@ fn flip_rows(rgba: &mut [u8], width: u32, height: u32) {
     }
 }
 
-/// Resize `rgba` from `from` to `to` by nearest-neighbour sampling.
+/// Whether `window` lies inside `dest`. Each window helper refuses one
+/// that does not, so no caller can make it read past the frame or paint
+/// outside the dest.
+fn inside(window: Ltrb, dest: Ltrb) -> bool {
+    window.0 >= dest.0 && window.1 >= dest.1 && window.2 <= dest.2 && window.3 <= dest.3
+}
+
+/// The part of a `from`-sized frame, scaled to fill `dest`, that
+/// `window` covers, sampled straight from the frame.
+///
+/// Only the window is built: the dest may be far larger than anything
+/// visible, so the frame scaled to the whole of it never exists.
 ///
 /// Nearest neighbour, not interpolation: a scaled stream is already a
 /// lossy picture of a desktop, the common case is no scaling at all
-/// (handled by the caller without touching a pixel), and a sampler
-/// with no multiplies in its inner loop is one that cannot become the
-/// reason a frame misses its deadline. `image_scale_mode::NEAREST` is
-/// also what SPICE itself names for images it expects a client to
-/// scale cheaply.
-fn scale_nearest(rgba: &[u8], from: (u32, u32), to: (u32, u32)) -> Vec<u8> {
+/// (handled by the caller without sampling), and with the column map
+/// built once per window the inner loop is a copy per pixel, which
+/// cannot become the reason a frame misses its deadline.
+/// `image_scale_mode::NEAREST` is also what SPICE itself names for
+/// images it expects a client to scale cheaply. `from` must enclose
+/// pixels; [`compose`] has refused a frame that does not.
+fn scale_window(rgba: &[u8], from: (u32, u32), dest: Ltrb, window: Ltrb) -> Option<Tile> {
+    if !inside(window, dest) {
+        return None;
+    }
     let (src_w, src_h) = from;
-    let (dst_w, dst_h) = to;
-    let src_stride = (src_w as usize) * 4;
-    let mut out = vec![0u8; (dst_w as usize) * (dst_h as usize) * 4];
-    for y in 0..dst_h as usize {
-        // Sample the centre of the destination pixel, not its corner:
-        // sampling corners shifts the picture half a pixel up and
-        // left, which on a 2x upscale is a visible seam at the edges.
-        let src_y = (((y as u64) * 2 + 1) * u64::from(src_h) / (2 * u64::from(dst_h))) as usize;
-        let src_y = src_y.min(src_h as usize - 1);
-        for x in 0..dst_w as usize {
-            let src_x = (((x as u64) * 2 + 1) * u64::from(src_w) / (2 * u64::from(dst_w))) as usize;
-            let src_x = src_x.min(src_w as usize - 1);
-            let src = src_y * src_stride + src_x * 4;
-            let dst = (y * dst_w as usize + x) * 4;
-            out[dst..dst + 4].copy_from_slice(&rgba[src..src + 4]);
+    let (dest_w, dest_h) = size_of(dest)?;
+    let (win_w, win_h) = size_of(window)?;
+    let len = limits::rgba_len(win_w as usize, win_h as usize)?;
+    // Sample the centre of the destination pixel, not its corner:
+    // sampling corners shifts the picture half a pixel up and left,
+    // which on a 2x upscale is a visible seam at the edges.
+    let sample = |offset: u32, src: u32, dst: u32| -> usize {
+        let at = (u64::from(offset) * 2 + 1) * u64::from(src) / (2 * u64::from(dst));
+        (at as usize).min(src as usize - 1)
+    };
+    let columns: Vec<usize> = (window.0 - dest.0..window.2 - dest.0)
+        .map(|x| sample(x, src_w, dest_w) * 4)
+        .collect();
+    let stride = (src_w as usize) * 4;
+    let mut out = Vec::with_capacity(len);
+    for y in window.1 - dest.1..window.3 - dest.1 {
+        let start = sample(y, src_h, dest_h) * stride;
+        let row = rgba.get(start..start + stride)?;
+        for &column in &columns {
+            out.extend_from_slice(&row[column..column + 4]);
         }
     }
-    out
+    Some(Tile {
+        left: window.0,
+        top: window.1,
+        width: win_w,
+        height: win_h,
+        rgba: out,
+    })
 }
 
-/// Copy the part of a `width`-wide RGBA buffer that `window` covers,
-/// where the buffer's top-left corner sits at `origin`.
-fn sub_image(rgba: &[u8], width: u32, origin: (u32, u32), window: Ltrb) -> Option<Tile> {
+/// Copy the part of a frame painted 1:1 into `dest` that `window`
+/// covers.
+fn sub_image(rgba: &[u8], dest: Ltrb, window: Ltrb) -> Option<Tile> {
+    if !inside(window, dest) {
+        return None;
+    }
     let (win_w, win_h) = size_of(window)?;
-    let stride = (width as usize) * 4;
-    let x_off = window.0.checked_sub(origin.0)? as usize;
-    let y_off = window.1.checked_sub(origin.1)? as usize;
+    let stride = (size_of(dest)?.0 as usize) * 4;
+    let x_off = (window.0 - dest.0) as usize;
+    let y_off = (window.1 - dest.1) as usize;
     let row_bytes = (win_w as usize) * 4;
     let mut out = Vec::with_capacity(row_bytes * win_h as usize);
     for y in 0..win_h as usize {
@@ -252,27 +294,25 @@ fn sub_image(rgba: &[u8], width: u32, origin: (u32, u32), window: Ltrb) -> Optio
 /// message declared for the picture inside it: `STREAM_DATA_SIZED`'s
 /// own, or `STREAM_CREATE`'s for a plain `STREAM_DATA` — pass `(0, 0)`
 /// to take the decoder's word for it. `dest` is where the frame goes,
-/// and `clip` is what [`visible_area`] made of it: that dest's visible
-/// rectangles, with an empty slice meaning the whole dest exactly as a
-/// draw's event carries it, or `None` when nothing is visible.
+/// and `visible` is what [`visible_area`] made of it: the rectangles
+/// inside the dest to build, or `None` when nothing is visible.
 ///
-/// The order is crop, flip, scale, slice: the padding is not picture
-/// and must go before the rows are counted, and the clip is in surface
-/// coordinates, so it can only be applied once the pixels are at their
-/// final size and place.
+/// The order is crop, flip, then scale each visible rectangle out of
+/// the result: the padding is not picture and must go before the rows
+/// are counted, and the clip is in surface coordinates, so it applies
+/// to the frame at its final size and place.
 ///
-/// Returns an empty list when there is nothing to paint: no clip, a
-/// dest that encloses no pixels, or one no surface could hold — the
-/// latter two are what [`visible_area`] reports, checked again so no
-/// caller can make this allocate for them. Returns an error only for a
-/// frame too short for the dimensions it claims, or one with no pixels
-/// at all, each of which is a decode failure and is counted as one,
-/// whether or not it would have been painted.
+/// Returns a tile per visible rectangle, leaving out any that is not
+/// inside the dest or is past the image cap, so no caller can make this
+/// read past the frame or allocate an absurd size. Returns an error
+/// only for a frame too short for the dimensions it claims, or one with
+/// no pixels at all, each of which is a decode failure and is counted
+/// as one, whether or not it would have been painted.
 pub(crate) fn compose(
     frame: DecodedFrame,
     stream_size: (u32, u32),
     dest: Ltrb,
-    clip: Option<&[Ltrb]>,
+    visible: Option<&[Ltrb]>,
     top_down: bool,
 ) -> Result<Vec<Tile>, VideoDecoderError> {
     let DecodedFrame {
@@ -300,8 +340,8 @@ pub(crate) fn compose(
     }
     // Checked after the frame, so a short one still counts as a decode
     // failure, and before any pixel moves, so a stream under a window
-    // that covers it costs no scale per frame.
-    let (Some(clip), Ok((dest_w, dest_h))) = (clip, paintable_size(dest)) else {
+    // that covers it costs nothing per frame.
+    let (Some(visible), Some(dest_size)) = (visible, size_of(dest)) else {
         return Ok(Vec::new());
     };
     // A buffer longer than its own picture would shear every step
@@ -312,33 +352,27 @@ pub(crate) fn compose(
     if !top_down {
         flip_rows(&mut rgba, src_w, src_h);
     }
-    let scaled = if (src_w, src_h) == (dest_w, dest_h) {
-        rgba
-    } else {
-        scale_nearest(&rgba, (src_w, src_h), (dest_w, dest_h))
-    };
-
-    if clip.is_empty() {
-        // The whole dest is visible, so hand back the scaled frame
+    if (src_w, src_h) != dest_size {
+        return Ok(visible
+            .iter()
+            .filter_map(|&window| scale_window(&rgba, (src_w, src_h), dest, window))
+            .collect());
+    }
+    if visible == [dest] {
+        // The whole dest is visible at 1:1, so hand back the frame
         // itself rather than a copy of it. This is the overwhelmingly
         // common case, and the one where composing costs nothing.
         return Ok(vec![Tile {
             left: dest.0,
             top: dest.1,
-            width: dest_w,
-            height: dest_h,
-            rgba: scaled,
+            width: src_w,
+            height: src_h,
+            rgba,
         }]);
     }
-
-    // `clip_area`'s rectangles are disjoint and inside the dest, so
-    // the slices together copy at most the frame once, and each stays
-    // inside it. `sub_image` still checks, because a caller that
-    // passed rectangles from somewhere else must not be able to read
-    // past the buffer.
-    Ok(clip
+    Ok(visible
         .iter()
-        .filter_map(|&window| sub_image(&scaled, dest_w, (dest.0, dest.1), window))
+        .filter_map(|&window| sub_image(&rgba, dest, window))
         .collect())
 }
 
@@ -348,8 +382,16 @@ mod tests {
 
     /// Take the decoder's word for the picture's size.
     const NO_DECLARED_SIZE: (u32, u32) = (0, 0);
-    /// No clip: the whole dest is visible.
-    const UNCLIPPED: Option<&[Ltrb]> = Some(&[]);
+
+    /// Compose a frame whose whole dest is visible.
+    fn compose_whole(
+        frame: DecodedFrame,
+        stream_size: (u32, u32),
+        dest: Ltrb,
+        top_down: bool,
+    ) -> Result<Vec<Tile>, VideoDecoderError> {
+        compose(frame, stream_size, dest, Some(&[dest]), top_down)
+    }
 
     /// A frame whose every pixel encodes its own position, so a
     /// scale, a flip or an offset is visible in the bytes.
@@ -379,14 +421,8 @@ mod tests {
 
     #[test]
     fn a_frame_the_size_of_its_dest_is_passed_straight_through() {
-        let tiles = compose(
-            marked_frame(4, 4),
-            NO_DECLARED_SIZE,
-            (10, 20, 14, 24),
-            UNCLIPPED,
-            true,
-        )
-        .expect("compose");
+        let tiles = compose_whole(marked_frame(4, 4), NO_DECLARED_SIZE, (10, 20, 14, 24), true)
+            .expect("compose");
         assert_eq!(tiles.len(), 1);
         assert_eq!((tiles[0].left, tiles[0].top), (10, 20));
         assert_eq!((tiles[0].width, tiles[0].height), (4, 4));
@@ -398,14 +434,8 @@ mod tests {
         // The failure this fixes: a 2x2 stream in a 4x4 dest used to
         // paint the top-left 2x2 and leave the rest of the region
         // showing whatever was under it.
-        let tiles = compose(
-            marked_frame(2, 2),
-            NO_DECLARED_SIZE,
-            (0, 0, 4, 4),
-            UNCLIPPED,
-            true,
-        )
-        .expect("compose");
+        let tiles = compose_whole(marked_frame(2, 2), NO_DECLARED_SIZE, (0, 0, 4, 4), true)
+            .expect("compose");
         assert_eq!((tiles[0].width, tiles[0].height), (4, 4));
         assert_eq!(pixel(&tiles[0], 0, 0), [0, 0, 0, 255]);
         assert_eq!(pixel(&tiles[0], 1, 1), [0, 0, 0, 255]);
@@ -419,14 +449,8 @@ mod tests {
 
     #[test]
     fn a_larger_frame_is_scaled_down_rather_than_cropped() {
-        let tiles = compose(
-            marked_frame(4, 4),
-            NO_DECLARED_SIZE,
-            (0, 0, 2, 2),
-            UNCLIPPED,
-            true,
-        )
-        .expect("compose");
+        let tiles = compose_whole(marked_frame(4, 4), NO_DECLARED_SIZE, (0, 0, 2, 2), true)
+            .expect("compose");
         assert_eq!((tiles[0].width, tiles[0].height), (2, 2));
         assert_eq!(
             pixel(&tiles[0], 1, 1),
@@ -438,14 +462,8 @@ mod tests {
 
     #[test]
     fn a_bottom_up_stream_is_flipped() {
-        let tiles = compose(
-            marked_frame(2, 4),
-            NO_DECLARED_SIZE,
-            (0, 0, 2, 4),
-            UNCLIPPED,
-            false,
-        )
-        .expect("compose");
+        let tiles = compose_whole(marked_frame(2, 4), NO_DECLARED_SIZE, (0, 0, 2, 4), false)
+            .expect("compose");
         assert_eq!(
             pixel(&tiles[0], 0, 0),
             [0, 3, 0, 255],
@@ -456,14 +474,8 @@ mod tests {
 
     #[test]
     fn a_top_down_stream_is_not_flipped() {
-        let tiles = compose(
-            marked_frame(2, 4),
-            NO_DECLARED_SIZE,
-            (0, 0, 2, 4),
-            UNCLIPPED,
-            true,
-        )
-        .expect("compose");
+        let tiles = compose_whole(marked_frame(2, 4), NO_DECLARED_SIZE, (0, 0, 2, 4), true)
+            .expect("compose");
         assert_eq!(pixel(&tiles[0], 0, 0), [0, 0, 0, 255]);
     }
 
@@ -473,8 +485,7 @@ mod tests {
         // 6x4 stream decodes as 8x4 (or wider). Scaling that into a
         // 6x4 dest would squash the picture by the padding's width;
         // the padding is not picture and comes off first.
-        let tiles =
-            compose(marked_frame(8, 4), (6, 4), (0, 0, 6, 4), UNCLIPPED, true).expect("compose");
+        let tiles = compose_whole(marked_frame(8, 4), (6, 4), (0, 0, 6, 4), true).expect("compose");
         assert_eq!((tiles[0].width, tiles[0].height), (6, 4));
         assert_eq!(
             pixel(&tiles[0], 5, 3),
@@ -487,14 +498,8 @@ mod tests {
     fn a_declared_size_larger_than_the_picture_keeps_what_there_is() {
         // A server that declares more than it sends must not make the
         // crop read rows that do not exist.
-        let tiles = compose(
-            marked_frame(4, 4),
-            (100, 100),
-            (0, 0, 4, 4),
-            UNCLIPPED,
-            true,
-        )
-        .expect("compose");
+        let tiles =
+            compose_whole(marked_frame(4, 4), (100, 100), (0, 0, 4, 4), true).expect("compose");
         assert_eq!((tiles[0].width, tiles[0].height), (4, 4));
         assert_eq!(pixel(&tiles[0], 3, 3), [3, 3, 0, 255]);
     }
@@ -504,7 +509,7 @@ mod tests {
         // Crop then flip: flipping first would count the padding rows
         // as picture and leave the flipped frame offset by them.
         let tiles =
-            compose(marked_frame(8, 4), (6, 3), (0, 0, 6, 3), UNCLIPPED, false).expect("compose");
+            compose_whole(marked_frame(8, 4), (6, 3), (0, 0, 6, 3), false).expect("compose");
         assert_eq!((tiles[0].width, tiles[0].height), (6, 3));
         assert_eq!(
             pixel(&tiles[0], 0, 0),
@@ -586,6 +591,19 @@ mod tests {
         .expect("compose");
         assert_eq!(tiles.len(), 1);
         assert_eq!((tiles[0].left, tiles[0].top), (0, 0));
+
+        // One that starts left of the dest is refused before its
+        // offset into the frame is worked out.
+        let tiles = compose(
+            marked_frame(4, 4),
+            NO_DECLARED_SIZE,
+            (10, 20, 14, 24),
+            Some(&[(8, 20, 12, 24), (10, 20, 11, 21)]),
+            true,
+        )
+        .expect("compose");
+        assert_eq!(tiles.len(), 1);
+        assert_eq!((tiles[0].left, tiles[0].top), (10, 20));
     }
 
     #[test]
@@ -608,25 +626,26 @@ mod tests {
     #[test]
     fn a_dest_enclosing_no_pixels_paints_nothing() {
         for dest in [(10, 10, 10, 20), (10, 10, 20, 10), (20, 20, 10, 10)] {
-            let tiles = compose(marked_frame(4, 4), NO_DECLARED_SIZE, dest, UNCLIPPED, true)
-                .expect("compose");
+            let tiles =
+                compose_whole(marked_frame(4, 4), NO_DECLARED_SIZE, dest, true).expect("compose");
             assert!(tiles.is_empty(), "{dest:?} encloses no pixels");
         }
     }
 
     #[test]
-    fn a_dest_no_surface_could_hold_paints_nothing() {
-        // Scaling to it would allocate tens of gigabytes before
-        // anything noticed the number was absurd.
-        // Cheapest violation first, so a mutant that drops the cap
-        // fails this test rather than trying to allocate 64 GiB.
+    fn a_window_past_the_image_cap_is_refused_not_allocated() {
+        // `visible_area` never asks for one, since it bounds the
+        // window by the surface; this keeps a caller that passes the
+        // dest itself from allocating tens of gigabytes. Cheapest
+        // violation first, so a mutant that drops the cap fails here
+        // rather than trying to allocate 64 GiB.
         for dest in [
             (0, 0, 20_000, 4),
             (0, 0, 16_384, 16_384),
             (0, 0, u32::MAX, 4),
         ] {
-            let tiles = compose(marked_frame(4, 4), NO_DECLARED_SIZE, dest, UNCLIPPED, true)
-                .expect("compose");
+            let tiles =
+                compose_whole(marked_frame(4, 4), NO_DECLARED_SIZE, dest, true).expect("compose");
             assert!(
                 tiles.is_empty(),
                 "{dest:?} is past the shared image cap and must be refused, \
@@ -636,14 +655,56 @@ mod tests {
     }
 
     #[test]
+    fn only_the_visible_part_of_a_scaled_frame_is_built() {
+        // A 2x2 frame in a dest far larger than anything visible: the
+        // tiles are the windows asked for, sampled as the frame scaled
+        // to the whole dest would have them, and nothing else is built.
+        let dest = (0, 0, 16_384, 4_096);
+        let tiles = compose(
+            marked_frame(2, 2),
+            NO_DECLARED_SIZE,
+            dest,
+            Some(&[(0, 0, 4, 4), (16_380, 4_092, 16_384, 4_096)]),
+            true,
+        )
+        .expect("compose");
+        assert_eq!(tiles.len(), 2);
+        assert_eq!((tiles[0].width, tiles[0].height), (4, 4));
+        assert_eq!(tiles[0].rgba.len(), 4 * 4 * 4);
+        assert_eq!(pixel(&tiles[0], 3, 3), [0, 0, 0, 255]);
+        assert_eq!((tiles[1].left, tiles[1].top), (16_380, 4_092));
+        assert_eq!(
+            pixel(&tiles[1], 0, 0),
+            [1, 1, 0, 255],
+            "the dest's far corner samples the source's far corner"
+        );
+    }
+
+    #[test]
+    fn a_window_outside_a_scaled_dest_is_dropped_rather_than_sampled() {
+        // Sampling clamps to the frame's edge, so without the check a
+        // window past the dest would be painted with the edge pixels.
+        let tiles = compose(
+            marked_frame(2, 2),
+            NO_DECLARED_SIZE,
+            (4, 4, 8, 8),
+            Some(&[(8, 4, 12, 8), (2, 4, 6, 8), (4, 4, 6, 6)]),
+            true,
+        )
+        .expect("compose");
+        assert_eq!(tiles.len(), 1);
+        assert_eq!((tiles[0].left, tiles[0].top), (4, 4));
+    }
+
+    #[test]
     fn a_frame_shorter_than_its_dimensions_is_a_decode_failure() {
         let frame = DecodedFrame {
             rgba: vec![0; 4 * 4 * 4 - 1],
             width: 4,
             height: 4,
         };
-        let err = compose(frame, NO_DECLARED_SIZE, (0, 0, 4, 4), UNCLIPPED, true)
-            .expect_err("short frame");
+        let err =
+            compose_whole(frame, NO_DECLARED_SIZE, (0, 0, 4, 4), true).expect_err("short frame");
         assert!(matches!(err, VideoDecoderError::Decode(_)));
     }
 
@@ -654,8 +715,8 @@ mod tests {
             width: 0,
             height: 0,
         };
-        let err = compose(frame, NO_DECLARED_SIZE, (0, 0, 4, 4), UNCLIPPED, true)
-            .expect_err("empty picture");
+        let err =
+            compose_whole(frame, NO_DECLARED_SIZE, (0, 0, 4, 4), true).expect_err("empty picture");
         assert!(matches!(err, VideoDecoderError::Decode(_)));
     }
 
@@ -666,8 +727,7 @@ mod tests {
         // stride through the slack would shear the picture.
         let mut frame = marked_frame(4, 4);
         frame.rgba.extend_from_slice(&[9; 64]);
-        let tiles =
-            compose(frame, NO_DECLARED_SIZE, (0, 0, 4, 4), UNCLIPPED, true).expect("compose");
+        let tiles = compose_whole(frame, NO_DECLARED_SIZE, (0, 0, 4, 4), true).expect("compose");
         assert_eq!(tiles[0].rgba.len(), 4 * 4 * 4);
         assert_eq!(pixel(&tiles[0], 3, 3), [3, 3, 0, 255]);
     }
@@ -707,31 +767,82 @@ mod tests {
             }
         }
         let dest = (0, 0, 64, 64);
-        assert_eq!(visible_area(&Clip::none(), dest), Ok(Vec::new()));
+        let surface = Some((1024, 768));
+        assert_eq!(visible_area(&Clip::none(), dest, surface), Ok(vec![dest]));
         assert_eq!(
-            visible_area(&Clip::rects(vec![rect((0, 0, 8, 8))]), dest),
+            visible_area(&Clip::rects(vec![rect((0, 0, 8, 8))]), dest, surface),
             Ok(vec![(0, 0, 8, 8)])
         );
         assert_eq!(
-            visible_area(&Clip::none(), (10, 10, 10, 20)),
+            visible_area(&Clip::none(), (10, 10, 10, 20), surface),
             Err(Unpainted::EmptyDest)
         );
         assert_eq!(
-            visible_area(&Clip::none(), (0, 0, 20_000, 4)),
+            visible_area(&Clip::none(), dest, None),
+            Err(Unpainted::NoSurface)
+        );
+        assert_eq!(
+            visible_area(&Clip::none(), (1024, 0, 1100, 64), surface),
+            Err(Unpainted::OffSurface)
+        );
+        assert_eq!(
+            visible_area(&Clip::none(), (0, 768, 64, 800), surface),
+            Err(Unpainted::OffSurface)
+        );
+        assert_eq!(
+            visible_area(&Clip::none(), (0, 0, 20_000, 4), Some((20_000, 4))),
             Err(Unpainted::DestTooLarge)
         );
         assert_eq!(
-            visible_area(&Clip::rects(vec![rect((100, 100, 120, 120))]), dest),
+            visible_area(
+                &Clip::rects(vec![rect((100, 100, 120, 120))]),
+                dest,
+                surface
+            ),
             Err(Unpainted::Hidden)
         );
         let diagonal: Vec<Rect> = (0..=MAX_CLIP_RECTS as i32)
             .map(|i| rect((i, i, i + 1, i + 1)))
             .collect();
         assert_eq!(
-            visible_area(&Clip::rects(diagonal), (0, 0, 4096, 4096)),
+            visible_area(
+                &Clip::rects(diagonal),
+                (0, 0, 4096, 4096),
+                Some((4096, 4096))
+            ),
             Err(Unpainted::ClipTooComplex {
                 sent: MAX_CLIP_RECTS + 1
             })
+        );
+    }
+
+    #[test]
+    fn visible_area_is_bounded_by_the_surface_not_the_dest() {
+        use shakenfist_spice_protocol::messages::Rect;
+
+        // The shape the bound exists for: a dest the server made far
+        // larger than its surface. Only the part on the surface is
+        // ever built, however small the frame being scaled into it.
+        let surface = Some((1920, 1080));
+        assert_eq!(
+            visible_area(&Clip::none(), (0, 0, u32::MAX, u32::MAX), surface),
+            Ok(vec![(0, 0, 1920, 1080)])
+        );
+        assert_eq!(
+            visible_area(&Clip::none(), (1900, 1000, 16_384, 4_096), surface),
+            Ok(vec![(1900, 1000, 1920, 1080)])
+        );
+        // A clip is reduced within the surface too, so a rectangle
+        // reaching past its edge is cut at it.
+        let past_the_edge = Clip::rects(vec![Rect {
+            left: 1800,
+            top: 0,
+            right: 4000,
+            bottom: 8,
+        }]);
+        assert_eq!(
+            visible_area(&past_the_edge, (0, 0, 16_384, 4_096), surface),
+            Ok(vec![(1800, 0, 1920, 8)])
         );
     }
 }

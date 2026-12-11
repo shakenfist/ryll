@@ -336,8 +336,9 @@ executor). The task loop:
   `keyframe_pending` flag consumed on the next encode.
 - Handles `EncoderControl::SetTargetBitrate` by re-budgeting
   openh264 to the lower of the offer and the target derived from the
-  surface. Live, with no IDR: the picture softens rather than
-  restarting.
+  surface. Live, with no IDR. How the encoder meets the lower target,
+  in picture quality or in skipped frames, is the rate-control
+  question above.
 - Handles `EncoderControl::Stop` by breaking the loop.
 - Stops when the output channel's receiver has been dropped,
   checked at the top of every tick rather than discovered by a

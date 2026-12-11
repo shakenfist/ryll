@@ -63,7 +63,10 @@ Version history:
   the code are additive; the `paste` answer is a deliberate behaviour
   change: in such a session v1.6 answered `ok` and then typed nothing
   and sent no event, so a client that took that `ok` as success was
-  already wrong, and now hears so.
+  already wrong, and now hears so.  `frames_dropped_empty_dest`
+  later came to count every frame decoded and not painted, whatever
+  the reason, without a version change: its shape is unchanged, and
+  "decoded but not painted" is what a client reading it learns.
 - **1.8** — added `channel_id` to [`screenshot`](#screenshot)'s
   params.  A multi-monitor SPICE session gives each monitor its own
   display channel, each with its own surface 0, so before this only
@@ -900,7 +903,7 @@ Each stream object:
 | `frames_received` | u64 | Frames received, decodable or not. |
 | `frames_decoded_ok` | u64 | Frames decoded and painted. |
 | `frames_decode_failed` | u64 | Frames the decoder failed on. |
-| `frames_dropped_empty_dest` | u64 | From v1.7. Frames decoded but not painted: the stream's dest rect encloses no pixels (`right <= left`, or `bottom <= top`) or is larger than any surface could hold, or the stream's clip leaves none of that dest visible or is too complex to merge. The server chooses the rect and the clip, so it can send any of these; ryll's log says which. The first reason is the one v1.7 introduced the counter for; the others were added to it without a version change, because the field's shape is unchanged and a client reading it learns only that frames went unpainted. |
+| `frames_dropped_empty_dest` | u64 | From v1.7. Frames decoded but not painted, because the dest rect, surface or clip the server chose left them nowhere to go. ryll's log says which; the reasons are listed in [the SPICE protocol notes](spice-protocol.md#image-types-and-compression). |
 | `created_at_secs` | f64 | When the stream was created, in seconds since the session started. |
 | `destroyed_at_secs` | f64 or null | When the stream was destroyed, on the same clock; `null` while it is open. |
 
