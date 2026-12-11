@@ -271,7 +271,7 @@ windows-sys = { version = "0.52", features = [
 ], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-app-kit = { version = "0.2", features = ["NSEvent"], optional = true }
+objc2-app-kit = { version = "0.3", features = ["NSEvent"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
