@@ -24,7 +24,7 @@
 2011 shakenfist-spice-rdp/src/display.rs
 1661 shakenfist-spice-rdp/tests/loopback.rs
 1543 shakenfist-spice-renderer/src/channels/cursor.rs
-6581 shakenfist-spice-renderer/src/channels/display.rs
+6528 shakenfist-spice-renderer/src/channels/display.rs
 3308 shakenfist-spice-renderer/src/channels/inputs.rs
 4061 shakenfist-spice-renderer/src/channels/main_channel.rs
 2444 shakenfist-spice-renderer/src/channels/playback.rs
@@ -33,4 +33,4 @@
 1664 shakenfist-spice-renderer/src/metrics.rs
 1925 shakenfist-spice-renderer/src/session.rs
 2681 shakenfist-spice-renderer/tests/control_socket.rs
-3324 shakenfist-spice-webrtc/src/bridge.rs
+3404 shakenfist-spice-webrtc/src/bridge.rs

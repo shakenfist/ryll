@@ -106,6 +106,26 @@ impl H264Encoder {
         self.inner.width()
     }
 
+    /// The target bitrate openh264 is currently budgeting to, in bits
+    /// a second.
+    ///
+    /// Read right after construction, this is the target derived from
+    /// the surface size and frame rate, which is the ceiling
+    /// [`crate::EncoderControl::SetTargetBitrate`] is held to.
+    pub fn target_bitrate_bps(&self) -> u32 {
+        self.inner.bitrate_bps()
+    }
+
+    /// Re-budget to `bps` bits a second.
+    ///
+    /// Live: openh264 takes a new target on a running encoder without
+    /// an IDR, so the viewer's stream does not restart. Fails only if
+    /// `bps` is outside openh264's range or the encoder has already
+    /// failed, and on failure the previous target is left in place.
+    pub fn set_target_bitrate_bps(&mut self, bps: u32) -> Result<()> {
+        self.inner.set_bitrate(bps)
+    }
+
     /// Height in pixels (after rounding down to even).
     pub fn height(&self) -> u32 {
         self.inner.height()

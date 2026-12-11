@@ -263,6 +263,9 @@ shakenfist-spice-renderer/src/
 ├── channels/            # Per-channel handlers
 │   ├── main_channel.rs  # Session negotiation, ping/pong
 │   ├── display.rs       # Display, GLZ dictionary, draw-op decode
+│   ├── stream_compose.rs # A decoded video-stream frame cropped,
+│   │                    #   flipped, scaled and clipped into what
+│   │                    #   may be painted on its surface
 │   ├── cursor.rs        # Cursor tracking
 │   ├── inputs.rs        # Keyboard/mouse, paste-as-keystrokes,
 │   │                    #   LogicalKey enum, scancode tables
@@ -324,6 +327,9 @@ shakenfist-spice-webrtc/src/
 │                        #   wait_for_dead() — resolves when the peer
 │                        #   goes away; a local close() usually does
 │                        #   not raise it — and dead_signal()
+├── bitrate.rs           # The TWCC congestion loop: a GCC estimate
+│                        #   offered to the encoder as a bitrate
+│                        #   ceiling (EncoderControl::SetTargetBitrate)
 ├── bind_addrs.rs        # UdpBindPolicy: which addresses and port to
 │                        #   bind for PeerConnectionBuilder
 │                        #   ::with_udp_addrs. Default is every
@@ -337,6 +343,8 @@ shakenfist-spice-webrtc/src/
 │                        #   an offer that needs only the text, so a
 │                        #   caller can refuse an unusable one before
 │                        #   retiring the viewer it already has
+├── rtcp.rs              # A viewer's PLI/FIR routed to the encoder as
+│                        #   a keyframe request, at most one per 500 ms
 ├── sticky.rs            # StickySignal (Notify + sticky AtomicBool)
 └── test_client.rs       # TestPeer client-side PC for tests
                          #   (`test-support` feature)

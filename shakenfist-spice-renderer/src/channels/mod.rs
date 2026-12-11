@@ -4,6 +4,7 @@ pub mod display;
 pub mod inputs;
 pub mod main_channel;
 pub mod playback;
+pub(crate) mod stream_compose;
 #[cfg(test)]
 pub(crate) mod test_support;
 #[cfg(feature = "usbredir")]

@@ -535,8 +535,9 @@ pub struct StreamStats {
     pub frames_received: u64,
     pub frames_decoded_ok: u64,
     pub frames_decode_failed: u64,
-    /// Frames decoded but not painted, because the dest rect
-    /// encloses no pixels.
+    /// Frames decoded but not painted, because the dest rect,
+    /// surface or clip the server chose left them nowhere to go. The
+    /// server's log says which.
     ///
     /// `#[serde(default)]` because v1.6 and earlier do not send it:
     /// minor versions interoperate in both directions, so a client
