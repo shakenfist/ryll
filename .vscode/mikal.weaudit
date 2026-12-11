@@ -52,10 +52,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-protocol/src/host_subject.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/webdav/mod.rs",
       "author": "mikal"
     },
@@ -304,14 +300,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/proxmox-smoke.py",
-      "author": "mikal"
-    },
-    {
-      "path": "tools/test-proxmox-smoke.sh",
-      "author": "mikal"
-    },
-    {
       "path": ".devcontainer/wheel/Dockerfile",
       "author": "mikal"
     },
@@ -452,18 +440,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-compression/src/lz4.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-compression/src/quic.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-compression/README.md",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-compression/tests/fixtures/lz4/README.md",
       "author": "mikal"
     },
@@ -485,10 +461,6 @@
     },
     {
       "path": "shakenfist-spice-compression/src/log_once.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-protocol/src/link.rs",
       "author": "mikal"
     },
     {
@@ -697,10 +669,6 @@
     },
     {
       "path": "ryll/src/config.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-compression/src/lz.rs",
       "author": "mikal"
     },
     {
@@ -916,15 +884,7 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-compression/src/lib.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-compression/src/glz.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-compression/src",
       "author": "mikal"
     },
     {
@@ -933,10 +893,6 @@
     },
     {
       "path": "shakenfist-spice-protocol/src/messages/playback.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-protocol/src/constants.rs",
       "author": "mikal"
     },
     {

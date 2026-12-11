@@ -293,10 +293,6 @@
       "sha": "a3905835a4c683595547ea519746916abb51250a",
       "date": "2026-12-10"
     },
-    "shakenfist-spice-compression/README.md": {
-      "sha": "d8d5c0587fadb87c80855a954b82288a327a4799",
-      "date": "2026-11-04"
-    },
     "shakenfist-spice-compression/examples/glz_references.rs": {
       "sha": "1ab3cf0aab2be244054a90c20328004b2abfa84b",
       "date": "2026-11-22"
@@ -325,28 +321,12 @@
       "sha": "33b78a2078a84f3eb616f7934f61ffe1de41d5b0",
       "date": "2026-12-10"
     },
-    "shakenfist-spice-compression/src/lib.rs": {
-      "sha": "be84c3392e20c7a0cddc812c2b854c2e95cf8a06",
-      "date": "2026-12-10"
-    },
     "shakenfist-spice-compression/src/limits.rs": {
       "sha": "511bad0854b2df5f385083b391724790adccc406",
       "date": "2026-11-04"
     },
     "shakenfist-spice-compression/src/log_once.rs": {
       "sha": "62c7ef427f455ae4bed02ea7b93292d5e9269a75",
-      "date": "2026-11-04"
-    },
-    "shakenfist-spice-compression/src/lz.rs": {
-      "sha": "0deb7df6b42b83d4adca880c388d7d8f04dae141",
-      "date": "2026-11-22"
-    },
-    "shakenfist-spice-compression/src/lz4.rs": {
-      "sha": "e9497da23fb67afb2744207f8f66aa4094bdfa6c",
-      "date": "2026-11-04"
-    },
-    "shakenfist-spice-compression/src/quic.rs": {
-      "sha": "52415d0ef1518ad5ad6ff2a8683f3d5dba25e42c",
       "date": "2026-11-04"
     },
     "shakenfist-spice-compression/src/video.rs": {
@@ -412,18 +392,6 @@
     "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_server_bound.rs": {
       "sha": "348016c69ea63832c1a17d8d7e8964974e4892a3",
       "date": "2026-10-20"
-    },
-    "shakenfist-spice-protocol/src/constants.rs": {
-      "sha": "14508387e6a73edfe966bb020a891486560b3700",
-      "date": "2026-12-10"
-    },
-    "shakenfist-spice-protocol/src/host_subject.rs": {
-      "sha": "af96836e04851d493d60e8aabe229ca3163dbd7d",
-      "date": "2026-07-18"
-    },
-    "shakenfist-spice-protocol/src/link.rs": {
-      "sha": "9a044803f14d07750ded5dffac6ef8f8a0d31eb9",
-      "date": "2026-11-05"
     },
     "shakenfist-spice-protocol/src/logging.rs": {
       "sha": "b9d8e59e57f604b05825dc7a8c89db13ba4ea697",
@@ -769,10 +737,6 @@
       "sha": "9be794dacc8a75fcea835b3eb6f9e8b532e6f79b",
       "date": "2026-11-08"
     },
-    "tools/proxmox-smoke.py": {
-      "sha": "63a243a0d330982e367945942ef188ef58b4d4e3",
-      "date": "2026-10-05"
-    },
     "tools/rdp-measure.sh": {
       "sha": "697ea111dcfe2c42cdb828a39bacf4c9bf79e32f",
       "date": "2026-11-08"
@@ -820,10 +784,6 @@
     "tools/test-k1-idle.sh": {
       "sha": "f95880c02af176f074d563b4db7cf48aea3c5ad4",
       "date": "2026-07-26"
-    },
-    "tools/test-proxmox-smoke.sh": {
-      "sha": "b633d731487c6f457abb1786da2340fc2dbdc379",
-      "date": "2026-10-05"
     },
     "tools/test-rdp-smoke.py": {
       "sha": "6e1373befc811e7f3c4e965bcbe58d2f56ffa5ff",
