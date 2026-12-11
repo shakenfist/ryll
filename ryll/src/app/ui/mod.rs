@@ -12,7 +12,9 @@ mod channel_panel;
 mod cursor;
 mod dialogs;
 mod keys;
+mod menu_keyboard;
 mod notifications_panel;
+mod pointer_grab;
 mod region_select;
 mod stats_bar;
 mod surface;
@@ -20,6 +22,8 @@ mod traffic_panel;
 mod usb_panel;
 mod webdav_panel;
 
+pub(in crate::app) use menu_keyboard::MenuKeyboard;
+pub(in crate::app) use pointer_grab::{can_warp, hold_dirtied, PointerGrab};
 pub(in crate::app) use traffic_panel::TrafficViewer;
 pub(in crate::app) use usb_panel::UsbPanel;
 pub(in crate::app) use webdav_panel::WebdavPanel;

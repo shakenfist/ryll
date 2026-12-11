@@ -417,7 +417,7 @@ impl RyllApp {
 
     fn draw_panel_menu(&mut self, ui: &mut egui::Ui) {
         ui.separator();
-        ui.menu_button("☰", |ui| {
+        let menu = ui.menu_button("☰", |ui| {
             ui.checkbox(&mut self.obey_guest_size, "Obey guest size hints");
             ui.separator();
             let mut traffic_open = self.traffic_viewer.is_open();
@@ -482,6 +482,8 @@ impl RyllApp {
                 }
             }
         });
+
+        self.menu_keyboard.attach(ui.ctx(), &menu.response);
     }
 }
 

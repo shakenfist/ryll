@@ -181,6 +181,13 @@ impl RyllApp {
             enable_paste: _,
             paste_char_delay_ms: _,
             gaps_popup_open: _,
+            // Keyboard state for the menu. A reconnect neither opens
+            // nor closes it, and the popup id belongs to the widget,
+            // not to the session.
+            menu_keyboard: _,
+            // The grab follows the mouse mode and the pointer, both
+            // of which are re-established by the new session.
+            pointer_grab: _,
             show_notifications_panel: _,
             notifications_panel_was_open_last_frame: _,
             traffic_viewer: _,
@@ -438,6 +445,9 @@ impl RyllApp {
         let (failure_tx, failure_rx) = oneshot::channel();
         self.connection_failure_rx = Some(failure_rx);
         self.pending_connection_failure = None;
+        // Read here rather than in the closure: the platform queries
+        // answer for the UI thread only. See `lock_keys::host_lock_keys`.
+        let host_locks = crate::lock_keys::host_lock_keys();
 
         std::thread::spawn(move || {
             let runtime = build_connection_runtime(single_thread_for_conn);
@@ -476,6 +486,9 @@ impl RyllApp {
                     vol_for_conn,
                     enable_paste,
                     log_config_clone,
+                    // The host keyboard's locks, so the guest's are
+                    // not overwritten with a guess at connect (#523).
+                    host_locks,
                     cancel_for_conn,
                     clipboard,
                     shakenfist_spice_renderer::PlaybackOutput::Local,

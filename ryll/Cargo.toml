@@ -33,7 +33,19 @@ default = ["capture", "gui", "audio"]
 # clipboard, and the rfd native file picker.  Disabled at compile
 # time produces a ryll binary that requires `--headless` (or
 # `--web`) and exits with a clear error if invoked without one.
-gui = ["dep:eframe", "dep:arboard", "dep:rfd"]
+gui = [
+    "dep:eframe",
+    "dep:arboard",
+    "dep:rfd",
+    # Reading the host keyboard's lock state, per platform; see
+    # src/lock_keys.rs. Only the GUI has a local keyboard to read.
+    "dep:x11-dl",
+    "dep:windows-sys",
+    "dep:objc2-app-kit",
+    # Telling native Wayland, which cannot warp the pointer, from the
+    # rest; see src/app/ui/pointer_grab.rs.
+    "dep:raw-window-handle",
+]
 
 # `audio` enables local audio output (the renderer's cpal
 # thread), which the GUI and `--headless` play the guest's audio
@@ -235,6 +247,31 @@ base64 = "0.23"
 
 # Query-string parsing for token extraction
 url = "2"
+
+# Which windowing system the GUI window is on, read from eframe's
+# window handle (src/app/ui/pointer_grab.rs). eframe already depends
+# on it and implements its traits, so this adds no third-party code;
+# the floor is the version eframe resolves to, for the same reason as
+# the lock-key floors below.
+raw-window-handle = { version = "0.6.2", optional = true }
+
+# Reading the host keyboard's lock state to tell the guest which
+# locks are lit (src/lock_keys.rs). Each is already in the tree via
+# winit, which eframe pulls in, so naming it here adds no
+# third-party code to the build. The version floors match what winit
+# resolves to, so that no second copy of any of them enters the
+# lockfile; that is the reason for the floor, not a behaviour we
+# depend on.
+[target.'cfg(all(unix, not(target_os = "macos"), not(target_os = "android")))'.dependencies]
+x11-dl = { version = "2.21", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.52", features = [
+    "Win32_UI_Input_KeyboardAndMouse",
+], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.2", features = ["NSEvent"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"

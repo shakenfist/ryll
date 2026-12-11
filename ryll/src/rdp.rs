@@ -377,6 +377,9 @@ impl SpiceAttempts {
             self.volume_control.clone(),
             /* enable_paste */ false,
             self.log_config,
+            // ryll does not consult the RDP client's own lock state;
+            // the sync PDU that carries it is #523's follow-up.
+            None,
             self.cancel.clone(),
             self.clipboard.clone(),
             self.playback.clone(),

@@ -60,6 +60,11 @@ mod config;
 mod display_gui;
 #[cfg(feature = "gui")]
 mod input_egui;
+// Only the GUI has a local keyboard whose locks could be read; web
+// mode asks the browser and headless has none, so the slim build
+// does not carry the platform queries at all.
+#[cfg(feature = "gui")]
+mod lock_keys;
 mod settings;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -870,6 +875,10 @@ fn run_web(
                 volume_control,
                 /* enable_paste */ false,
                 log_config,
+                // No browser has attached yet, so there is no client
+                // keyboard to read; the shell reports its locks once
+                // it connects.
+                None,
                 connection_cancel,
                 clipboard_for_conn,
                 playback,

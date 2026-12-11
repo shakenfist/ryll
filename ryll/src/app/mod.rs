@@ -7,6 +7,7 @@
 // in `app/ui/`.
 
 use eframe::egui;
+use raw_window_handle::HasWindowHandle;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
@@ -60,7 +61,7 @@ use reconnect::{forbid_retry_modal, ReconnectState};
 use resize::{resolution_notification_due, RESOLUTION_NOTIFY_DEBOUNCE};
 use stats::{BandwidthTracker, LatencyTracker, Statistics};
 use trigger_snapshot::{RegionSelectEnd, TriggerSnapshot, WindowShot};
-use ui::{TrafficViewer, UsbPanel, WebdavPanel};
+use ui::{MenuKeyboard, PointerGrab, TrafficViewer, UsbPanel, WebdavPanel};
 use ui_state::UiStateTracker;
 
 /// Channel buffer sizes
@@ -316,6 +317,15 @@ pub struct RyllApp {
 
     /// Whether the "Protocol gaps" floating window is currently open.
     gaps_popup_open: bool,
+
+    /// Keyboard access to the `☰` menu: its popup id and a
+    /// pending request from the F10 mnemonic.
+    menu_keyboard: MenuKeyboard,
+
+    /// The server-mouse-mode pointer grab, which keeps the host
+    /// pointer away from the window edge so relative deltas keep
+    /// flowing however far the guest cursor has drifted.
+    pointer_grab: PointerGrab,
 
     // Notifications panel state
     show_notifications_panel: bool,
@@ -626,6 +636,9 @@ impl RyllApp {
         let app_focused = Arc::new(AtomicBool::new(true));
         let focused_for_conn = app_focused.clone();
         let single_thread_for_conn = debug_single_thread_runtime;
+        // Read here rather than in the closure: the platform queries
+        // answer for the UI thread only. See `lock_keys::host_lock_keys`.
+        let host_locks = crate::lock_keys::host_lock_keys();
         let (failure_tx, failure_rx) = oneshot::channel();
         std::thread::spawn(move || {
             let runtime = build_connection_runtime(single_thread_for_conn);
@@ -664,6 +677,9 @@ impl RyllApp {
                     vol_for_conn,
                     enable_paste,
                     log_config_clone,
+                    // The host keyboard's locks, so the guest's are
+                    // not overwritten with a guess at connect (#523).
+                    host_locks,
                     cancel_for_conn,
                     clipboard,
                     shakenfist_spice_renderer::PlaybackOutput::Local,
@@ -755,6 +771,10 @@ impl RyllApp {
             webdav: WebdavPanel::new(webdav_tx),
             traffic_viewer: TrafficViewer::new(),
             gaps_popup_open: false,
+            menu_keyboard: MenuKeyboard::default(),
+            pointer_grab: PointerGrab::new(ui::can_warp(
+                cc.window_handle().ok().map(|handle| handle.as_raw()),
+            )),
             show_notifications_panel: false,
             notifications_panel_was_open_last_frame: false,
             enable_paste,
@@ -922,7 +942,7 @@ impl RyllApp {
 /// egui pass, so `InputState::focused` keeps the value from the last frame
 /// that was drawn. `Context::run_logic` does refresh the raw input's focus,
 /// which is what `InputState::focused` is built from in a normal pass.
-fn window_focused(ctx: &egui::Context) -> bool {
+pub(in crate::app) fn window_focused(ctx: &egui::Context) -> bool {
     ctx.input(|i| i.raw.focused)
 }
 
@@ -955,8 +975,19 @@ impl eframe::App for RyllApp {
         // clipboard tick on the renderer side will see the
         // updated state.
         let focused = window_focused(ctx);
-        self.app_focused
-            .store(focused, std::sync::atomic::Ordering::Relaxed);
+        let was_focused = self
+            .app_focused
+            .swap(focused, std::sync::atomic::Ordering::Relaxed);
+
+        // Taking focus is the moment the host's locks may have moved
+        // without ryll seeing the keystroke: Caps Lock pressed while
+        // another application had the keyboard. spice-gtk re-sends
+        // KEY_MODIFIERS here for exactly that reason, and the server
+        // toggles only the locks that differ from its record, so a
+        // re-send that says nothing new costs nothing (#523).
+        if focused && !was_focused {
+            self.send_host_lock_keys();
+        }
 
         // Graceful shutdown on Ctrl+C: close capture session (flushes
         // the MP4 moov atom) then ask eframe to exit. Also flip the
@@ -1167,6 +1198,9 @@ impl eframe::App for RyllApp {
         self.draw_protocol_gaps_window(ctx);
         self.draw_reconnect_modal(ctx);
         self.hide_host_cursor(ctx, outcome.pointer_on_surface);
+        // Every pass, whether or not the surface was drawn and asked
+        // for the grab: a pass that did not ask lets the pointer go.
+        self.pointer_grab.apply(ctx);
         self.observe_ui_state(ctx);
     }
 }

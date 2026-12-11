@@ -21,6 +21,7 @@ pub mod display;
 pub mod encoder;
 pub mod event_bus;
 pub mod image_cache;
+pub mod lock_keys;
 pub mod log_config;
 pub mod metrics;
 pub mod mm_clock;
@@ -54,13 +55,14 @@ pub use encoder::{
 pub use encoder::{EncoderTask, H264Encoder};
 pub use event_bus::{EventBus, EventBusHandles};
 pub use image_cache::{BoundedImageCache, InsertOutcome, RefusedReason};
+pub use lock_keys::LockKeys;
 pub use log_config::LogConfig;
 pub use mm_clock::MmClock;
 pub use notification::{NotificationEntry, NotificationSource};
 pub use notification_sink::NotificationSink;
 pub use opcode_counters::{OpcodeCounters, OpcodeSnapshotTarget};
 pub use playback_sink::{PlaybackFormat, PlaybackOutput, PlaybackSink};
-pub use pointer::PointerTranslator;
+pub use pointer::{PointerTranslator, WheelAccumulator, MAX_WHEEL_CLICKS_PER_FRAME};
 #[cfg(feature = "digest-decode")]
 pub use session::spawn_digest_poller;
 pub use session::{run_connection, run_headless};

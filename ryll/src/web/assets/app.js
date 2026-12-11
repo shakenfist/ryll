@@ -334,7 +334,40 @@
     // forever.
     const heldKeys = new Set();
 
+    // ---------------------------------------------------------------
+    // Lock keys. A browser only reveals them on a key event --
+    // getModifierState lives on KeyboardEvent and there is no
+    // standalone query -- so this is read on every key and sent when
+    // it changes. The guest's locks are set from the SPICE server's
+    // own record by toggling what differs, so sending an unchanged
+    // state is harmless but pointless, and sending a changed one is
+    // the only way the guest learns about a Caps Lock pressed before
+    // the page had focus.
+    //
+    // `null` until the first key event, because until then the page
+    // genuinely does not know -- and again at the start of every
+    // connect(), because a new session's inputs channel has asserted
+    // its fallback and knows nothing of what the last one was told.
+    // ---------------------------------------------------------------
+    let lastLockKeys = null;
+
+    const sendLockKeys = (e) => {
+        const locks = {
+            caps: e.getModifierState('CapsLock'),
+            num: e.getModifierState('NumLock'),
+            scroll: e.getModifierState('ScrollLock'),
+        };
+        const key = `${locks.caps}/${locks.num}/${locks.scroll}`;
+        if (key === lastLockKeys) {
+            return;
+        }
+        if (sendCtrl({ type: 'lock-keys', ...locks })) {
+            lastLockKeys = key;
+        }
+    };
+
     document.addEventListener('keydown', (e) => {
+        sendLockKeys(e);
         const sc = SCANCODE_TABLE[e.code];
         if (sc === undefined) {
             return;
@@ -354,6 +387,10 @@
     });
 
     document.addEventListener('keyup', (e) => {
+        // A lock key's new state is only visible on its release:
+        // during the keydown that toggled it, getModifierState still
+        // reports the old value in some browsers.
+        sendLockKeys(e);
         const sc = SCANCODE_TABLE[e.code];
         if (sc === undefined) {
             return;
@@ -438,6 +475,24 @@
             y_norm: norm.y_norm,
         });
     });
+
+    // ---------------------------------------------------------------
+    // Wheel. Registered with { passive: false } because the default
+    // for a wheel listener is passive in every current browser, and a
+    // passive listener's preventDefault() is ignored with a console
+    // warning -- so without it the page scrolls behind the video while
+    // the guest scrolls too.
+    //
+    // The raw deltaY and deltaMode go to the relay, which converts
+    // them to whole SPICE clicks with the same accumulator the GUI
+    // uses. Doing it here instead would duplicate the fraction
+    // carrying that makes a trackpad work, in a language this
+    // repository cannot unit test.
+    // ---------------------------------------------------------------
+    videoEl.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        sendCtrl({ type: 'wheel', delta_y: e.deltaY, mode: e.deltaMode });
+    }, { passive: false });
 
     // ---------------------------------------------------------------
     // Audio-enable button wired once (stays across reconnects).
@@ -622,6 +677,10 @@
         // negotiation, so a panel left over from the last one would
         // be a claim nobody has checked.
         noVideoEl.hidden = true;
+
+        // And the lock keys: the first keystroke of the new session
+        // has to state them again.
+        lastLockKeys = null;
 
         // Build a brand-new PC each time so we never reuse a failed
         // connection object (some browsers cache failed PCs briefly).

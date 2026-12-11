@@ -7067,9 +7067,11 @@ dependencies = [
  "jpeg-decoder",
  "lz4_flex",
  "mp4",
+ "objc2-app-kit 0.2.2",
  "pcap-file",
  "png",
  "rand 0.8.8",
+ "raw-window-handle",
  "rcgen",
  "reqwest 0.13.5",
  "rfd",
@@ -7097,6 +7099,8 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "webpki-roots",
+ "windows-sys 0.52.0",
+ "x11-dl",
  "zip",
 ]
 

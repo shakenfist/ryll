@@ -744,6 +744,34 @@ mod tests {
         );
     }
 
+    /// The browser reports its lock keys only when they change, and a
+    /// reconnect does not change them -- but the new session's inputs
+    /// channel has just asserted its fallback over them. So `connect()`
+    /// must forget what the last session was told before it builds the
+    /// new peer connection, or the guest's locks stay wrong until one
+    /// is pressed (#523). Comment lines are dropped first, so a comment
+    /// quoting the reset cannot stand in for it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn app_js_forgets_the_lock_keys_on_each_connect() {
+        let body = fetch_app_js().await;
+        let session_reset = body
+            .split("async function connect()")
+            .nth(1)
+            .expect("app.js should declare connect()")
+            .split("new RTCPeerConnection(")
+            .next()
+            .expect("connect() should build a peer connection");
+        let code: String = session_reset
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect();
+        assert!(
+            code.contains("lastLockKeys = null;"),
+            "connect() should reset lastLockKeys before the new peer \
+             connection, so the next keystroke restates the locks"
+        );
+    }
+
     /// The control channel is negotiated out of band, so the two ends
     /// are paired by a stream id agreed in two languages and enforced
     /// by neither. Every Rust test uses CONTROL_DC_STREAM_ID on *both*

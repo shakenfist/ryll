@@ -1,5 +1,6 @@
 use eframe::egui;
 use shakenfist_spice_protocol::NotifySeverity;
+use shakenfist_spice_renderer::channels::InputEvent;
 
 use crate::app::agent_state::{mac_paste_chord, paste_hint};
 use crate::app::trigger_snapshot::RegionSelectEnd;
@@ -14,7 +15,15 @@ impl RyllApp {
     pub(in crate::app) fn gate_keyboard_focus(&mut self, ctx: &egui::Context) {
         // The bug report dialog's description box is the one widget that
         // takes typing; input forwarding is off while it is open.
-        if !self.show_bug_dialog {
+        //
+        // The open menu is the other case, and it is why F10 is a
+        // usable mnemonic rather than a key that opens a menu nobody
+        // can move around in: egui walks a menu's entries with the
+        // arrow keys and activates one with Enter or Space, and this
+        // guard drops the focus those need on every pass. So while the
+        // menu is open the guest does not get the keyboard and egui
+        // does.
+        if !self.show_bug_dialog && !self.menu_keyboard.has_keyboard(ctx) {
             keep_keyboard_for_guest(ctx);
         }
     }
@@ -55,6 +64,44 @@ impl RyllApp {
             if f8_pressed {
                 self.screenshot_requested = true;
             }
+        }
+
+        // F10 opens the menu, except during region selection (the
+        // entries it would reach are disabled then anyway) and while
+        // the bug report dialog is up, which owns the keyboard: the
+        // menu would take focus from the description box being typed
+        // into.
+        if !self.region_select_active && !self.show_bug_dialog {
+            let f10_pressed = ctx.input(|i| i.key_pressed(HostShortcut::Menu.key()));
+            if f10_pressed {
+                self.menu_keyboard.request_open();
+            }
+        }
+
+        // F9, and Ctrl+Alt for people arriving from spice-gtk, hand
+        // the pointer back when server mouse mode has grabbed and
+        // hidden it. Without a way out, a grab takes the pointer away
+        // from the rest of the desktop for as long as ryll is
+        // focused. Clicking the surface takes it again.
+        //
+        // The chord fires when the modifiers are released, and only
+        // if nothing else was pressed while they were down, so
+        // Ctrl+Alt+V -- ryll's own paste-as-keystrokes -- and the
+        // guest's Ctrl+Alt chords leave the grab alone. See
+        // `PointerGrab::track_chord`.
+        let (chord_held, chord_dirtied) = ctx.input(|i| {
+            (
+                i.modifiers.ctrl && i.modifiers.alt,
+                crate::app::ui::hold_dirtied(i),
+            )
+        });
+        self.pointer_grab.track_chord(chord_held, chord_dirtied);
+
+        // Ungated on purpose: F9 means "give me the pointer" whatever
+        // else is on screen. `translate_key_events` already keeps it
+        // from the guest, as it does every `HostShortcut` key.
+        if ctx.input(|i| i.key_pressed(HostShortcut::ReleasePointer.key())) {
+            self.pointer_grab.release();
         }
 
         // Escape closes the dialog
@@ -112,9 +159,14 @@ impl RyllApp {
     }
 
     fn handle_input(&mut self, ctx: &egui::Context) {
-        // Don't forward input to the SPICE server when
-        // the bug report dialog or region selection is active.
-        if self.show_bug_dialog || self.region_select_active {
+        // Don't forward input to the SPICE server when the bug report
+        // dialog or region selection is active, or while the menu has
+        // the keyboard: the arrows and Enter that walk its entries
+        // would otherwise reach the guest as well, which is both a
+        // keystroke the user did not mean to send and, for Enter, one
+        // that is hard to undo.
+        if self.show_bug_dialog || self.region_select_active || self.menu_keyboard.has_keyboard(ctx)
+        {
             self.release_guest_keys();
             return;
         }
@@ -138,6 +190,24 @@ impl RyllApp {
                 let _ = input_tx.try_send(ev);
             }
         });
+    }
+
+    /// Tell the guest which locks are lit on the host keyboard, if
+    /// this platform can say.
+    ///
+    /// Sent at connect through `run_connection`, and again whenever
+    /// the window takes focus, since the locks can move while another
+    /// application has the keyboard. A platform that cannot answer
+    /// sends nothing at all rather than a guess: the server toggles
+    /// each lock that differs from its record, so a wrong answer
+    /// inverts a lock inside the guest.
+    pub(in crate::app) fn send_host_lock_keys(&mut self) {
+        let Some(locks) = crate::lock_keys::host_lock_keys() else {
+            return;
+        };
+        if let Some(tx) = &self.input_tx {
+            let _ = tx.try_send(InputEvent::KeyModifiers(locks.to_modifiers()));
+        }
     }
 
     /// Release every key the guest has been told is held: the keys in
@@ -169,7 +239,7 @@ impl RyllApp {
 /// slider (#535). Called at the start of each pass, after egui has read this
 /// pass's Tab and arrow presses, it cancels the move they asked for and
 /// drops any focus already held.
-fn keep_keyboard_for_guest(ctx: &egui::Context) {
+pub(in crate::app) fn keep_keyboard_for_guest(ctx: &egui::Context) {
     ctx.memory_mut(|m| {
         m.move_focus(egui::FocusDirection::None);
         if let Some(id) = m.focused() {
