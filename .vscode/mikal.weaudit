@@ -1078,6 +1078,46 @@
     {
       "path": "Cargo.toml",
       "author": "mikal"
+    },
+    {
+      "path": "tools/proxmox-smoke.py",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/docker-pull-retry.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/check-slim-renderer.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-docker-pull-retry.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-wave0-scan.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-report-fuzz-run.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-proxmox-smoke.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/test-report-fuzz-failure.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/report-fuzz-run.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "tools/report-fuzz-failure.sh",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

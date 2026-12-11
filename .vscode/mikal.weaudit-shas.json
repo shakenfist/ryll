@@ -797,9 +797,17 @@
       "sha": "3816b6ac87340689ba9b2ebba943cbd2f410891b",
       "date": "2026-12-11"
     },
+    "tools/check-slim-renderer.sh": {
+      "sha": "74844096fd5abecaaac5fe5b4c0573024466c7ed",
+      "date": "2026-12-12"
+    },
     "tools/ci-prune-reviews.sh": {
       "sha": "3c00a9489c0b571bfdd0d1f1170344cfc33b44ff",
       "date": "2026-11-03"
+    },
+    "tools/docker-pull-retry.sh": {
+      "sha": "e37f3ab7b6bdb1a79fe4373b9817e56fe9a99776",
+      "date": "2026-12-12"
     },
     "tools/fuzz-targets.sh": {
       "sha": "6dc58803c8b7b58ef692b4ad72ac89a6a18ac7fc",
@@ -865,6 +873,10 @@
       "sha": "9be794dacc8a75fcea835b3eb6f9e8b532e6f79b",
       "date": "2026-11-08"
     },
+    "tools/proxmox-smoke.py": {
+      "sha": "07bec6446cd71610572d991ed4fe8bbad063ccd2",
+      "date": "2026-12-12"
+    },
     "tools/publish-crates.sh": {
       "sha": "20ef3ae3fc4fb905fcde64be0e9c8d6b8a72acd8",
       "date": "2026-12-11"
@@ -880,6 +892,14 @@
     "tools/release-version.sh": {
       "sha": "972d2995fc2c2f6f194b383e4a0ace205aa7d9c8",
       "date": "2026-11-08"
+    },
+    "tools/report-fuzz-failure.sh": {
+      "sha": "4de9e9db19839c1264aab0ce6b6a6d7b294edbde",
+      "date": "2026-12-12"
+    },
+    "tools/report-fuzz-run.sh": {
+      "sha": "38328cdc0f67f58a1f374236eefbabbd782c9b10",
+      "date": "2026-12-12"
     },
     "tools/review-tracking.sh": {
       "sha": "fcadd30b9cea7aec8c747c7f43ef1864bc01bbef",
@@ -921,6 +941,10 @@
       "sha": "c536fcd1d02fb09f3e459cc1326f36a495e031c9",
       "date": "2026-12-11"
     },
+    "tools/test-docker-pull-retry.sh": {
+      "sha": "b5a406c92b388fcef6f1883c05c4de796878a1c9",
+      "date": "2026-12-12"
+    },
     "tools/test-fuzz-targets.sh": {
       "sha": "f78dea5e65a3012838a13930a5f781bfb4b8cf68",
       "date": "2026-09-23"
@@ -929,13 +953,33 @@
       "sha": "f95880c02af176f074d563b4db7cf48aea3c5ad4",
       "date": "2026-07-26"
     },
+    "tools/test-proxmox-smoke.sh": {
+      "sha": "b4920feab86e9505c13008a8700bf01a50a51b08",
+      "date": "2026-12-12"
+    },
     "tools/test-publish-crates.sh": {
       "sha": "dda29bb76b53042fa0e0bd8a6a5491e728548653",
       "date": "2026-12-11"
     },
+    "tools/test-rdp-smoke.py": {
+      "sha": "6e1373befc811e7f3c4e965bcbe58d2f56ffa5ff",
+      "date": "2026-11-08"
+    },
+    "tools/test-report-fuzz-failure.sh": {
+      "sha": "edd00b0e12aa875fee9baf1cb1355b0f15988564",
+      "date": "2026-12-12"
+    },
+    "tools/test-report-fuzz-run.sh": {
+      "sha": "f2ff81af0ee311e3e94d88fc9817c89d467de4f7",
+      "date": "2026-12-12"
+    },
     "tools/test-usb-disk.sh": {
       "sha": "6291194d54fb64259540757263974c4afc7c89e0",
       "date": "2026-07-26"
+    },
+    "tools/test-wave0-scan.sh": {
+      "sha": "fc62bcbc1ac93f9db399dc6476577f9e8474b6e9",
+      "date": "2026-12-12"
     },
     "tools/test_click.py": {
       "sha": "d7d0c9274bc1b9bc0d90a35c574bcd6960f904f0",
