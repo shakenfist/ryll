@@ -1003,15 +1003,6 @@ impl PlaybackChannel {
         Ok(())
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "the playback channel's dispatch, inside the loop that takes \
-         framed messages off the buffer: one arm per SPICE_MSG_PLAYBACK_* \
-         opcode, where START and MODE reconfigure the decoder and output \
-         that DATA then feeds. Lifting the match out would separate the \
-         opcodes from the ack and byte accounting the loop does for each \
-         one"
-    )]
     async fn process_messages(&mut self) -> Result<()> {
         while let Some(message) = self.buffer.take_message(MAX_MESSAGE_BODY)? {
             let header = &message.header;
@@ -1048,290 +1039,303 @@ impl PlaybackChannel {
                 payload,
             );
 
-            match msg_type {
-                playback_server::SET_ACK => {
-                    let set_ack = SetAck::decode(payload).context("malformed SET_ACK")?;
-                    self.ack_generation = set_ack.generation;
-                    self.ack_window = set_ack.window;
-                    self.message_count = 0;
-                    self.last_ack = 0;
-                    let mut ack_payload = Vec::new();
-                    set_ack.ack_sync().write(&mut ack_payload);
-                    let response = make_message(main_client::ACK_SYNC, &ack_payload);
-                    self.send_with_log(main_client::ACK_SYNC, &response).await?;
-                }
-                playback_server::PING => {
-                    self.ping_recv_count = self.ping_recv_count.saturating_add(1);
-                    self.last_ping_recv_ts_secs = Some(self.traffic.elapsed().as_secs_f64());
+            self.handle_message(msg_type, payload).await?;
+        }
+        Ok(())
+    }
 
-                    let ping = Ping::decode(payload).context("malformed PING")?;
-                    let mut pong_payload = Vec::new();
-                    ping.pong().write(&mut pong_payload);
-                    let response = make_message(main_client::PONG, &pong_payload);
-                    self.send_with_log(main_client::PONG, &response).await?;
-                    self.pong_send_count = self.pong_send_count.saturating_add(1);
-                }
-                playback_server::NOTIFY => {
-                    let notify = NotifyMessage::decode(payload).context("malformed NOTIFY")?;
-                    let severity = notify.severity_kind();
-                    let message = notify.message_text().into_owned();
-                    if self.log_config.verbose {
-                        logging::log_detail(&format!(
-                            "severity={:?}, visibility={:?}, what={}, message=\"{}\"",
-                            severity,
-                            notify.visibility_kind(),
-                            notify.what,
-                            message,
-                        ));
-                    }
-                    match severity {
-                        NotifySeverity::Error => {
-                            warn!("playback: server notify (error): {}", message)
-                        }
-                        NotifySeverity::Warn => {
-                            warn!("playback: server notify (warn): {}", message)
-                        }
-                        NotifySeverity::Info => {
-                            info!("playback: server notify: {}", message)
-                        }
-                    }
-                    let mut entry = NotificationEntry::new(
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the playback channel's wire dispatch: one arm per \
+         SPICE_MSG_PLAYBACK_* opcode, where START and MODE reconfigure the \
+         decoder and output that DATA then feeds. Splitting the rest out \
+         would scatter the one list of which opcodes this channel answers, \
+         and hand every piece the same &mut self"
+    )]
+    async fn handle_message(&mut self, msg_type: u16, payload: &[u8]) -> Result<()> {
+        match msg_type {
+            playback_server::SET_ACK => {
+                let set_ack = SetAck::decode(payload).context("malformed SET_ACK")?;
+                self.ack_generation = set_ack.generation;
+                self.ack_window = set_ack.window;
+                self.message_count = 0;
+                self.last_ack = 0;
+                let mut ack_payload = Vec::new();
+                set_ack.ack_sync().write(&mut ack_payload);
+                let response = make_message(main_client::ACK_SYNC, &ack_payload);
+                self.send_with_log(main_client::ACK_SYNC, &response).await?;
+            }
+            playback_server::PING => {
+                self.ping_recv_count = self.ping_recv_count.saturating_add(1);
+                self.last_ping_recv_ts_secs = Some(self.traffic.elapsed().as_secs_f64());
+
+                let ping = Ping::decode(payload).context("malformed PING")?;
+                let mut pong_payload = Vec::new();
+                ping.pong().write(&mut pong_payload);
+                let response = make_message(main_client::PONG, &pong_payload);
+                self.send_with_log(main_client::PONG, &response).await?;
+                self.pong_send_count = self.pong_send_count.saturating_add(1);
+            }
+            playback_server::NOTIFY => {
+                let notify = NotifyMessage::decode(payload).context("malformed NOTIFY")?;
+                let severity = notify.severity_kind();
+                let message = notify.message_text().into_owned();
+                if self.log_config.verbose {
+                    logging::log_detail(&format!(
+                        "severity={:?}, visibility={:?}, what={}, message=\"{}\"",
                         severity,
-                        NotificationSource::Spice {
-                            channel: ChannelType::Playback,
-                            what: notify.what,
-                        },
+                        notify.visibility_kind(),
+                        notify.what,
                         message,
-                    );
-                    if let Some(v) = notify.visibility_kind() {
-                        entry = entry.with_visibility(v);
-                    }
-                    self.events.emit(ChannelEvent::Notification(entry)).await;
+                    ));
                 }
-                playback_server::START => {
-                    // A malformed body is ignored, as it always has been.
-                    if let Ok(start) = PlaybackStart::decode(payload) {
-                        // The channel count and sample rate are
-                        // server-chosen `u32`s that parsing cannot
-                        // refuse, and they do not stay here: they size
-                        // a per-frame buffer and a resampling ratio on
-                        // the audio thread. A stream ryll could not
-                        // set up an output for is dropped whole, which
-                        // leaves any stream already playing alone,
-                        // rather than clamped into a stream the server
-                        // did not describe.
-                        //
-                        // What follows a refusal is not silence. The
-                        // DATA the server goes on to send is handled
-                        // with the geometry of the last accepted START,
-                        // so a refusal mid-stream garbles audio rather
-                        // than muting it, and with no accepted START at
-                        // all it is handled as 0 channels at 0Hz, as
-                        // DATA before any START always has been. Both
-                        // are memory-safe: only an accepted START
-                        // starts the output thread or the Opus decoder,
-                        // and a sink judges the geometry it is handed
-                        // (the RDP sink drops anything but 48kHz
-                        // stereo).
-                        if !start.playable() {
-                            self.starts_refused = self.starts_refused.saturating_add(1);
-                            warn_once!(
-                                "playback:start:unplayable",
-                                "playback: refusing START: {} channels at {}Hz is outside \
-                                 {}-{} channels and {}-{}Hz",
-                                start.channels,
-                                start.frequency,
-                                PlaybackStart::MIN_CHANNELS,
-                                PlaybackStart::MAX_CHANNELS,
-                                PlaybackStart::MIN_FREQUENCY,
-                                PlaybackStart::MAX_FREQUENCY,
-                            );
-                            continue;
-                        }
-                        self.channels = start.channels;
-                        let format = start.format;
-                        self.sample_rate = start.frequency;
-                        let time = start.time;
-                        info!(
-                            "playback: START: {}Hz, {} channels, format={}, time={}",
-                            self.sample_rate, self.channels, format, time
+                match severity {
+                    NotifySeverity::Error => {
+                        warn!("playback: server notify (error): {}", message)
+                    }
+                    NotifySeverity::Warn => {
+                        warn!("playback: server notify (warn): {}", message)
+                    }
+                    NotifySeverity::Info => {
+                        info!("playback: server notify: {}", message)
+                    }
+                }
+                let mut entry = NotificationEntry::new(
+                    severity,
+                    NotificationSource::Spice {
+                        channel: ChannelType::Playback,
+                        what: notify.what,
+                    },
+                    message,
+                );
+                if let Some(v) = notify.visibility_kind() {
+                    entry = entry.with_visibility(v);
+                }
+                self.events.emit(ChannelEvent::Notification(entry)).await;
+            }
+            playback_server::START => {
+                // A malformed body is ignored, as it always has been.
+                if let Ok(start) = PlaybackStart::decode(payload) {
+                    // The channel count and sample rate are
+                    // server-chosen `u32`s that parsing cannot
+                    // refuse, and they do not stay here: they size
+                    // a per-frame buffer and a resampling ratio on
+                    // the audio thread. A stream ryll could not
+                    // set up an output for is dropped whole, which
+                    // leaves any stream already playing alone,
+                    // rather than clamped into a stream the server
+                    // did not describe.
+                    //
+                    // What follows a refusal is not silence. The
+                    // DATA the server goes on to send is handled
+                    // with the geometry of the last accepted START,
+                    // so a refusal mid-stream garbles audio rather
+                    // than muting it, and with no accepted START at
+                    // all it is handled as 0 channels at 0Hz, as
+                    // DATA before any START always has been. Both
+                    // are memory-safe: only an accepted START
+                    // starts the output thread or the Opus decoder,
+                    // and a sink judges the geometry it is handed
+                    // (the RDP sink drops anything but 48kHz
+                    // stereo).
+                    if !start.playable() {
+                        self.starts_refused = self.starts_refused.saturating_add(1);
+                        warn_once!(
+                            "playback:start:unplayable",
+                            "playback: refusing START: {} channels at {}Hz is outside \
+                             {}-{} channels and {}-{}Hz",
+                            start.channels,
+                            start.frequency,
+                            PlaybackStart::MIN_CHANNELS,
+                            PlaybackStart::MAX_CHANNELS,
+                            PlaybackStart::MIN_FREQUENCY,
+                            PlaybackStart::MAX_FREQUENCY,
                         );
-                        self.start_count = self.start_count.saturating_add(1);
-                        self.decode_failure_logged = false;
-                        self.current_session = Some(crate::snapshots::PlaybackSessionInfo {
-                            started_at_secs: self.traffic.elapsed().as_secs_f64(),
-                            mm_time_at_start: time,
-                            sample_rate_hz: self.sample_rate,
-                            channels: self.channels_u8(),
-                            codec: codec_from_mode(self.audio_mode),
-                        });
-                        self.start_audio_output();
-                        // Opus always operates at 48kHz internally; the
-                        // channel count comes from the SPICE START message.
-                        self.opus_decoder = match opus_decoder::OpusDecoder::new(
-                            OPUS_DECODE_RATE_HZ,
-                            self.channels as usize,
-                        ) {
-                            Ok(d) => {
-                                info!("playback: Opus decoder initialized");
-                                Some(d)
-                            }
-                            Err(e) => {
-                                warn!("playback: failed to create Opus decoder: {}", e);
-                                None
-                            }
-                        };
+                        return Ok(());
+                    }
+                    self.channels = start.channels;
+                    let format = start.format;
+                    self.sample_rate = start.frequency;
+                    let time = start.time;
+                    info!(
+                        "playback: START: {}Hz, {} channels, format={}, time={}",
+                        self.sample_rate, self.channels, format, time
+                    );
+                    self.start_count = self.start_count.saturating_add(1);
+                    self.decode_failure_logged = false;
+                    self.current_session = Some(crate::snapshots::PlaybackSessionInfo {
+                        started_at_secs: self.traffic.elapsed().as_secs_f64(),
+                        mm_time_at_start: time,
+                        sample_rate_hz: self.sample_rate,
+                        channels: self.channels_u8(),
+                        codec: codec_from_mode(self.audio_mode),
+                    });
+                    self.start_audio_output();
+                    // Opus always operates at 48kHz internally; the
+                    // channel count comes from the SPICE START message.
+                    self.opus_decoder = match opus_decoder::OpusDecoder::new(
+                        OPUS_DECODE_RATE_HZ,
+                        self.channels as usize,
+                    ) {
+                        Ok(d) => {
+                            info!("playback: Opus decoder initialized");
+                            Some(d)
+                        }
+                        Err(e) => {
+                            warn!("playback: failed to create Opus decoder: {}", e);
+                            None
+                        }
+                    };
+                    if let Some(sink) = self.sink() {
+                        sink.on_start(self.format());
+                    }
+                }
+            }
+            playback_server::MODE => {
+                // The multimedia time is not used.
+                if let Ok(mode) = PlaybackMode::decode(payload) {
+                    self.audio_mode = mode.mode;
+                    info!("playback: MODE: {}", self.audio_mode);
+                    // If a session is active, refresh its codec
+                    // to match the new MODE — the server can
+                    // change codec mid-session in principle.
+                    if let Some(ref mut session) = self.current_session {
+                        session.codec = codec_from_mode(self.audio_mode);
+                        // A sink hears of the change as a fresh
+                        // start, before any data in the new mode.
                         if let Some(sink) = self.sink() {
                             sink.on_start(self.format());
                         }
                     }
                 }
-                playback_server::MODE => {
-                    // The multimedia time is not used.
-                    if let Ok(mode) = PlaybackMode::decode(payload) {
-                        self.audio_mode = mode.mode;
-                        info!("playback: MODE: {}", self.audio_mode);
-                        // If a session is active, refresh its codec
-                        // to match the new MODE — the server can
-                        // change codec mid-session in principle.
-                        if let Some(ref mut session) = self.current_session {
-                            session.codec = codec_from_mode(self.audio_mode);
-                            // A sink hears of the change as a fresh
-                            // start, before any data in the new mode.
-                            if let Some(sink) = self.sink() {
-                                sink.on_start(self.format());
-                            }
-                        }
-                    }
-                }
-                playback_server::DATA => {
-                    // The multimedia time is not used: samples play in
-                    // arrival order. A packet with no data is skipped.
-                    self.data_packets_received = self.data_packets_received.saturating_add(1);
-                    let packet = PlaybackPacketRef::decode(payload).ok();
-                    if let Some(audio_data) = packet.map(|p| p.data).filter(|d| !d.is_empty()) {
-                        self.data_bytes_received = self
-                            .data_bytes_received
-                            .saturating_add(audio_data.len() as u64);
-                        // The sink is called outside the timed spans, so
-                        // a slow sink does not read as slow decode.
-                        if self.audio_mode == audio_data_mode::RAW {
-                            let start = Instant::now();
-                            let mut samples = std::mem::take(&mut self.raw_samples);
-                            pcm_bytes_to_i16(audio_data, &mut samples);
-                            self.push_local_output(&samples);
-                            let dur_us = start.elapsed().as_micros().min(u32::MAX as u128) as u32;
-                            self.record_decode_success(dur_us, audio_data.len() as u64);
-                            if let Some(sink) = self.sink() {
-                                sink.on_pcm_samples(&samples, self.sample_rate, self.channels_u8());
-                            }
-                            self.raw_samples = samples;
-                        } else if self.audio_mode == audio_data_mode::OPUS {
-                            let start = Instant::now();
-                            let decoded = self.decode_opus(audio_data);
-                            if let Some(ref pcm) = decoded {
-                                self.push_local_output(pcm);
-                            }
-                            let dur_us = start.elapsed().as_micros().min(u32::MAX as u128) as u32;
-                            match decoded {
-                                Some(pcm) => {
-                                    // Each i16 sample is 2 bytes of PCM.
-                                    let bytes = (pcm.len() as u64).saturating_mul(2);
-                                    self.record_decode_success(dur_us, bytes);
-                                    // The packet goes on only now, once
-                                    // our own decoder has accepted it: a
-                                    // sink hands it to a decoder we do
-                                    // not control, and that decoder is
-                                    // not our validator. A packet we
-                                    // could not decode reaches no third
-                                    // party; the None arm counts it.
-                                    //
-                                    // The frame count comes from the
-                                    // decoded PCM, so no guest-chosen
-                                    // number reaches a sink's timestamp
-                                    // arithmetic. The divisor cannot be
-                                    // zero: a decode needs a decoder,
-                                    // and a decoder exists only for a
-                                    // START whose channel count passed
-                                    // PlaybackStart::playable().
-                                    if let Some(sink) = self.sink() {
-                                        let channels = self.channels_u8();
-                                        let frames = pcm.len() / usize::from(channels);
-                                        sink.on_opus_packet(
-                                            audio_data,
-                                            u32::try_from(frames).unwrap_or(u32::MAX),
-                                        );
-                                        sink.on_decoded_pcm(&pcm, OPUS_DECODE_RATE_HZ, channels);
-                                    }
-                                }
-                                None => {
-                                    self.data_packets_decode_failed =
-                                        self.data_packets_decode_failed.saturating_add(1);
-                                }
-                            }
-                        } else {
-                            // The guest is producing sound we cannot
-                            // play. Registering it as a gap raises a
-                            // notification (and a --pedantic report)
-                            // instead of dropping it silently.
-                            self.data_packets_unsupported_codec =
-                                self.data_packets_unsupported_codec.saturating_add(1);
-                            // The key is fixed: the mode is a server-
-                            // chosen u16, so a key per mode would let a
-                            // server leak an interned key, and write a
-                            // --pedantic report, for each value it sends.
-                            if !self.unsupported_mode_warned {
-                                self.unsupported_mode_warned = true;
-                                warn_once!(
-                                    "playback:unsupported_mode",
-                                    "playback: dropping audio: server negotiated mode {}, \
-                                     which ryll cannot play (only raw PCM and Opus)",
-                                    self.audio_mode
-                                );
-                            }
-                        }
-                    }
-                }
-                playback_server::STOP => {
-                    info!("playback: STOP");
-                    self.stop_count = self.stop_count.saturating_add(1);
-                    let was_running = self.current_session.take().is_some();
-                    self.stop_audio();
-                    self.opus_decoder = None;
-                    // A STOP with no stream running (a repeat, or one
-                    // before any START) is not passed on, so a sink
-                    // always sees on_start before on_stop.
-                    if was_running {
+            }
+            playback_server::DATA => {
+                // The multimedia time is not used: samples play in
+                // arrival order. A packet with no data is skipped.
+                self.data_packets_received = self.data_packets_received.saturating_add(1);
+                let packet = PlaybackPacketRef::decode(payload).ok();
+                if let Some(audio_data) = packet.map(|p| p.data).filter(|d| !d.is_empty()) {
+                    self.data_bytes_received = self
+                        .data_bytes_received
+                        .saturating_add(audio_data.len() as u64);
+                    // The sink is called outside the timed spans, so
+                    // a slow sink does not read as slow decode.
+                    if self.audio_mode == audio_data_mode::RAW {
+                        let start = Instant::now();
+                        let mut samples = std::mem::take(&mut self.raw_samples);
+                        pcm_bytes_to_i16(audio_data, &mut samples);
+                        self.push_local_output(&samples);
+                        let dur_us = start.elapsed().as_micros().min(u32::MAX as u128) as u32;
+                        self.record_decode_success(dur_us, audio_data.len() as u64);
                         if let Some(sink) = self.sink() {
-                            sink.on_stop();
+                            sink.on_pcm_samples(&samples, self.sample_rate, self.channels_u8());
+                        }
+                        self.raw_samples = samples;
+                    } else if self.audio_mode == audio_data_mode::OPUS {
+                        let start = Instant::now();
+                        let decoded = self.decode_opus(audio_data);
+                        if let Some(ref pcm) = decoded {
+                            self.push_local_output(pcm);
+                        }
+                        let dur_us = start.elapsed().as_micros().min(u32::MAX as u128) as u32;
+                        match decoded {
+                            Some(pcm) => {
+                                // Each i16 sample is 2 bytes of PCM.
+                                let bytes = (pcm.len() as u64).saturating_mul(2);
+                                self.record_decode_success(dur_us, bytes);
+                                // The packet goes on only now, once
+                                // our own decoder has accepted it: a
+                                // sink hands it to a decoder we do
+                                // not control, and that decoder is
+                                // not our validator. A packet we
+                                // could not decode reaches no third
+                                // party; the None arm counts it.
+                                //
+                                // The frame count comes from the
+                                // decoded PCM, so no guest-chosen
+                                // number reaches a sink's timestamp
+                                // arithmetic. The divisor cannot be
+                                // zero: a decode needs a decoder,
+                                // and a decoder exists only for a
+                                // START whose channel count passed
+                                // PlaybackStart::playable().
+                                if let Some(sink) = self.sink() {
+                                    let channels = self.channels_u8();
+                                    let frames = pcm.len() / usize::from(channels);
+                                    sink.on_opus_packet(
+                                        audio_data,
+                                        u32::try_from(frames).unwrap_or(u32::MAX),
+                                    );
+                                    sink.on_decoded_pcm(&pcm, OPUS_DECODE_RATE_HZ, channels);
+                                }
+                            }
+                            None => {
+                                self.data_packets_decode_failed =
+                                    self.data_packets_decode_failed.saturating_add(1);
+                            }
+                        }
+                    } else {
+                        // The guest is producing sound we cannot
+                        // play. Registering it as a gap raises a
+                        // notification (and a --pedantic report)
+                        // instead of dropping it silently.
+                        self.data_packets_unsupported_codec =
+                            self.data_packets_unsupported_codec.saturating_add(1);
+                        // The key is fixed: the mode is a server-
+                        // chosen u16, so a key per mode would let a
+                        // server leak an interned key, and write a
+                        // --pedantic report, for each value it sends.
+                        if !self.unsupported_mode_warned {
+                            self.unsupported_mode_warned = true;
+                            warn_once!(
+                                "playback:unsupported_mode",
+                                "playback: dropping audio: server negotiated mode {}, \
+                                 which ryll cannot play (only raw PCM and Opus)",
+                                self.audio_mode
+                            );
                         }
                     }
                 }
-                playback_server::VOLUME => {
-                    // Recorded for bug reports; ryll does not apply the
-                    // server's volume. A malformed body is ignored.
-                    if let Ok(volume) = PlaybackVolume::decode(payload) {
-                        self.last_volume_per_channel = volume.volumes;
-                        debug!("playback: VOLUME: {:?}", self.last_volume_per_channel);
+            }
+            playback_server::STOP => {
+                info!("playback: STOP");
+                self.stop_count = self.stop_count.saturating_add(1);
+                let was_running = self.current_session.take().is_some();
+                self.stop_audio();
+                self.opus_decoder = None;
+                // A STOP with no stream running (a repeat, or one
+                // before any START) is not passed on, so a sink
+                // always sees on_start before on_stop.
+                if was_running {
+                    if let Some(sink) = self.sink() {
+                        sink.on_stop();
                     }
                 }
-                playback_server::MUTE => {
-                    if let Ok(mute) = PlaybackMute::decode(payload) {
-                        self.last_mute = Some(mute.mute);
-                        debug!("playback: MUTE: {:?}", self.last_mute);
-                    }
+            }
+            playback_server::VOLUME => {
+                // Recorded for bug reports; ryll does not apply the
+                // server's volume. A malformed body is ignored.
+                if let Ok(volume) = PlaybackVolume::decode(payload) {
+                    self.last_volume_per_channel = volume.volumes;
+                    debug!("playback: VOLUME: {:?}", self.last_volume_per_channel);
                 }
-                playback_server::LATENCY => {
-                    if let Ok(latency) = PlaybackLatency::decode(payload) {
-                        let lat = latency.latency_ms;
-                        self.last_latency_ms = Some(lat);
-                        debug!("playback: LATENCY: {} ms", lat);
-                    }
+            }
+            playback_server::MUTE => {
+                if let Ok(mute) = PlaybackMute::decode(payload) {
+                    self.last_mute = Some(mute.mute);
+                    debug!("playback: MUTE: {:?}", self.last_mute);
                 }
-                _ => {
-                    logging::log_unknown_once("playback", msg_type, payload);
-                    self.opcodes.note_unknown(msg_type);
+            }
+            playback_server::LATENCY => {
+                if let Ok(latency) = PlaybackLatency::decode(payload) {
+                    let lat = latency.latency_ms;
+                    self.last_latency_ms = Some(lat);
+                    debug!("playback: LATENCY: {} ms", lat);
                 }
+            }
+            _ => {
+                logging::log_unknown_once("playback", msg_type, payload);
+                self.opcodes.note_unknown(msg_type);
             }
         }
         Ok(())

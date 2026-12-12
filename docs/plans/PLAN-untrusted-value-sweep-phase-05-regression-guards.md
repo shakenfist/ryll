@@ -118,10 +118,14 @@ found three facts that sit between here and that:
    features = ["lz4"]` (`shakenfist-spice-protocol/fuzz/Cargo.toml:11-27`).
    It is a detached workspace (`[workspace]`, same file).
 2. **Dispatch is private on every channel.** `process_messages` is
-   `async fn … (&mut self)` on all seven, and `handle_message` is
-   private on the five that have one. The only `pub` way in is
-   `run()` (`playback.rs:925`, `display.rs:1199`, `cursor.rs:202`,
-   `main_channel.rs:667`, `inputs.rs:336`).
+   `async fn … (&mut self)` on all seven, and the extracted dispatch
+   method is private on the six that have one. The only `pub` way in
+   is `run()` (`playback.rs:925`, `display.rs:1199`, `cursor.rs:202`,
+   `main_channel.rs:667`, `inputs.rs:336`). The survey reported that
+   two channels inline the match; checked against the tree before
+   step 5a ran, only `playback` does. `inputs` has the method under
+   the name `handle_server_message` (`inputs.rs:549`), so six of the
+   seven already share the exact signature the guard needs.
 3. **The test scaffolding is invisible outside the crate's own unit
    tests.** `channels/mod.rs:8-9` declares `#[cfg(test)] pub(crate) mod
    test_support`, and every per-channel constructor is a private
@@ -196,8 +200,12 @@ property 7 cannot be asserted yet.
 ## Decisions
 
 **1. All seven channels get a `handle_message`, extracted where it does
-not exist.** Five channels have one; `playback.rs:1015` and
-`inputs.rs:531` inline the match inside `process_messages`. A guard
+not exist.** Six channels already have an extracted dispatch method
+with the identical signature `async fn handle_message(&mut self,
+msg_type: u16, payload: &[u8]) -> Result<()>`; `inputs` is one of them
+but calls it `handle_server_message` (`inputs.rs:549`), so it needs a
+rename rather than an extraction. Only `playback` inlines the match
+inside `process_messages` (`playback.rs:1015-1338`). A guard
 that has to drive two channels differently from the other five is a
 guard that will be written for five. The extraction is a pure
 refactor — move the match arms into `async fn handle_message(&mut
@@ -337,7 +345,7 @@ what moves out of `#[cfg(test)]` is `test_support` itself, under the
 
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
-| 5a | high | opus | worktree | Extract `async fn handle_message(&mut self, msg_type: u16, payload: &[u8]) -> Result<()>` from `process_messages` in `shakenfist-spice-renderer/src/channels/playback.rs:1015` and `inputs.rs:531`, so all seven channels share the shape the other five already have (`display.rs:1403`, `cursor.rs:283`, `main_channel.rs:970`, `usbredir.rs:274`, `webdav.rs:489`). **Pure refactor: no behaviour change, no test changes.** Move the match arms verbatim; keep the read loop's framing, error handling and `continue`/`break` semantics exactly as they are — note that both channels' match arms currently sit inside a loop that may `continue`, so an arm that `continue`s has to become a normal return from `handle_message` and the loop keeps its own control flow. Playback's arm for `PLAYBACK_DATA` touches the Opus decoder and the sink; inputs' arms touch the paste state machine. `make test` must pass with no test edited: that is the whole check. Commit subject: "Extract handle_message in playback and inputs." |
+| 5a | high | opus | worktree | Give all seven channels a dispatch method with the identical signature `async fn handle_message(&mut self, msg_type: u16, payload: &[u8]) -> Result<()>`. Two pieces of very different risk. **`inputs` is a rename only:** `handle_server_message` (`inputs.rs:549`) already has that signature and is already extracted, so rename it and its call site. **`playback` is the real extraction:** its match is inline in `process_messages` (`playback.rs:1015-1338`), and it is the only channel where that is true — `main_channel.rs:970`, `display.rs:1403`, `cursor.rs:283`, `usbredir.rs:274` and `webdav.rs:489` already match. **Pure refactor: no behaviour change, no test edited.** Move the arms verbatim and leave playback's per-message preamble in `process_messages`, where it must keep running for a refused message too: `opcodes.record_recv`, the verbose log, `message_count` and the ack-window `ACK`, and `traffic.record_received`. The match holds exactly one `continue`, at `playback.rs:1149` — phase 1's `playback:start:unplayable` refusal — which becomes `return Ok(())`; both that `continue` and the refusal are mutation-tested by phase 1's step 1d, so a mistake here regresses a tested behaviour. `make test` passing with no test edited is the whole check. Commit subject: "Give every channel a handle_message." |
 | 5b | medium | opus | none | Add a `harness` feature to `shakenfist-spice-renderer/Cargo.toml` (not in `default`, documented in the same style as the existing feature comments at lines 15-65) that (a) changes `channels/mod.rs:8-9` from `#[cfg(test)] pub(crate) mod test_support` to `#[cfg(any(test, feature = "harness"))] pub mod test_support`, (b) makes `loopback()`, `NullTraffic` and `TestChannelPeers` `pub` under the same cfg, and (c) marks each channel's `handle_message` `pub` under `#[cfg(any(test, feature = "harness"))]` and private otherwise. Also move each channel's `#[cfg(test)]` constructor helper (`test_display_channel` at `display.rs:4518`, `test_cursor_channel` at `cursor.rs:1415`, `channel_with` at `playback.rs:1767`, `test_main_channel*` at `main_channel.rs:2728`, `channel_with_virtual_disk` at `usbredir.rs:1288`, `channel_sharing`/`channel_with_share` at `webdav.rs:1202`) under the same cfg and make them `pub`. **Constraint:** `cargo build` with default features, with `--no-default-features`, and with `--no-default-features --features harness,usbredir,webdav` must all succeed, and no `harness` symbol may be reachable without the feature. Add the feature to the `package-check` surface if that target enumerates features. Commit subject: "Add a harness feature exporting channel dispatch." |
 | 5c | high | opus | none | Add `proptest` as a `[dev-dependencies]` of the renderer and write the universal property gate in a new `shakenfist-spice-renderer/src/channels/properties.rs`, `#[cfg(test)]`, using `test_support::drive_arbitrary` (which this step adds to `test_support.rs`: a helper taking a channel-constructing async closure plus a message-type range, feeding it arbitrary `(msg_type, payload)` pairs through `handle_message`). Assert, for each of the seven channels: (i) no panic and no `Err` other than the channel's own declared protocol errors; (ii) the channel still handles a known-good message after any sequence of arbitrary ones; (iii) allocation is a bounded multiple of input length, measured with a counting `GlobalAlloc` wrapper — write that allocator in the same file, and state the multiple as a named constant with the reasoning for its value in a comment. Also add one coarser property that writes *framed* bytes to the loopback peer and drives `process_messages`, so `ReceiveBuffer` framing is covered too (decision 1's rejected alternative, kept as a second entry point). Cap proptest cases so the suite stays inside its current runtime; say in a comment what the budget is. Commit subject: "Add a handler-level property gate over every channel." |
 | 5d | high | opus | none | Assert phase 2's properties 1 to 5 in their generic form in `properties.rs`, reading the exact wording from `docs/plans/PLAN-untrusted-value-sweep-phase-02-inventory.md:1527-1582` and the per-fix unit tests phases 3 and 4 left as the model for each. Property 1 (GLZ: one image's decode holds its task no longer than a single cross-reference timeout) needs tokio paused time, as phase 3's own test does. Property 2 is a rate: one `STREAM_REPORT` per *N* inbound frames. Property 3 bounds sockets, tasks and cache budget per message. Property 4 is the mass-storage write bound against the SCSI declared length. Property 5 is the webdav `PING` liveness property — phase 3's step 3e test is the model and phase 2 called this "the one a value-oriented guard would miss entirely", so it is the most important of the five. Each property names the phase 2 item number in a comment. Where a property cannot be expressed generically, say so in the plan's *Execution notes* rather than weakening it into something that passes. Commit subject: "Assert the inventory's five held properties generically." |
@@ -401,3 +409,30 @@ A third, weaker checkpoint: if step 5f's mutation table comes back with
 any row the guard did not catch, stop and report it rather than
 adjusting the property until it passes. That result is the most
 informative thing this phase can produce and it must not be tuned away.
+
+## Execution notes
+
+**2026-12-13 (AEDT), back brief.** The operator answered the three
+gating questions before any step ran:
+
+* **Both back-brief gates are honoured.** The run stops after 5a to
+  show the refactored read loop, and again after 5c to show one
+  channel's property module in full, before 5d copies its shape.
+* **The kerbside issue is filed during the run**, without a review
+  round on its wording. Decision 6 and done-criterion 14 called for it
+  but no step owned it, which the back brief surfaced; it is handled in
+  the management session rather than added to a step, because filing an
+  issue in another repository is not work a step's sub-agent should do.
+* **The pull request may be opened by this session** once the
+  *Definition of done* has been checked.
+
+**Step 5a's scope was smaller than the plan claimed, and the plan is
+corrected at source above.** The plan said `playback` and `inputs` both
+inline their message match. Checked against the tree before briefing,
+only `playback` does: `inputs` has an extracted dispatch method with
+exactly the signature the guard needs, under the name
+`handle_server_message` (`inputs.rs:549`). Six of the seven channels
+already share that signature. So 5a is one real extraction and one
+rename rather than two extractions, and the hot-path risk the gate
+exists for applies to `playback` alone. Decision 1, the step 5a row and
+the survey's second finding have all been corrected to say so.
