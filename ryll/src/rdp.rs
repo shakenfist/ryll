@@ -18,7 +18,7 @@
 //! exhausted, or when the first attempt never reaches a session.
 
 use std::future::Future;
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -65,6 +65,61 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 /// The names a generated self-signed certificate carries: the
 /// listen address, then `localhost`. A wildcard bind address is never
 /// what a client connects to, so it is left out.
+/// The password `--rdp` clients log in with, and whether ryll had to
+/// invent it.
+///
+/// `chosen` is what the operator asked for, from `--rdp-password` or
+/// `--rdp-password-file` (see [`crate::config::rdp_password`]); `None`
+/// means they asked for nothing, so one is generated per launch.
+///
+/// The flag that comes back decides whether the password is printed,
+/// which is why this is a function with a test rather than an
+/// `is_none()` inside `run_rdp` that nothing can reach: `run_rdp`
+/// needs a listener and a SPICE server, so the launch-line decision
+/// would otherwise be covered only by the RDP smoke lane.
+fn resolve_password(chosen: Option<String>) -> (String, bool) {
+    match chosen {
+        Some(password) => (password, false),
+        None => (generate_password(), true),
+    }
+}
+
+/// The lines `--rdp` prints at launch: what to type into an RDP
+/// client, in the order an operator reads them.
+///
+/// Pure, and separate from the printing, because which lines appear
+/// is a security decision and the two conditions below are the whole
+/// of it.
+///
+/// A password is included only when ryll generated it, because then
+/// nobody else knows it. A password the operator chose is left out:
+/// under systemd a service's stdout is captured by journald, so
+/// printing it would copy a password out of a mode-0640 file and into
+/// the journal, where anyone who can read the unit's logs can read it
+/// -- the half of #648 that `--rdp-password-file` alone would not have
+/// fixed. `fingerprint` is `Some` on the same rule: only when ryll
+/// generated the certificate, since with `--rdp-tls-cert` it is the
+/// operator's own. See the password handling section of
+/// docs/rdp-frontend.md.
+fn launch_lines(
+    local_addr: SocketAddr,
+    username: &str,
+    password: &str,
+    security: RdpSecurity,
+    generated_password: bool,
+    fingerprint: Option<&str>,
+) -> Vec<String> {
+    let mut lines = vec![format!("RDP: {local_addr}"), format!("user: {username}")];
+    if generated_password {
+        lines.push(format!("password: {password}"));
+    }
+    lines.push(format!("security: {}", security.as_str()));
+    if let Some(fingerprint) = fingerprint {
+        lines.push(format!("certificate SHA-256: {fingerprint}"));
+    }
+    lines
+}
+
 fn certificate_names(host: IpAddr) -> Vec<String> {
     let mut names = vec!["localhost".to_string()];
     if !host.is_unspecified() {
@@ -540,9 +595,12 @@ pub fn run_rdp(
         RdpSecurityMode::Tls => RdpSecurity::Tls,
         RdpSecurityMode::Nla => RdpSecurity::Nla,
     };
+    // Resolved before anything binds, so an unreadable
+    // --rdp-password-file fails the launch rather than the first login.
+    let (password, generated_password) = resolve_password(crate::config::rdp_password(args)?);
     let credentials = Credentials {
         username: args.rdp_user.clone(),
-        password: args.rdp_password.clone().unwrap_or_else(generate_password),
+        password,
         domain: None,
     };
     // Loaded or generated before anything connects, so an unreadable
@@ -722,17 +780,16 @@ pub fn run_rdp(
         // Operator-visible: what to type into the RDP client. Goes to
         // stdout only, never through the tracing pipeline, so the
         // password stays out of the tracing output and the log file.
-        // It does *not* stay out of the journal: under systemd a
-        // service's stdout is captured by journald, so a unit that
-        // runs this prints the password there. See the password
-        // handling section of docs/rdp-frontend.md.
         // audit-allow-println: operator-facing launch lines, not for logs
-        println!("RDP: {local_addr}");
-        println!("user: {username}");
-        println!("password: {password}");
-        println!("security: {}", security.as_str());
-        if generated_certificate {
-            println!("certificate SHA-256: {fingerprint}");
+        for line in launch_lines(
+            local_addr,
+            &username,
+            &password,
+            security,
+            generated_password,
+            generated_certificate.then_some(fingerprint.as_str()),
+        ) {
+            println!("{line}");
         }
         // Structured-log breadcrumb: the bind address only.
         info!("rdp: listening on {} ({})", local_addr, security);
@@ -927,6 +984,82 @@ mod tests {
     use std::collections::VecDeque;
     use std::pin::Pin;
     use std::sync::Mutex;
+
+    /// Launch lines for a session on 127.0.0.1:3389 as user `ryll`.
+    fn lines(generated_password: bool, fingerprint: Option<&str>) -> Vec<String> {
+        launch_lines(
+            "127.0.0.1:3389".parse().expect("address"),
+            "ryll",
+            "s3cret",
+            RdpSecurity::Tls,
+            generated_password,
+            fingerprint,
+        )
+    }
+
+    #[test]
+    fn a_chosen_password_is_used_and_marked_as_chosen() {
+        let (password, generated) = resolve_password(Some("s3cret".into()));
+        assert_eq!(password, "s3cret");
+        assert!(!generated, "a password the operator gave is not generated");
+    }
+
+    #[test]
+    fn no_chosen_password_generates_one_and_says_so() {
+        let (password, generated) = resolve_password(None);
+        assert!(generated, "ryll invented this one, so it must say so");
+        // 24 letters and digits, as documented in docs/rdp-frontend.md.
+        assert_eq!(password.len(), 24);
+        assert!(
+            password.chars().all(|c| c.is_ascii_alphanumeric()),
+            "{password}"
+        );
+        // And a different one each launch.
+        assert_ne!(password, resolve_password(None).0);
+    }
+
+    #[test]
+    fn launch_lines_print_a_generated_password() {
+        // Nobody else knows a generated one, so withholding it would
+        // make the mode unusable.
+        assert_eq!(
+            lines(true, None),
+            [
+                "RDP: 127.0.0.1:3389",
+                "user: ryll",
+                "password: s3cret",
+                "security: tls",
+            ]
+        );
+    }
+
+    #[test]
+    fn launch_lines_withhold_a_chosen_password() {
+        // The operator already has it, and stdout is the journal under
+        // systemd. See #648.
+        let printed = lines(false, None);
+        assert_eq!(
+            printed,
+            ["RDP: 127.0.0.1:3389", "user: ryll", "security: tls"]
+        );
+        assert!(
+            !printed.iter().any(|line| line.contains("s3cret")),
+            "a chosen password reached the launch lines: {printed:?}"
+        );
+    }
+
+    #[test]
+    fn launch_lines_print_a_generated_certificate_fingerprint() {
+        assert_eq!(
+            lines(false, Some("3A:7F")).last().map(String::as_str),
+            Some("certificate SHA-256: 3A:7F")
+        );
+        // With --rdp-tls-cert the certificate is the operator's own,
+        // so there is nothing for ryll to tell them.
+        assert!(!lines(false, None)
+            .iter()
+            .any(|line| line.contains("certificate")));
+    }
 
     #[test]
     fn certificate_names_leave_out_a_wildcard_address() {
