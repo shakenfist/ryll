@@ -247,7 +247,7 @@ rather than waiting for a reviewer.
 | 1. Audio geometry and notify text | This file, steps below | Complete | f452676 |
 | 2. Inventory | PLAN-untrusted-value-sweep-phase-02-inventory.md | Complete | 74e1682 |
 | 3. Close the gaps | PLAN-untrusted-value-sweep-phase-03-close-the-gaps.md | Complete | 320fd49 |
-| 4. Gateway validation | PLAN-untrusted-value-sweep-phase-04-gateway-validation.md | In progress | |
+| 4. Gateway validation | PLAN-untrusted-value-sweep-phase-04-gateway-validation.md | Complete | 50283f61 |
 | 5. Regression guards | - | Not started | |
 | 6. Push audit | - | Not started | |
 
@@ -977,7 +977,7 @@ status column in `index.md` to *Complete*.
 * Issue #866's webdav idle-client slots. Phase 3 recorded that
   phase 4 owned the choice; phase 4 declined it as a client-
   lifecycle question with no third party on the far side, so it
-  stays on the issue.
+  stayed on the issue -- which closed on 2026-12-10.
 * A cursor hot spot that falls outside its own shape. Phase 4
   clamps the hot spot of a shape it scales, because scaling would
   otherwise leave it pointing at a pixel that no longer exists, but a
