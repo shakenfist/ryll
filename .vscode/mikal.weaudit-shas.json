@@ -125,10 +125,6 @@
       "sha": "62657ff4e6c57a4811d6074399e9cc5a53659ec0",
       "date": "2026-12-11"
     },
-    "docs/control-socket-protocol.md": {
-      "sha": "733d20124ee32feca9fc6308c1c4bd736465caf4",
-      "date": "2026-12-11"
-    },
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
@@ -569,16 +565,8 @@
       "sha": "cc827463f21058b34732ffb42bc4dcb120bee6c5",
       "date": "2026-11-23"
     },
-    "shakenfist-spice-renderer/src/channels/display.rs": {
-      "sha": "7ffc74ea2613039a2c0b1b8df3cef347646a1bb2",
-      "date": "2026-12-11"
-    },
     "shakenfist-spice-renderer/src/channels/main_channel.rs": {
       "sha": "19fcd537dc32fb49438d7aba6e772845d3979d8c",
-      "date": "2026-12-11"
-    },
-    "shakenfist-spice-renderer/src/channels/mod.rs": {
-      "sha": "b0f3a7b94448f4e4e2676ef20e837c4b52776f7c",
       "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/channels/playback.rs": {
@@ -613,10 +601,6 @@
       "sha": "b807d6af9a8855f39a31d2e25e0f89e17c11f84e",
       "date": "2026-11-07"
     },
-    "shakenfist-spice-renderer/src/control/protocol.rs": {
-      "sha": "fd887bd6d224931d27b17e90b47cd0487d39b365",
-      "date": "2026-12-11"
-    },
     "shakenfist-spice-renderer/src/control/server.rs": {
       "sha": "d1d825471c22b7ca51f12f765f0a70d768361fdc",
       "date": "2026-12-11"
@@ -649,20 +633,8 @@
       "sha": "155b1fc18331107b35a8e3b43ac5f12e686f7d91",
       "date": "2026-12-11"
     },
-    "shakenfist-spice-renderer/src/encoder/h264.rs": {
-      "sha": "2585e79f746e0805588a65a5c65133481b6e0f5c",
-      "date": "2026-11-07"
-    },
     "shakenfist-spice-renderer/src/encoder/mod.rs": {
       "sha": "3ce7395dd32e5fc95869a05a5bfb40a37fbaaee3",
-      "date": "2026-11-07"
-    },
-    "shakenfist-spice-renderer/src/encoder/task.rs": {
-      "sha": "03a75f4738a591e05f6e3cd5119184f060c90232",
-      "date": "2026-12-11"
-    },
-    "shakenfist-spice-renderer/src/encoder/types.rs": {
-      "sha": "1983ac9f5a058874e3894f188050bce525a6ad62",
       "date": "2026-11-07"
     },
     "shakenfist-spice-renderer/src/event_bus.rs": {
@@ -700,10 +672,6 @@
     "shakenfist-spice-renderer/src/session_state.rs": {
       "sha": "cf5eb172a1a1a2422cfba88de023c7c3a8ebfdcc",
       "date": "2026-11-23"
-    },
-    "shakenfist-spice-renderer/src/snapshots.rs": {
-      "sha": "034c7c0eebb1aec0ab5fd2f9a2e5dca0f9faadfc",
-      "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/surface_mirror.rs": {
       "sha": "0c4925449133a880fd5daa6170c272de54ba86df",
@@ -816,10 +784,6 @@
     "shakenfist-spice-webrtc/tests/lifecycle.rs": {
       "sha": "358f02d4af6b88acd5491765c494aefb31f750b6",
       "date": "2026-09-19"
-    },
-    "shakenfist-spice-webrtc/tests/loopback.rs": {
-      "sha": "6cc440c3fe9cb3e26b81e590c48ddb70566edd5b",
-      "date": "2026-12-11"
     },
     "tools/audit/audit-range.sh": {
       "sha": "7d2ec8fd099b53103c5734e2dc3c891b409e6226",

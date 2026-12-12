@@ -484,10 +484,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/encoder/types.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/channels/test_support.rs",
       "author": "mikal"
     },
@@ -509,10 +505,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/channels/volume.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/encoder/h264.rs",
       "author": "mikal"
     },
     {
@@ -880,10 +872,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/encoder/task.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/tests/snapshots.rs",
       "author": "mikal"
     },
@@ -944,23 +932,7 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/encoder",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/clipboard.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/snapshots.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/display.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/mod.rs",
       "author": "mikal"
     },
     {
@@ -977,22 +949,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/surface_mirror.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/control/protocol.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/control",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-webrtc/tests/loopback.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-webrtc/tests",
       "author": "mikal"
     },
     {
@@ -1181,10 +1137,6 @@
     },
     {
       "path": "Cargo.toml",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/control-socket-protocol.md",
       "author": "mikal"
     }
   ],
