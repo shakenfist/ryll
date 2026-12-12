@@ -551,3 +551,83 @@ resolutions are the ones a crates.io consumer lives in, and `harness`
 is off by default and test-only, so it is not one of those. The
 `#[cfg(test)]` half of the gate already runs in both of its renderer
 resolutions.
+
+**2026-12-13 (AEDT), step 5d: four of the five inventory properties are
+asserted in full and one is narrower than its item.** The verdicts, which
+are the step's real output:
+
+| Item | Verdict | Test |
+|---|---|---|
+| 1, GLZ decode holds its task for one timeout | Full | `one_images_glz_decode_holds_its_task_for_one_cross_reference_timeout` |
+| 2, one `STREAM_REPORT` per *N* frames | Full, *N* = 3 | `no_activate_report_buys_more_than_one_report_per_three_frames` |
+| 3, sockets, tasks and cache budget per message | **Narrower** | `no_channels_list_hands_more_channels_onward_than_a_session_can_link`, `no_sequence_of_cacheable_images_overruns_the_image_cache_budget` |
+| 4, no write past what the SCSI command declared | Full | `no_sequence_writes_past_what_a_scsi_command_declared` |
+| 5, mux frames leave webdav answering a `PING` | Full | `no_sequence_of_mux_frames_stops_the_webdav_channel_answering_a_ping` |
+
+**Item 3 is the one that is not what it says, and the gap is recorded
+rather than papered over.** Of its three clauses: the *socket* clause is
+asserted as entries handed onward in `ChannelsAvailable`, not as
+sockets, because the orchestrator that opens them is not in this
+harness; the *task* clause is **not asserted at all**, because a
+spawned-task count is not observable from inside a test; and the *cache
+budget* clause is asserted as an absolute cap rather than as *N* per
+*M*-byte message, the per-message relative bound being step 5c's
+allocation property. Item 3's own number is carried only by what is
+actually checked, and the test's doc comment says which clause it does
+not cover.
+
+Item 2's *N* is 3, which is the consecutive-drop limit rather than the
+window floor of 5: the drop limit is smaller, so it is the one that
+sets the real frame rate. The bound carries a second derived term for
+the timeout trigger, which runs on `std::time::Instant` through the
+mm-clock and so cannot be frozen under a paused runtime.
+
+Item 5 reuses step 5c's `PING`/`PONG` helpers and asserts the same
+thing; what differs is that the channel has a directory shared, so the
+frames reach the demultiplexer, the per-client duplex and the response
+pump rather than the no-share path. It had to be driven through the
+framed read loop because `run_loop` is the only thing that turns a
+shared directory into a server, so a channel driven directly through
+dispatch still has no server at all. That is why it is a separate
+property rather than another `$build` in 5c's macro.
+
+**A vacuity bug in this step's own work, found and fixed here.** Item
+3's channels-list property first drew its entry count uniformly from
+`0..200`, and at this step's case budget that reaches the cap of 64 too
+seldom: a `ChannelsList::linkable() -> true` mutant **survived it**. The
+strategy now draws from the cap's neighbourhood and the mutant dies.
+A property about a cap that rarely reaches the cap is a property that
+passes, which is the failure this phase's whole design is trying to
+avoid, so it is worth recording that it very nearly happened here.
+
+**Confirmed in the management session, and it settles done-criterion
+11.** The `linkable() -> true` mutant was re-run here with the
+*pre-existing* per-fix unit test disabled, and
+`no_channels_list_hands_more_channels_onward_than_a_session_can_link`
+fails on its own. So the guard catches that regression without the test
+written beside the fix.
+
+That run also turned up something step 5f has to know: **`make test`
+stops at the first failing test binary**, because nothing passes
+`--no-fail-fast`. With `linkable()` broken and its own unit test left
+in place, the protocol crate's suite fails and the renderer's guard
+never runs at all -- so a naive mutation run would record "killed" and
+learn nothing about the guard. 5f must disable the per-fix test, pass
+`--no-fail-fast`, or both, for every mutant it scores.
+
+**Item 5 is not mutation-checked yet.** Its natural mutant is the
+webdav backpressure drop, and filling a 32-deep client queue is not
+reachable from an eight-frame generated sequence. Whether the property
+kills it is step 5f's measurement, and nothing is claimed about it here.
+
+`tools/source-size-baseline` gains `properties.rs` at 1,820 lines,
+which crosses the 1,500-line threshold. The guard is one subject and
+5c's helper set is deliberately shared across every property, so
+splitting it would scatter that set; it is listed rather than split.
+
+**Done-criterion 14 is satisfied: kerbside#825** proposes the
+convention there, pointing at `STYLEGUIDE.md`'s three sections and the
+phase 2 inventory. It is explicitly a proposal -- it says that nobody
+has run the inventory on kerbside, that this is the suggestion that
+somebody should, and that no is a fine answer -- and nothing in that
+repository was changed.

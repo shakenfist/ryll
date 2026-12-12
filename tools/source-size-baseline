@@ -28,6 +28,7 @@
 3318 shakenfist-spice-renderer/src/channels/inputs.rs
 4072 shakenfist-spice-renderer/src/channels/main_channel.rs
 2459 shakenfist-spice-renderer/src/channels/playback.rs
+1820 shakenfist-spice-renderer/src/channels/properties.rs
 2903 shakenfist-spice-renderer/src/channels/webdav.rs
 1946 shakenfist-spice-renderer/src/control/server.rs
 1664 shakenfist-spice-renderer/src/metrics.rs

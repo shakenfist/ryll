@@ -993,8 +993,16 @@ status column in `index.md` to *Complete*.
   on its own and does not need the rest of this plan.
 * Open question 4 (clipboard paste injection) if a design appears
   that does not break multi-line copy.
-* Open question 5: the same sweep in kerbside, which is in the
-  same gateway position for the same messages.
+* Open question 5 is settled by phase 5: kerbside wants the same
+  sweep and should get it as a plan of its own rather than a phase of
+  this one, and kerbside#825 proposes it there. What stays here is the
+  `shakenfist/development` consistency audit this plan's phase 5
+  section used to ask for: the mechanism exists and the un-greppable
+  half of the convention has a model to follow in
+  `security-sanitization`, but a cross-repository check whose only two
+  possible subjects are ryll and kerbside is a lint until a second
+  repository has adopted the convention, and ryll's own lint belongs in
+  ryll. Worth building once kerbside has answered.
 * Per-channel message size caps (#436) are the volume half of the
   same story: this plan bounds what a value *means*, not how often
   it arrives. Phase 2 found several more instances of the same

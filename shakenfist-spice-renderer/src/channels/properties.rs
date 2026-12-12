@@ -38,16 +38,33 @@
 //! here: it needs a counting `#[global_allocator]`, which replaces the
 //! allocator for a whole test binary, and this crate's unit-test binary
 //! holds every other test in the crate.
+//!
+//! The last section of this file is narrower than the rest: five
+//! properties the inventory wrote out by hand, each about one channel
+//! and one resource rather than about every channel's dispatch. They
+//! are here rather than beside their fixes because the fixes' own unit
+//! tests prove the fix and these assert the bound, generically, over
+//! inputs nobody chose. Each names its inventory item number.
+
+use std::io::Write as _;
+use std::sync::{Arc, Mutex};
 
 use proptest::prelude::*;
 use shakenfist_spice_protocol::constants::{
-    cursor_server, display_server, inputs_server, main_client, main_server, playback_server,
+    cursor_server, display_client, display_server, inputs_server, main_client, main_server,
+    playback_server, stream_flags,
 };
 use shakenfist_spice_protocol::logging::message_names;
-use shakenfist_spice_protocol::messages::{make_message, Ping, Pong, WireType};
+use shakenfist_spice_protocol::messages::{
+    make_message, ChannelsList, Clip, DrawBase, DrawCopyBuilder, ImageDescriptor, ImagePayload,
+    Ping, Pong, ReceiveBuffer, Rect, SpiceImage, StreamActivateReport, StreamCreate, StreamData,
+    StreamDataHeader, WireType,
+};
+use shakenfist_spice_protocol::ImageType;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-use super::test_support::{HarnessDispatch, TestChannelPeers};
+use super::test_support::{loopback, HarnessDispatch, NullTraffic, TestChannelPeers};
+use super::{ChannelEvent, MAX_MESSAGE_BODY};
 
 /// Cases per generated-input property.
 ///
@@ -677,3 +694,1127 @@ channel_properties!(
     WEBDAV_SERVER_OPCODES,
     4
 );
+
+// ─────────────────────────────────────────────────────────────────────
+// The inventory's hand-written properties, items 1 to 5.
+//
+// Each of these was closed by a per-fix unit test that drives one
+// chosen payload. What follows asserts the same bound over generated
+// inputs, so the next value of the same shape is caught by the bound
+// rather than by somebody remembering to write a second unit test.
+// ─────────────────────────────────────────────────────────────────────
+
+/// Cases per property whose case costs more than a handful of handler
+/// calls.
+///
+/// Items 2, 4 and 5 each build a channel and then drive tens of
+/// messages, a temporary file or a real HTTP server through it, so a
+/// case is one to two orders of magnitude dearer than a case of the
+/// universal properties above. Sixteen keeps the whole section inside
+/// a couple of seconds; the bounds they assert are structural rather
+/// than needing search to find a counterexample.
+const HEAVY_PROPTEST_CASES: u32 = 16;
+
+/// A current-thread runtime whose clock starts frozen, as
+/// `#[tokio::test(start_paused = true)]` builds one.
+///
+/// Time then advances only when nothing is ready to run, and it
+/// advances to the next timer's deadline, so a handler's `elapsed`
+/// measures what it waited for rather than how fast this machine is.
+fn paused_runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .start_paused(true)
+        .build()
+        .expect("paused current-thread runtime")
+}
+
+/// Everything the channel has written to its peer and not yet had read
+/// back, without waiting for more.
+///
+/// A loopback write completes into the reader's buffer, so by the time
+/// a handler has returned everything it sent is readable; a read that
+/// would block means there is nothing further rather than that the
+/// channel is slow. That is what makes this safe to call where
+/// [`peer_wrote`] would cost its whole quiet timeout.
+fn peer_drain(peer: &mut tokio::net::TcpStream) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 65536];
+    loop {
+        match peer.try_read(&mut chunk) {
+            Ok(0) => return out,
+            Ok(read) => out.extend_from_slice(&chunk[..read]),
+            Err(_) => return out,
+        }
+    }
+}
+
+/// How many messages of type `msg_type` `bytes` frames.
+///
+/// Framed rather than searched for: a `STREAM_REPORT` body can hold
+/// any byte sequence, this one included, so counting header patterns
+/// would over-count on exactly the input a property is looking for.
+fn count_sent(bytes: &[u8], msg_type: u16) -> usize {
+    let mut buffer = ReceiveBuffer::new();
+    buffer.extend_from_slice(bytes);
+    let mut count = 0;
+    while let Ok(Some(message)) = buffer.take_message(MAX_MESSAGE_BODY) {
+        if message.header.message_type == msg_type {
+            count += 1;
+        }
+    }
+    count
+}
+
+// ── Inventory item 1: one image's GLZ decode ─────────────────────────
+
+/// The longest a single image's decode may hold its display channel's
+/// task waiting for cross-image references that never arrive.
+///
+/// A copy of `CROSS_REF_TIMEOUT_MS`, which is private to
+/// `shakenfist-spice-compression`'s `glz` module, and deliberately a
+/// copy rather than an export: if that budget is ever raised, this
+/// property fails and says the bound moved instead of silently
+/// tracking it.
+const GLZ_CROSS_REF_BUDGET: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Deflate `data`, as the wire carries a `ZLIB_GLZ_RGB` image's GLZ
+/// stream.
+fn deflate(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder
+        .write_all(data)
+        .expect("deflating into a Vec cannot fail");
+    encoder.finish().expect("deflate finishes")
+}
+
+/// A GLZ stream of `refs` cross-image references, every one reaching
+/// `image_dist` images back from this stream's own id of 1.
+///
+/// The header is the shape the decoder's own unit tests use -- GLZ 1.1,
+/// top-down RGB32, two pixels per reference so the references cover the
+/// image. What is generated is how many references the stream carries
+/// and how far back each reaches: with `pixel_flag` 0 the third byte of
+/// a reference is the image distance, so `image_dist` of 1 names id 0
+/// and anything larger names an id that `wrapping_sub` puts near
+/// `u64::MAX`. None of them is ever in the dictionary, which is the
+/// point: every reference is a miss, and a budget charged per reference
+/// rather than per image would pay the timeout `refs` times.
+fn glz_cross_ref_stream(refs: u32, image_dist: u8) -> Vec<u8> {
+    let mut stream = Vec::new();
+    stream.extend_from_slice(b"  ZL");
+    stream.extend_from_slice(&[0, 1, 0, 1, 0x18]);
+    for value in [refs * 2, 1, refs * 8] {
+        stream.extend_from_slice(&value.to_be_bytes());
+    }
+    stream.extend_from_slice(&1u64.to_be_bytes()); // image id
+    stream.extend_from_slice(&1u32.to_be_bytes()); // window head dist
+    for _ in 0..refs {
+        stream.extend_from_slice(&[0x40, 0x00, image_dist]);
+    }
+    stream
+}
+
+/// A `DRAW_COPY` body drawing `image` from `(0, 0)` to its full size.
+fn draw_copy_payload(width: u32, height: u32, image: &SpiceImage) -> Vec<u8> {
+    let base = DrawBase {
+        surface_id: 0,
+        bbox: Rect {
+            top: 0,
+            left: 0,
+            bottom: 1,
+            right: 1,
+        },
+        clip: Clip::none(),
+    };
+    let src_area = Rect {
+        top: 0,
+        left: 0,
+        bottom: height as i32,
+        right: width as i32,
+    };
+    DrawCopyBuilder::new(&base, image, src_area).build()
+}
+
+/// A `DRAW_COPY` carrying a `ZLIB_GLZ_RGB` image whose GLZ stream is
+/// `refs` unsatisfiable cross-image references.
+fn glz_cross_ref_draw_copy(refs: u32, image_dist: u8) -> Vec<u8> {
+    let stream = glz_cross_ref_stream(refs, image_dist);
+    let zlib = deflate(&stream);
+    let mut data = Vec::new();
+    data.extend_from_slice(&(stream.len() as u32).to_le_bytes());
+    data.extend_from_slice(&(zlib.len() as u32).to_le_bytes());
+    data.extend_from_slice(&zlib);
+    let image = SpiceImage {
+        descriptor: ImageDescriptor {
+            image_id: 9,
+            image_type: ImageType::ZlibGlzRgb as u8,
+            flags: 0,
+            width: refs * 2,
+            height: 1,
+        },
+        payload: ImagePayload::Other(data),
+    };
+    draw_copy_payload(refs * 2, 1, &image)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(HEAVY_PROPTEST_CASES))]
+
+    /// Inventory item 1: no sequence of messages makes one image's
+    /// decode hold its display channel's task for longer than a single
+    /// cross-reference timeout, whatever ids its GLZ stream
+    /// references.
+    ///
+    /// Asserted on the runtime's clock rather than on a counter, which
+    /// is what the item is about: the decode awaits each unsatisfied
+    /// reference inline on the channel's own task, so the time that
+    /// one `handle_message` consumes *is* how long the task was held.
+    /// Under a paused clock that time is exactly what the decode asked
+    /// to wait for, with nothing of this machine's speed in it, and
+    /// the whole generated space -- however many references, however
+    /// far back each reaches, after whatever the channel accepted
+    /// before it -- has to fit inside one budget.
+    #[test]
+    fn one_images_glz_decode_holds_its_task_for_one_cross_reference_timeout(
+        refs in 1u32..24,
+        image_dist in 1u8..=0x3F,
+        prefix in prop::collection::vec((0usize..64, arbitrary_payload()), 0..4),
+    ) {
+        let outcome = paused_runtime().block_on(async {
+            let (mut channel, _peers) =
+                crate::channels::test_support::harness_display_channel().await;
+            let known = sweep_opcodes(DISPLAY_SERVER_OPCODES);
+            for (index, payload) in &prefix {
+                match drive_one(&mut channel, known[index % known.len()], payload).await {
+                    Ok(true) => {}
+                    // A refusal ends the session, so there is no later
+                    // decode to time.
+                    Ok(false) => return Ok(None),
+                    Err(why) => return Err(why),
+                }
+            }
+            let payload = glz_cross_ref_draw_copy(refs, image_dist);
+            let started = tokio::time::Instant::now();
+            drive_one(&mut channel, display_server::DRAW_COPY, &payload)
+                .await
+                .map(|_| Some(started.elapsed()))
+        });
+        let held = match outcome {
+            Ok(held) => held,
+            Err(why) => return Err(TestCaseError::fail(format!("display: {why}"))),
+        };
+        if let Some(held) = held {
+            prop_assert!(
+                held <= GLZ_CROSS_REF_BUDGET,
+                "display: a {refs}-reference GLZ image at distance {image_dist} held the \
+                 channel's task for {held:?}, past the single {GLZ_CROSS_REF_BUDGET:?} \
+                 cross-reference budget",
+            );
+        }
+    }
+}
+
+/// The image above has to actually reach the waiting path, or the
+/// property times a decode that never waited for anything.
+///
+/// One reference is enough to make the point and two are enough to make
+/// it twice: the budget is charged once to the image, so the second
+/// reference waits for nothing. Asserted as a non-zero wait rather than
+/// an exact one because what is being checked is that the generated
+/// image reaches the cross-reference wait at all.
+#[test]
+fn the_cross_reference_image_really_waits() {
+    let held = paused_runtime().block_on(async {
+        let (mut channel, _peers) = crate::channels::test_support::harness_display_channel().await;
+        let payload = glz_cross_ref_draw_copy(4, 1);
+        let started = tokio::time::Instant::now();
+        channel
+            .harness_handle_message(display_server::DRAW_COPY, &payload)
+            .await
+            .expect("an image with unsatisfiable references is not an error");
+        started.elapsed()
+    });
+    assert_eq!(
+        held, GLZ_CROSS_REF_BUDGET,
+        "the generated image has to reach the cross-reference wait and spend exactly one budget"
+    );
+}
+
+// ── Inventory item 2: the STREAM_REPORT send rate ────────────────────
+
+/// The fewest inbound stream frames that can pass between two
+/// `STREAM_REPORT`s, counting only the frame-driven triggers.
+///
+/// A copy of `STREAM_REPORT_DROP_SEQ_LEN_LIMIT`, which is private to
+/// `display`: the window-size floor is 5, the consecutive-drop limit is
+/// 3, and the smaller of the two is the rate a server can actually
+/// drive. Both counters reset on a send, so a report costs at least
+/// this many frames.
+const STREAM_REPORT_FRAME_FLOOR: usize = 3;
+
+/// The shortest window a `STREAM_ACTIVATE_REPORT` `timeout_ms` can be
+/// clamped to, a copy of `display`'s private
+/// `STREAM_REPORT_MIN_TIMEOUT_MS`.
+///
+/// The timeout trigger is measured on the mm_time clock, which runs on
+/// `std::time::Instant` rather than the runtime's, so it is the one
+/// trigger a test cannot freeze. It is accounted for instead: a window
+/// closed by the timeout costs at least this much wall time, and the
+/// property measures how much wall time it spent.
+const STREAM_REPORT_TIMEOUT_FLOOR_MS: u128 = 100;
+
+/// Inbound frames each case drives. Ten times the frame floor, so the
+/// bound and a regression to one-report-per-frame are an order of
+/// magnitude apart rather than a rounding apart.
+const STREAM_REPORT_PROBE_FRAMES: usize = 30;
+
+/// A `STREAM_CREATE` for `stream_id`, 64x64 MJPEG at the origin.
+fn stream_create_payload(stream_id: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    StreamCreate {
+        surface_id: 0,
+        id: stream_id,
+        flags: stream_flags::TOP_DOWN,
+        codec_type: shakenfist_spice_compression::SPICE_VIDEO_CODEC_TYPE_MJPEG,
+        stamp: 0,
+        stream_width: 64,
+        stream_height: 64,
+        src_width: 0,
+        src_height: 0,
+        dest: Rect {
+            top: 0,
+            left: 0,
+            bottom: 64,
+            right: 64,
+        },
+        clip: Clip::none(),
+    }
+    .write(&mut out);
+    out
+}
+
+/// A `STREAM_DATA` frame for `stream_id` stamped `multi_media_time`.
+///
+/// The frame itself is empty: the report bookkeeping runs before the
+/// MJPEG dispatch and counts every frame whatever the decode makes of
+/// it, so a frame with no pixels exercises the trigger at a fraction of
+/// the cost.
+fn stream_data_payload(stream_id: u32, multi_media_time: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    StreamData {
+        base: StreamDataHeader {
+            id: stream_id,
+            multi_media_time,
+        },
+        data: Vec::new(),
+    }
+    .write(&mut out);
+    out
+}
+
+/// A `STREAM_ACTIVATE_REPORT` for stream 0 asking for `max_window_size`
+/// frames and `timeout_ms` milliseconds between reports.
+fn stream_activate_report_payload(
+    unique_id: u32,
+    max_window_size: u32,
+    timeout_ms: u32,
+) -> Vec<u8> {
+    let mut out = Vec::new();
+    StreamActivateReport {
+        stream_id: 0,
+        unique_id,
+        max_window_size,
+        timeout_ms,
+    }
+    .write(&mut out);
+    out
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(HEAVY_PROPTEST_CASES))]
+
+    /// Inventory item 2: no `STREAM_ACTIVATE_REPORT` makes ryll send
+    /// more than one `STREAM_REPORT` per *N* inbound stream frames,
+    /// for *N* of [`STREAM_REPORT_FRAME_FLOOR`].
+    ///
+    /// The quantifier is the item's: over every trigger pair a server
+    /// can ask for, including the `0` and `1` windows that make the
+    /// frame-count branch unconditionally true and the `timeout_ms`
+    /// values that cast to a negative `i32`. The frames are then a
+    /// fixed shape so that what varies is the thing the item is about.
+    ///
+    /// The bound has two terms because the triggers do. Three frames is
+    /// the floor between two frame-driven reports, both of whose
+    /// counters reset on a send. The timeout trigger is the other, and
+    /// it runs on wall time this test cannot freeze, so the wall time
+    /// the loop really spent is measured and divided by the clamped
+    /// timeout floor: a window closed by the timeout cannot be shorter
+    /// than that, and the windows do not overlap. The `+ 1` is the
+    /// window in flight when the loop ends.
+    #[test]
+    fn no_activate_report_buys_more_than_one_report_per_three_frames(
+        unique_id in any::<u32>(),
+        max_window_size in prop_oneof![
+            Just(0u32), Just(1), Just(2), Just(4), Just(5), Just(u32::MAX), any::<u32>(),
+        ],
+        timeout_ms in prop_oneof![
+            Just(0u32), Just(1), Just(100), Just(0x8000_0000), Just(u32::MAX), any::<u32>(),
+        ],
+        stamps in prop::collection::vec(
+            prop::sample::select(&[0u32, 1, 500, u32::MAX][..]),
+            STREAM_REPORT_PROBE_FRAMES,
+        ),
+    ) {
+        let outcome = runtime().block_on(async {
+            let (mut channel, mut peers) =
+                crate::channels::test_support::harness_display_channel().await;
+            drive_one(&mut channel, display_server::STREAM_CREATE, &stream_create_payload(0))
+                .await?;
+            drive_one(
+                &mut channel,
+                display_server::STREAM_ACTIVATE_REPORT,
+                &stream_activate_report_payload(unique_id, max_window_size, timeout_ms),
+            )
+            .await?;
+            let started = std::time::Instant::now();
+            for stamp in &stamps {
+                drive_one(&mut channel, display_server::STREAM_DATA, &stream_data_payload(0, *stamp))
+                    .await?;
+            }
+            let wall_ms = started.elapsed().as_millis();
+            let sent = count_sent(&peer_drain(&mut peers.peer), display_client::STREAM_REPORT);
+            Ok::<_, String>((sent, wall_ms))
+        });
+        let (sent, wall_ms) = match outcome {
+            Ok(measured) => measured,
+            Err(why) => return Err(TestCaseError::fail(format!("display: {why}"))),
+        };
+        let timeout_windows = (wall_ms / STREAM_REPORT_TIMEOUT_FLOOR_MS + 1) as usize;
+        let bound = stamps.len() / STREAM_REPORT_FRAME_FLOOR + timeout_windows;
+        prop_assert!(
+            sent <= bound,
+            "display: a window of {max_window_size} and a timeout of {timeout_ms}ms bought \
+             {sent} STREAM_REPORTs over {} frames in {wall_ms}ms, past the bound of {bound}",
+            stamps.len(),
+        );
+    }
+}
+
+/// And the trigger is reached at all: an activated report over the same
+/// number of frames does send reports.
+///
+/// Without this the bound above would hold for a channel that answered
+/// a `STREAM_ACTIVATE_REPORT` by doing nothing.
+#[tokio::test]
+async fn an_activated_report_does_send_reports() {
+    let (mut channel, mut peers) = crate::channels::test_support::harness_display_channel().await;
+    channel
+        .harness_handle_message(display_server::STREAM_CREATE, &stream_create_payload(0))
+        .await
+        .expect("stream_create must not error");
+    channel
+        .harness_handle_message(
+            display_server::STREAM_ACTIVATE_REPORT,
+            &stream_activate_report_payload(7, 5, 1_000),
+        )
+        .await
+        .expect("stream_activate_report must not error");
+    for _ in 0..STREAM_REPORT_PROBE_FRAMES {
+        channel
+            .harness_handle_message(
+                display_server::STREAM_DATA,
+                &stream_data_payload(0, u32::MAX),
+            )
+            .await
+            .expect("stream_data must not error");
+    }
+    let sent = count_sent(&peer_drain(&mut peers.peer), display_client::STREAM_REPORT);
+    assert!(
+        sent >= 1,
+        "an activated stream report has to produce reports, or the rate bound guards nothing"
+    );
+    assert!(
+        sent <= STREAM_REPORT_PROBE_FRAMES / STREAM_REPORT_FRAME_FLOOR + 1,
+        "and no more than the clamped window allows: {sent}"
+    );
+}
+
+// ── Inventory item 3: what one message may commit ────────────────────
+
+/// The image-cache budget the item-3 property gives a display channel.
+///
+/// Four 16x16 images' worth of decoded pixels, so a sequence of a dozen
+/// cacheable images overruns it several times over and the cap has to
+/// do something. Small on purpose: a cap a test cannot reach is a cap a
+/// test does not check.
+const SMALL_IMAGE_CACHE_CAP: usize = 4 * 16 * 16 * 4;
+
+/// The side of the cacheable images item 3's property sends.
+const CACHEABLE_IMAGE_SIDE: u32 = 16;
+
+/// A `DisplayChannel` whose image cache is capped at `cap_bytes`, with
+/// the snapshot handle that cap is published through.
+///
+/// `test_support`'s constructor hands the channel a snapshot and drops
+/// the handle, and `update_snapshot` is private to the display module,
+/// so keeping the handle and letting the channel's own read loop
+/// publish into it is the only way to read what the cache holds from
+/// out here.
+async fn display_channel_with_cache_cap(
+    cap_bytes: usize,
+) -> (
+    super::DisplayChannel,
+    Arc<Mutex<crate::snapshots::DisplaySnapshot>>,
+    TestChannelPeers,
+) {
+    let (stream, events, peers) = loopback().await;
+    let primary = crate::session_state::SessionState::new().primary_surface_size();
+    let snapshot = Arc::new(Mutex::new(crate::snapshots::DisplaySnapshot::default()));
+    let channel = super::DisplayChannel::new(
+        0,
+        stream,
+        events,
+        primary,
+        None,
+        Arc::new(crate::ByteCounter::new()),
+        Arc::new(NullTraffic::new()),
+        Arc::clone(&snapshot),
+        super::DisplayChannel::new_shared_glz_dictionary(1024 * 1024),
+        crate::LogConfig::default(),
+        Arc::new(crate::MmClock::new()),
+        shakenfist_spice_protocol::link::H264Offer::default(),
+        cap_bytes,
+        shakenfist_spice_protocol::constants::image_compression::AUTO_GLZ,
+    );
+    (channel, snapshot, peers)
+}
+
+/// A `DRAW_COPY` carrying a top-down 32-bit pixmap the server asks to
+/// be cached.
+fn cacheable_image_draw_copy(image_id: u64, fill: u8) -> Vec<u8> {
+    let side = CACHEABLE_IMAGE_SIDE;
+    let stride = side * 4;
+    let image = SpiceImage {
+        descriptor: ImageDescriptor {
+            image_id,
+            image_type: ImageType::Pixmap as u8,
+            flags: shakenfist_spice_protocol::IMAGE_FLAGS_CACHE_ME,
+            width: side,
+            height: side,
+        },
+        payload: ImagePayload::Bitmap(shakenfist_spice_protocol::messages::BitmapPayload {
+            header: shakenfist_spice_protocol::messages::BitmapHeader {
+                format: shakenfist_spice_protocol::constants::bitmap_fmt::BIT32,
+                flags: shakenfist_spice_protocol::constants::bitmap_flags::TOP_DOWN,
+                x: side,
+                y: side,
+                stride,
+                palette: shakenfist_spice_protocol::messages::BitmapPalette::None,
+            },
+            data: vec![fill; (stride * side) as usize],
+        }),
+    };
+    draw_copy_payload(side, side, &image)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(HEAVY_PROPTEST_CASES))]
+
+    /// Inventory item 3, the socket-and-task half, in the only form
+    /// this entry point can state it: no `CHANNELS_LIST` hands more
+    /// than [`ChannelsList::MAX_CHANNEL_ENTRIES`] channels onward, and
+    /// a list declaring more hands none onward at all.
+    ///
+    /// Each entry handed onward becomes one TCP connection, one task
+    /// and one per-channel budget, and `ChannelsAvailable` is the hand
+    /// that opens them -- but the sockets themselves are opened by the
+    /// orchestrator, which is not in this harness, so what is counted
+    /// is the handoff and not the sockets: a task count and a socket
+    /// count are not observable from inside a test, so that part of
+    /// inventory item 3 is not asserted here at all.
+    ///
+    /// The entry count is drawn from the cap's own neighbourhood rather
+    /// than uniformly: at this case budget a uniform count over a wide
+    /// range lands past 64 too seldom to be relied on, and a property
+    /// about a cap that rarely reaches the cap is a property that
+    /// passes. Checked by mutation -- with `linkable` returning `true`,
+    /// the uniform version let the mutant live and this one does not.
+    #[test]
+    fn no_channels_list_hands_more_channels_onward_than_a_session_can_link(
+        count in prop_oneof![
+            Just(0usize), Just(1), Just(63), Just(64), Just(65), Just(100), Just(200),
+            0usize..200,
+        ],
+        entries in prop::collection::vec(
+            (prop_oneof![0u8..12, any::<u8>()], any::<u8>()),
+            200,
+        ),
+        declared_extra in prop_oneof![Just(0u32), Just(1), Just(1000), any::<u32>()],
+    ) {
+        let entries = &entries[..count];
+        let mut payload = Vec::new();
+        // The count is the server's to choose and need not match what
+        // follows it: a count past the body is refused by the parser,
+        // and one that matches is the list this property is about.
+        let declared = (entries.len() as u32).saturating_add(declared_extra);
+        payload.extend_from_slice(&declared.to_le_bytes());
+        for (channel_type, channel_id) in entries {
+            payload.push(*channel_type);
+            payload.push(*channel_id);
+        }
+
+        let handed = runtime().block_on(async {
+            let (mut channel, mut peers) =
+                crate::channels::test_support::harness_main_channel().await;
+            drive_one(&mut channel, main_server::CHANNELS_LIST, &payload).await?;
+            let mut handed = None;
+            while let Ok(event) = peers.events.try_recv() {
+                if let ChannelEvent::ChannelsAvailable(channels) = event {
+                    handed = Some(channels.len());
+                }
+            }
+            Ok::<_, String>(handed)
+        });
+        let handed = match handed {
+            Ok(handed) => handed,
+            Err(why) => return Err(TestCaseError::fail(format!("main: {why}"))),
+        };
+
+        if let Some(handed) = handed {
+            prop_assert!(
+                handed <= ChannelsList::MAX_CHANNEL_ENTRIES,
+                "main: a list declaring {declared} channels handed {handed} onward, past the \
+                 {} a session can link",
+                ChannelsList::MAX_CHANNEL_ENTRIES,
+            );
+        }
+        // A list the parser accepted and the channel refused must have
+        // handed nothing onward, which is the refusal rather than a
+        // truncation.
+        if declared as usize > ChannelsList::MAX_CHANNEL_ENTRIES
+            && declared as usize == entries.len()
+        {
+            prop_assert!(
+                handed.is_none(),
+                "main: a list of {declared} channels was not refused; it handed {handed:?} onward",
+            );
+        }
+    }
+
+    /// Inventory item 3, the image-cache-budget half: no sequence of
+    /// messages leaves the display channel's image cache holding more
+    /// than the budget it was built with.
+    ///
+    /// Driven through the framed read loop rather than the handler,
+    /// because the cache's size is published by the read loop and
+    /// nothing else reads it from outside the display module. Stated as
+    /// an absolute cap rather than as a per-message fraction: the
+    /// per-message bound is `tests/handler_allocation.rs`'s business.
+    #[test]
+    fn no_sequence_of_cacheable_images_overruns_the_image_cache_budget(
+        images in prop::collection::vec(
+            (prop::sample::select(&[0u64, 1, 2, 7, u64::MAX][..]), any::<u8>()),
+            1..12,
+        ),
+    ) {
+        let published = runtime().block_on(async {
+            let (mut channel, snapshot, mut peers) =
+                display_channel_with_cache_cap(SMALL_IMAGE_CACHE_CAP).await;
+            let messages: Vec<(u16, Vec<u8>)> = images
+                .iter()
+                .map(|(image_id, fill)| {
+                    (display_server::DRAW_COPY, cacheable_image_draw_copy(*image_id, *fill))
+                })
+                .collect();
+            write_framed(&mut peers, &messages).await;
+            if tokio::time::timeout(TEST_TIMEOUT, channel.run()).await.is_err() {
+                return None;
+            }
+            let snap = snapshot.lock().expect("lock poisoned");
+            Some((snap.image_cache_bytes, snap.image_cache_cap_bytes, snap.image_cache_entries))
+        });
+        let Some((bytes, cap, entries)) = published else {
+            return Err(TestCaseError::fail(
+                "display: the read loop never ended after its peer closed".to_owned(),
+            ));
+        };
+        prop_assert!(
+            bytes as u64 <= cap,
+            "display: {} cacheable images left {bytes} bytes in a cache capped at {cap}",
+            images.len(),
+        );
+        // Non-vacuity: the images have to reach the cache, or the cap
+        // above is checked against an empty one.
+        prop_assert!(
+            entries >= 1,
+            "display: none of {} cacheable images reached the cache",
+            images.len(),
+        );
+    }
+}
+
+// ── Inventory item 4: writes to a virtual disk image ─────────────────
+
+/// Blocks in the image item 4's property attaches. Small, so a
+/// generated LBA lands inside it often enough to matter and past it
+/// often enough to check the other half of the bound.
+#[cfg(feature = "usbredir")]
+const MSC_DISK_BLOCKS: u64 = 8;
+
+/// The block size the mass-storage device works in, a copy of
+/// `virtual_msc`'s private `BLOCK_SIZE`.
+#[cfg(feature = "usbredir")]
+const MSC_BLOCK_SIZE: u64 = 512;
+
+/// What the image is filled with before anything is written to it, and
+/// what a data-out phase carries. Different values, so a byte the
+/// device wrote is told from a byte it left alone.
+#[cfg(feature = "usbredir")]
+const MSC_IMAGE_FILL: u8 = 0xA5;
+#[cfg(feature = "usbredir")]
+const MSC_WRITE_FILL: u8 = 0x5C;
+
+/// The bulk endpoints, copies of `virtual_msc`'s private `EP_BULK_OUT`
+/// and `EP_BULK_IN`. These are the server's side of the wire, which is
+/// where the bytes come from, so spelling them here rather than
+/// exporting them follows what the channel's own tests do.
+#[cfg(feature = "usbredir")]
+const MSC_EP_BULK_OUT: u8 = 2;
+#[cfg(feature = "usbredir")]
+const MSC_EP_BULK_IN: u8 = 17;
+
+/// A `UsbredirChannel` whose command sender has already been told to
+/// attach a virtual disk of [`MSC_DISK_BLOCKS`] blocks.
+///
+/// `test_support`'s constructor attaches no device, because attaching
+/// one means a file on this host's disk and dev-dependencies are not
+/// available to it. The attach goes through the production
+/// `ConnectVirtualDisk` command rather than by setting the channel's
+/// backend, which is private to its module anyway: the command is what
+/// `--usb-disk` and the GUI both send.
+#[cfg(feature = "usbredir")]
+async fn usbredir_channel_attaching_a_disk() -> (
+    super::UsbredirChannel,
+    tempfile::NamedTempFile,
+    TestChannelPeers,
+) {
+    let mut image = tempfile::NamedTempFile::new().expect("temporary disk image");
+    image
+        .write_all(&vec![
+            MSC_IMAGE_FILL;
+            (MSC_DISK_BLOCKS * MSC_BLOCK_SIZE) as usize
+        ])
+        .expect("fill the image");
+    image.flush().expect("flush the image");
+
+    let (stream, events, peers) = loopback().await;
+    let (usb_tx, usb_rx) = tokio::sync::mpsc::channel(8);
+    let channel = super::UsbredirChannel::new(
+        stream,
+        events,
+        usb_rx,
+        Vec::new(),
+        None,
+        Arc::new(crate::ByteCounter::new()),
+        Arc::new(NullTraffic::new()),
+        Arc::new(Mutex::new(crate::snapshots::UsbredirSnapshot::default())),
+        crate::LogConfig::default(),
+    );
+    usb_tx
+        .send(super::UsbCommand::ConnectVirtualDisk {
+            path: image.path().to_path_buf(),
+            read_only: false,
+        })
+        .await
+        .expect("the channel takes the attach command");
+    // The sender is dropped here on purpose: `run_loop`'s `select!`
+    // takes `Some(cmd)` only, so a closed command channel is simply
+    // never ready again, and the queued attach is still delivered.
+    (channel, image, peers)
+}
+
+/// One `BULK_PACKET` as the server sends it: a usbredir message inside
+/// a `SPICEVMC_DATA` body.
+#[cfg(feature = "usbredir")]
+fn bulk_packet_message(id: u32, endpoint: u8, length: usize, data: &[u8]) -> (u16, Vec<u8>) {
+    let mut payload = Vec::new();
+    shakenfist_spice_usbredir::messages::BulkPacketHeader {
+        endpoint,
+        status: 0,
+        length: (length & 0xFFFF) as u16,
+        stream_id: 0,
+        length_high: ((length >> 16) & 0xFFFF) as u16,
+    }
+    .write(&mut payload)
+    .expect("writing into a Vec cannot fail");
+    payload.extend_from_slice(data);
+    (
+        shakenfist_spice_protocol::constants::spicevmc_server::DATA,
+        shakenfist_spice_usbredir::messages::make_usbredir_message(
+            shakenfist_spice_usbredir::constants::msg_type::BULK_PACKET,
+            id,
+            &payload,
+        ),
+    )
+}
+
+/// The 31-byte CBW for a `WRITE(10)` of `blocks` blocks at `lba`.
+///
+/// Spelled out rather than shared with `virtual_msc`, whose constants
+/// are private to it, exactly as the channel's own tests spell it.
+#[cfg(feature = "usbredir")]
+fn write_10_cbw(tag: u32, lba: u32, blocks: u16) -> Vec<u8> {
+    let mut cbw = vec![0u8; 31];
+    cbw[0..4].copy_from_slice(&0x4342_5355u32.to_le_bytes()); // "USBC"
+    cbw[4..8].copy_from_slice(&tag.to_le_bytes());
+    cbw[8..12].copy_from_slice(&(u32::from(blocks) * MSC_BLOCK_SIZE as u32).to_le_bytes());
+    cbw[12] = 0x00; // data-out
+    cbw[14] = 10; // CDB length
+    cbw[15] = 0x2A; // WRITE(10)
+    cbw[17..21].copy_from_slice(&lba.to_be_bytes());
+    cbw[22..24].copy_from_slice(&blocks.to_be_bytes());
+    cbw
+}
+
+/// One generated data-out transfer: the command, and how many bytes
+/// each packet of its data phase carries.
+#[cfg(feature = "usbredir")]
+#[derive(Debug, Clone)]
+struct MscTransfer {
+    lba: u32,
+    blocks: u16,
+    packet_lens: Vec<usize>,
+}
+
+/// Drive `transfers` through a channel with a disk attached and return
+/// the image's bytes afterwards, or `None` if the run loop never ended.
+///
+/// Each transfer is its CBW, then its data packets, then one bulk IN to
+/// collect the CSW -- the IN is what returns the device to `Idle`, so
+/// without it only the first transfer of a sequence would reach the
+/// disk at all and the property would be about one command rather than
+/// about a sequence.
+#[cfg(feature = "usbredir")]
+async fn run_msc_transfers(transfers: &[MscTransfer]) -> Option<Vec<u8>> {
+    let (mut channel, image, peers) = usbredir_channel_attaching_a_disk().await;
+    let TestChannelPeers {
+        mut peer,
+        mut events,
+    } = peers;
+
+    let mut bytes = Vec::new();
+    let mut id = 1u32;
+    for transfer in transfers {
+        let cbw = write_10_cbw(id, transfer.lba, transfer.blocks);
+        let (msg_type, frame) = bulk_packet_message(id, MSC_EP_BULK_OUT, cbw.len(), &cbw);
+        bytes.extend_from_slice(&make_message(msg_type, &frame));
+        id += 1;
+        for len in &transfer.packet_lens {
+            let data = vec![MSC_WRITE_FILL; *len];
+            let (msg_type, frame) = bulk_packet_message(id, MSC_EP_BULK_OUT, data.len(), &data);
+            bytes.extend_from_slice(&make_message(msg_type, &frame));
+            id += 1;
+        }
+        let (msg_type, frame) = bulk_packet_message(id, MSC_EP_BULK_IN, 32, &[]);
+        bytes.extend_from_slice(&make_message(msg_type, &frame));
+        id += 1;
+    }
+
+    // The disk has to be attached before the first packet arrives, or
+    // every packet takes the no-backend path and the property is about
+    // nothing. Only the run loop can attach it -- the command arm lives
+    // in its `select!` -- so the loop and the thing that waits for the
+    // attach run together, and the channel says when the disk is there
+    // by emitting the event the GUI listens for. Writing the packets
+    // from inside that same future is what orders them after it.
+    let driver = async {
+        let attached = loop {
+            match tokio::time::timeout(TEST_TIMEOUT, events.recv()).await {
+                Ok(Some(ChannelEvent::UsbDeviceConnected { .. })) => break true,
+                Ok(Some(_)) => continue,
+                Ok(None) | Err(_) => break false,
+            }
+        };
+        if attached {
+            peer.write_all(&bytes)
+                .await
+                .expect("the peer writes the framed bytes");
+        }
+        // Closed either way, so a run loop with nothing to read still
+        // ends rather than being left to the timeout.
+        peer.shutdown()
+            .await
+            .expect("the peer closes its write half");
+        attached
+    };
+    let (ran, attached) = tokio::join!(tokio::time::timeout(TEST_TIMEOUT, channel.run()), driver);
+    if ran.is_err() || !attached {
+        return None;
+    }
+    Some(std::fs::read(image.path()).expect("read the image back"))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(HEAVY_PROPTEST_CASES))]
+
+    /// Inventory item 4: no sequence of messages writes more bytes to a
+    /// virtual disk image than the SCSI command that opened the
+    /// data-out phase declared, or outside the image's own block
+    /// count.
+    ///
+    /// Both halves are asserted against the file rather than against a
+    /// counter, which is what makes this the item rather than a proxy
+    /// for it: the image's length may not change, and every byte of it
+    /// that differs from what it was filled with has to lie inside a
+    /// region some `WRITE(10)` in the sequence both declared and could
+    /// legally reach. A command naming blocks past the image declares
+    /// no region at all, so a write it managed to make fails here.
+    ///
+    /// "More bytes than declared" follows from containment: the
+    /// declared regions hold exactly the declared byte count between
+    /// them, so a byte beyond it is a byte outside them.
+    #[test]
+    #[cfg(feature = "usbredir")]
+    fn no_sequence_writes_past_what_a_scsi_command_declared(
+        transfers in prop::collection::vec(
+            (
+                prop_oneof![0u32..10, Just(u32::MAX), any::<u32>()],
+                0u16..4,
+                prop::collection::vec(0usize..1100, 1..3),
+            ).prop_map(|(lba, blocks, packet_lens)| MscTransfer { lba, blocks, packet_lens }),
+            1..4,
+        ),
+    ) {
+        let image = runtime().block_on(run_msc_transfers(&transfers));
+        let Some(image) = image else {
+            return Err(TestCaseError::fail(
+                "usbredir: the run loop never ended with the disk attached".to_owned(),
+            ));
+        };
+        let size = (MSC_DISK_BLOCKS * MSC_BLOCK_SIZE) as usize;
+        prop_assert_eq!(
+            image.len(),
+            size,
+            "usbredir: the image's length changed, so something wrote past its block count"
+        );
+
+        // Every region a command in this sequence both declared and
+        // could legally reach. A zero-block transfer declares nothing,
+        // and one naming blocks past the last is refused outright, so
+        // neither contributes a region.
+        let declared: Vec<(usize, usize)> = transfers
+            .iter()
+            .filter(|t| {
+                t.blocks > 0 && u64::from(t.lba) + u64::from(t.blocks) <= MSC_DISK_BLOCKS
+            })
+            .map(|t| {
+                let start = (u64::from(t.lba) * MSC_BLOCK_SIZE) as usize;
+                (start, start + (u64::from(t.blocks) * MSC_BLOCK_SIZE) as usize)
+            })
+            .collect();
+        for (offset, byte) in image.iter().enumerate() {
+            if *byte == MSC_IMAGE_FILL {
+                continue;
+            }
+            prop_assert!(
+                declared.iter().any(|(from, to)| offset >= *from && offset < *to),
+                "usbredir: byte {offset} was written and no command declared it; \
+                 declared={declared:?}, transfers={transfers:?}",
+            );
+        }
+    }
+}
+
+/// And a legal write really does reach the image through all of that.
+///
+/// Without this the bound above would hold for a harness whose packets
+/// never reached a disk at all -- which is what `test_support`'s
+/// device-less constructor would have given it.
+#[cfg(feature = "usbredir")]
+#[tokio::test]
+async fn a_declared_write_reaches_the_image() {
+    let image = run_msc_transfers(&[MscTransfer {
+        lba: 1,
+        blocks: 1,
+        packet_lens: vec![MSC_BLOCK_SIZE as usize],
+    }])
+    .await
+    .expect("the run loop ends with the disk attached");
+
+    let block = MSC_BLOCK_SIZE as usize;
+    assert!(
+        image[block..2 * block].iter().all(|b| *b == MSC_WRITE_FILL),
+        "the declared block has to carry what the data-out phase sent"
+    );
+    assert!(
+        image[..block].iter().all(|b| *b == MSC_IMAGE_FILL)
+            && image[2 * block..].iter().all(|b| *b == MSC_IMAGE_FILL),
+        "and nothing outside it may have moved"
+    );
+}
+
+/// An overshooting data-out phase writes nothing, through the same
+/// path: the bound above is the generic form of this refusal.
+#[cfg(feature = "usbredir")]
+#[tokio::test]
+async fn an_overshooting_data_out_writes_nothing() {
+    let image = run_msc_transfers(&[MscTransfer {
+        lba: 0,
+        blocks: 1,
+        packet_lens: vec![MSC_BLOCK_SIZE as usize + 1],
+    }])
+    .await
+    .expect("the run loop ends with the disk attached");
+
+    assert!(
+        image.iter().all(|b| *b == MSC_IMAGE_FILL),
+        "a data-out phase that overshot its declared length must have written nothing"
+    );
+}
+
+// ── Inventory item 5: the webdav channel's liveness ──────────────────
+
+/// A `WebdavChannel` with `dir` as its `--share-dir`, and the snapshot
+/// handle its client count is published through.
+///
+/// The share is not established here: `new` only records it, and
+/// `run_loop` turns it into a server on startup through the same
+/// `ShareDirectory` command the GUI sends. That is why item 5's
+/// property drives the read loop rather than the handler -- a channel
+/// whose dispatch is called directly has no server, so every mux frame
+/// takes the no-share path and the mux-client machinery is never
+/// reached. `test_support`'s constructor shares nothing at all, for the
+/// reason its comment gives, which is the gap this closes.
+#[cfg(feature = "webdav")]
+async fn webdav_channel_sharing(
+    dir: &std::path::Path,
+) -> (
+    super::WebdavChannel,
+    Arc<Mutex<crate::snapshots::WebdavSnapshot>>,
+    TestChannelPeers,
+) {
+    let (stream, events, peers) = loopback().await;
+    let (_webdav_tx, webdav_rx) = tokio::sync::mpsc::channel(8);
+    let snapshot = Arc::new(Mutex::new(crate::snapshots::WebdavSnapshot::default()));
+    let channel = super::WebdavChannel::new(
+        stream,
+        events,
+        webdav_rx,
+        Some(crate::ShareDirConfig {
+            path: dir.to_path_buf(),
+            read_only: true,
+        }),
+        None,
+        Arc::new(crate::ByteCounter::new()),
+        Arc::new(NullTraffic::new()),
+        Arc::clone(&snapshot),
+        crate::LogConfig::default(),
+    );
+    (channel, snapshot, peers)
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(HEAVY_PROPTEST_CASES))]
+
+    /// Inventory item 5: no sequence of mux frames leaves the webdav
+    /// channel unable to answer a `PING`.
+    ///
+    /// This is the shared-directory half of the liveness property the
+    /// universal gate above already asserts for every channel, not a
+    /// second copy of it: it reuses that property's `PING` body, its
+    /// expected `PONG` bytes and its framing helper, and differs only
+    /// in where the channel is driven and what it is holding while it
+    /// is. The universal one runs against a channel sharing nothing,
+    /// so every frame takes the no-share path; here a directory is
+    /// shared, a mux client really exists, and the frames reach the
+    /// demultiplexer, the per-client duplex and the response pump --
+    /// the machinery the inventory called the one a value-oriented
+    /// guard would miss entirely.
+    ///
+    /// Driven through the read loop because that is the only entry
+    /// point that establishes the share, and the loop is also what
+    /// pumps each client's responses, so a channel that wedged on a
+    /// client's response would never reach the `PING` at the end.
+    #[test]
+    #[cfg(feature = "webdav")]
+    fn no_sequence_of_mux_frames_stops_the_webdav_channel_answering_a_ping(
+        sequence in prop::collection::vec((0i64..3, arbitrary_payload()), 1..8),
+    ) {
+        let outcome = runtime().block_on(async {
+            let dir = tempfile::tempdir().expect("a directory to share");
+            std::fs::write(dir.path().join("shared.txt"), b"shared")
+                .expect("a file in the shared directory");
+            let (mut channel, snapshot, peers) = webdav_channel_sharing(dir.path()).await;
+            let TestChannelPeers {
+                mut peer,
+                events: _events,
+            } = peers;
+
+            let id = 0x5157_u32;
+            let mut messages: Vec<(u16, Vec<u8>)> = sequence
+                .iter()
+                .map(|(client_id, data)| {
+                    (
+                        shakenfist_spice_protocol::constants::spicevmc_server::DATA,
+                        crate::webdav::mux::encode_mux_frame(*client_id, data),
+                    )
+                })
+                .collect();
+            messages.push((main_server::PING, ping_body(id)));
+
+            let mut bytes = Vec::new();
+            for (msg_type, payload) in &messages {
+                bytes.extend_from_slice(&make_message(*msg_type, payload));
+            }
+            let driver = async {
+                peer.write_all(&bytes)
+                    .await
+                    .expect("the peer writes the framed bytes");
+                peer.shutdown()
+                    .await
+                    .expect("the peer closes its write half");
+                peer
+            };
+            let (ran, mut peer) =
+                tokio::join!(tokio::time::timeout(TEST_TIMEOUT, channel.run()), driver);
+            let Ok(ran) = ran else {
+                return Err("the read loop never ended after its peer closed".to_owned());
+            };
+            if ran.is_err() {
+                // A refusal ends the session, exactly as it does for
+                // the universal liveness property, so what the channel
+                // does after it is not a property of anything.
+                return Ok(None);
+            }
+            let written = peer_drain(&mut peer);
+            let clients = snapshot
+                .lock()
+                .expect("lock poisoned")
+                .http_requests_received;
+            Ok(Some((
+                written
+                    .windows(expected_pong(id).len())
+                    .any(|window| window == expected_pong(id)),
+                clients,
+            )))
+        });
+        let measured = match outcome {
+            Ok(measured) => measured,
+            Err(why) => return Err(TestCaseError::fail(format!("webdav: {why}"))),
+        };
+        if let Some((answered, clients)) = measured {
+            prop_assert!(answered, "webdav: {}", PONG_MISSING);
+            // Non-vacuity: a frame carrying data has to have produced a
+            // mux client, or this is the no-share path again under a
+            // different name.
+            if sequence.iter().any(|(_, data)| !data.is_empty()) {
+                prop_assert!(
+                    clients >= 1,
+                    "webdav: {} frames with data produced no mux client at all",
+                    sequence.len(),
+                );
+            }
+        }
+    }
+}
