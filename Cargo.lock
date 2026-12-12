@@ -7099,7 +7099,7 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "webpki-roots",
- "windows-sys 0.52.0",
+ "windows-sys 0.101.0",
  "x11-dl",
  "zip",
 ]
