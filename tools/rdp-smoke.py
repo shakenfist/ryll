@@ -172,11 +172,6 @@ TAKEOVER_RE = re.compile(r'\bINFO\s+RDP client took the session over\b')
 # every SPICE attempt: "rdp: SPICE attempt {}: connecting". A note only.
 ATTEMPT_RE = re.compile(r'\bINFO\s+rdp: SPICE attempt (?P<number>[0-9]+): connecting\b')
 
-# Printed by run_rdp (ryll/src/rdp.rs) beside the address: "password:
-# {password}", on stdout only, never through the tracing pipeline. The only
-# place ryll may print the password.
-LAUNCH_PASSWORD_RE = re.compile(r'^password: ')
-
 ANSI_RE = re.compile(r'\x1b\[[0-9;]*[A-Za-z]')
 
 
@@ -317,13 +312,14 @@ def redact(text, secret):
 def password_leaks(name, text):
     """How many times a process printed the password where it should not.
 
-    ryll prints it once, by design, on its launch line; nothing else
-    should print it anywhere.
+    Nowhere, for every process this lane runs. This check used to exempt
+    ryll's "password: {password}" launch line, which it printed whether
+    the password was generated or given; since #648 it prints only a
+    password it generated itself, and this lane always passes
+    --rdp-password. So any appearance of the password in ryll's output is
+    now a leak, and the exemption would be a hole.
     """
-    total = text.count(PASSWORD)
-    if name == 'ryll':
-        total -= sum(line.count(PASSWORD) for line in text.splitlines() if LAUNCH_PASSWORD_RE.match(line))
-    return total
+    return text.count(PASSWORD)
 
 
 def summary_line(name, status, elapsed, problems, notes):

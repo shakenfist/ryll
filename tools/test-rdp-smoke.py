@@ -150,10 +150,11 @@ class ColourTest(unittest.TestCase):
         self.assertEqual(smoke.fmt_colour(None), 'none')
 
 
-# Lines from a real run of ryll --rdp, timestamps and all.
+# Lines from a real run of ryll --rdp, timestamps and all. There is no
+# "password:" line: the lane runs ryll with --rdp-password, and ryll prints
+# only a password it generated itself (#648).
 RYLL_OUTPUT = """RDP: 127.0.0.1:42705
 user: ryll
-password: rdp-smoke-test-password
 security: tls
 certificate SHA-256: 00:11
 2026-10-26T09:31:56.289446Z  INFO rdp: SPICE attempt 1: connecting
@@ -185,8 +186,16 @@ class RyllOutputTest(unittest.TestCase):
 
 
 class PasswordTest(unittest.TestCase):
-    def test_ryll_may_print_it_on_its_launch_line(self):
+    def test_ryll_may_not_print_a_password_it_was_given(self):
+        # The lane passes --rdp-password, so a launch line carrying it
+        # would mean ryll printed a password the operator already had --
+        # into the journal of every service that runs it.
         self.assertEqual(smoke.password_leaks('ryll', RYLL_OUTPUT), 0)
+        self.assertNotIn('password: ', RYLL_OUTPUT)
+
+    def test_ryll_may_not_print_it_on_a_launch_line_either(self):
+        text = RYLL_OUTPUT + f'password: {smoke.PASSWORD}\n'
+        self.assertEqual(smoke.password_leaks('ryll', text), 1)
 
     def test_ryll_may_not_print_it_anywhere_else(self):
         text = RYLL_OUTPUT + f'2026-10-26T09:32:13Z DEBUG credentials password={smoke.PASSWORD}\n'
@@ -196,10 +205,10 @@ class PasswordTest(unittest.TestCase):
         self.assertEqual(smoke.password_leaks('freerdp-1', f'password: {smoke.PASSWORD}\n'), 1)
 
     def test_redaction(self):
-        text, count = smoke.redact(RYLL_OUTPUT, smoke.PASSWORD)
+        text, count = smoke.redact(RYLL_OUTPUT + f'leaked {smoke.PASSWORD}\n', smoke.PASSWORD)
         self.assertEqual(count, 1)
         self.assertNotIn(smoke.PASSWORD, text)
-        self.assertIn('password: <redacted>', text)
+        self.assertIn('leaked <redacted>', text)
 
 
 class SummaryTest(unittest.TestCase):

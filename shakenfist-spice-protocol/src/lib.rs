@@ -75,6 +75,8 @@ pub mod proxy;
 pub mod reader;
 pub mod text;
 
+use std::fmt;
+
 pub use client::{SpiceClient, CA_ALONE_WARNING};
 
 // Re-export the most commonly used items at the crate root
@@ -104,7 +106,7 @@ pub use constants::{
 ///     ..Default::default()
 /// };
 /// ```
-#[derive(Debug, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct ConnectionConfig {
     pub host: String,
     pub port: u16,
@@ -181,5 +183,164 @@ impl ConnectionConfig {
             Some(proxy) => format!("{}:{} (tunnelled, target redacted)", proxy.host, proxy.port),
             None => format!("{}:{}", self.host, self.tls_port.unwrap_or(self.port)),
         }
+    }
+}
+
+/// Redacting, so that `{:?}` on a config -- or on anything that
+/// contains one -- cannot put a credential in a log.
+///
+/// A derived `Debug` would print `password`, and with a tunnel it
+/// would print `host`, which for Proxmox is a signed ticket that
+/// grants the connection. Either is a credential, and
+/// [`display_target`](ConnectionConfig::display_target) exists
+/// precisely to keep the second out of logs and bug reports; a
+/// derive beside it would hand back what it withholds. Nothing
+/// formatted a config when this impl was written, which is the
+/// cheapest moment to make sure nothing can.
+///
+/// What a reader still gets: every field a connection's behaviour
+/// turns on, and for the two redacted ones, whether they are set.
+/// `password: None` and `password: Some("<redacted>")` are
+/// distinguishable, because "is a password configured at all" is
+/// usually the question being asked.
+///
+/// `ca_cert` is not a secret -- it is a public certificate -- but a
+/// PEM blob is several lines of noise in a log line, so it prints as
+/// its length. `host_subject` is a certificate subject, `proxy`
+/// holds no credentials ([`proxy::ProxyError::CredentialsUnsupported`]),
+/// and both print in full.
+impl fmt::Debug for ConnectionConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        /// `Some("<redacted>")` or `None`, never the value.
+        fn presence<T>(value: &Option<T>) -> Option<&'static str> {
+            value.as_ref().map(|_| "<redacted>")
+        }
+
+        f.debug_struct("ConnectionConfig")
+            // Opaque, and credential-bearing, whenever it is the
+            // target of a tunnel rather than a name we resolve.
+            .field(
+                "host",
+                match &self.proxy {
+                    Some(_) => &"<redacted: tunnel target>" as &dyn fmt::Debug,
+                    None => &self.host,
+                },
+            )
+            .field("port", &self.port)
+            .field("tls_port", &self.tls_port)
+            .field("password", &presence(&self.password))
+            .field(
+                "ca_cert",
+                &self
+                    .ca_cert
+                    .as_ref()
+                    .map(|pem| format!("<{} byte PEM>", pem.len())),
+            )
+            .field("host_subject", &self.host_subject)
+            .field("proxy", &self.proxy)
+            .finish()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proxy::HttpProxy;
+
+    /// A Proxmox `spiceproxy` pseudo-host: a signed ticket in the
+    /// `host` field, which is why a tunnelled `host` is a credential.
+    const PSEUDO_HOST: &str = "pvespiceproxy:6aaf3e30:100:pve1:61000::0ce0beef";
+
+    fn tunnelled() -> ConnectionConfig {
+        ConnectionConfig {
+            host: PSEUDO_HOST.into(),
+            port: 0,
+            tls_port: Some(61000),
+            password: Some("s3cret".into()),
+            ca_cert: Some("-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n".into()),
+            host_subject: Some("CN=hv1".into()),
+            proxy: Some(HttpProxy {
+                host: "pve1.example".into(),
+                port: 3128,
+            }),
+        }
+    }
+
+    #[test]
+    fn debug_redacts_the_password_but_keeps_its_presence() {
+        let config = ConnectionConfig {
+            host: "hv1.example".into(),
+            port: 5900,
+            password: Some("s3cret".into()),
+            ..Default::default()
+        };
+        let shown = format!("{config:?}");
+        assert!(!shown.contains("s3cret"), "password printed: {shown}");
+        assert!(
+            shown.contains(r#"password: Some("<redacted>")"#),
+            "does not show that a password is set: {shown}"
+        );
+
+        // A reader can still tell "no password" from "redacted".
+        let shown = format!(
+            "{:?}",
+            ConnectionConfig {
+                password: None,
+                ..config
+            }
+        );
+        assert!(
+            shown.contains("password: None"),
+            "an absent password should say so: {shown}"
+        );
+    }
+
+    #[test]
+    fn debug_redacts_a_tunnelled_host_because_it_is_a_ticket() {
+        let shown = format!("{:?}", tunnelled());
+
+        // `host` is a signed Proxmox ticket here, which is why
+        // `display_target` withholds it; `Debug` must not undo that.
+        assert!(
+            !shown.contains("pvespiceproxy"),
+            "tunnel target printed: {shown}"
+        );
+        assert!(!shown.contains("0ce0beef"), "ticket printed: {shown}");
+        assert!(!shown.contains("s3cret"), "password printed: {shown}");
+
+        // The proxy itself is not a secret, and is what an operator
+        // reading a log needs to see.
+        assert!(
+            shown.contains("pve1.example"),
+            "the proxy should still be shown: {shown}"
+        );
+        // The PEM is public, but prints as its length rather than
+        // several lines of base64.
+        assert!(
+            !shown.contains("BEGIN CERTIFICATE"),
+            "ca_cert PEM printed in full: {shown}"
+        );
+        assert!(shown.contains("byte PEM"), "ca_cert elided oddly: {shown}");
+    }
+
+    #[test]
+    fn debug_shows_an_untunnelled_host_in_full() {
+        // Without a proxy the host is a name we resolve ourselves, not
+        // a credential, and eliding it would make the impl useless for
+        // the debugging it exists to serve.
+        let config = ConnectionConfig {
+            host: "hv1.example".into(),
+            port: 5900,
+            tls_port: Some(5901),
+            host_subject: Some("C=US,O=Acme,CN=hv1".into()),
+            ..Default::default()
+        };
+        let shown = format!("{config:?}");
+        assert!(shown.contains("hv1.example"), "host elided: {shown}");
+        assert!(shown.contains("5901"), "tls_port elided: {shown}");
+        assert!(
+            shown.contains("C=US,O=Acme,CN=hv1"),
+            "host_subject elided: {shown}"
+        );
     }
 }

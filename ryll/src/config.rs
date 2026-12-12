@@ -10,7 +10,7 @@ use shakenfist_spice_protocol::constants::image_compression;
 use shakenfist_spice_protocol::link::H264Offer;
 use shakenfist_spice_protocol::proxy::{parse_proxy_uri, HttpProxy};
 use shakenfist_spice_protocol::ConnectionConfig;
-use shakenfist_spice_webrtc::{BindSelector, UdpBindPolicy};
+use shakenfist_spice_webrtc::{BindSelector, IceServer, UdpBindPolicy};
 use tracing::warn;
 
 // Device-shaped configuration (the value types passed into the
@@ -280,10 +280,38 @@ pub struct Args {
     #[arg(long = "web-ice-server", value_name = "URL")]
     pub web_ice_server: Vec<String>,
 
+    /// Username for the TURN servers given with --web-ice-server. A
+    /// turn: or turns: URL cannot be used without one, and needs a
+    /// credential as well.
+    #[arg(long = "web-turn-user", value_name = "USERNAME")]
+    pub web_turn_user: Option<String>,
+
+    /// Credential (password or token) for the TURN servers given with
+    /// --web-ice-server. Visible to other users of this host in the
+    /// process list, so prefer --web-turn-credential-file.
+    #[arg(
+        long = "web-turn-credential",
+        value_name = "CREDENTIAL",
+        requires = "web_turn_user"
+    )]
+    pub web_turn_credential: Option<String>,
+
+    /// Read the TURN credential from <PATH>, so it is not in this
+    /// host's process list. One trailing newline is stripped, as for
+    /// --password-file.
+    #[arg(
+        long = "web-turn-credential-file",
+        value_name = "PATH",
+        requires = "web_turn_user",
+        conflicts_with = "web_turn_credential"
+    )]
+    pub web_turn_credential_file: Option<PathBuf>,
+
     /// Serve the SPICE session to stock RDP clients. Listens on
     /// port 3389, or an ephemeral port if 3389 is in use, and prints
-    /// the address, the username, a per-launch random password and
-    /// the fingerprint of a per-launch self-signed certificate.
+    /// the address, the username, a per-launch random password (only
+    /// when it generated one) and the fingerprint of a per-launch
+    /// self-signed certificate.
     /// Clients authenticate with TLS unless --rdp-security says
     /// otherwise. A reachability fallback for users with no SPICE
     /// client: --usb-disk and --share-dir still reach the guest, but
@@ -310,11 +338,24 @@ pub struct Args {
     pub rdp_user: String,
 
     /// Password RDP clients log in with in --rdp mode. Defaults to
-    /// a random password generated and printed at each launch.
-    /// Visible to other users of this host in the process list, so
-    /// prefer the generated one on a shared machine.
+    /// a random password generated and printed at each launch; a
+    /// password given here is not printed. Visible to other users of
+    /// this host in the process list, so prefer the generated one on
+    /// a shared machine, or --rdp-password-file for a service.
     #[arg(long)]
     pub rdp_password: Option<String>,
+
+    /// Read the password RDP clients log in with from <PATH>, so it
+    /// is not in this host's process list. One trailing newline is
+    /// stripped, as for --password-file. Only valid with --rdp, and
+    /// not with --rdp-password.
+    #[arg(
+        long,
+        value_name = "PATH",
+        requires = "rdp",
+        conflicts_with = "rdp_password"
+    )]
+    pub rdp_password_file: Option<PathBuf>,
 
     /// How RDP clients authenticate in --rdp mode (default tls).
     #[arg(long, value_enum, default_value_t = RdpSecurityMode::Tls)]
@@ -510,8 +551,26 @@ fn reject_malformed_address(value: &str) -> Result<()> {
 /// from "WebRTC is broken". Reachability is not checked — a STUN
 /// server that is down now may be up when a viewer arrives, the same
 /// reasoning that keeps interface names out of `validate`.
-pub fn web_ice_servers(args: &Args) -> Result<Vec<String>> {
+pub fn web_ice_servers(args: &Args) -> Result<Vec<IceServer>> {
     const SCHEMES: [&str; 4] = ["stun:", "stuns:", "turn:", "turns:"];
+    let credential = match (&args.web_turn_credential, &args.web_turn_credential_file) {
+        // clap's `conflicts_with` refuses both at once, and `requires`
+        // refuses either without a username.
+        (Some(credential), _) => Some(credential.clone()),
+        (None, Some(path)) => Some(read_password_file("--web-turn-credential-file", path)?),
+        (None, None) => None,
+    };
+    let username = args.web_turn_user.clone();
+    if username.is_some() && credential.is_none() {
+        bail!(
+            "--web-turn-user needs a credential as well: give \
+             --web-turn-credential-file (preferred, since a credential on the command \
+             line is readable from this host's process list) or --web-turn-credential"
+        );
+    }
+
+    let mut servers = Vec::with_capacity(args.web_ice_server.len());
+    let mut turn_seen = false;
     for url in &args.web_ice_server {
         let Some(scheme) = SCHEMES.iter().find(|s| url.starts_with(*s)) else {
             bail!(
@@ -523,8 +582,70 @@ pub fn web_ice_servers(args: &Args) -> Result<Vec<String>> {
         if url[scheme.len()..].is_empty() {
             bail!("--web-ice-server: `{url}` names no host after `{scheme}`");
         }
+
+        let is_turn = *scheme == "turn:" || *scheme == "turns:";
+        turn_seen |= is_turn;
+        if is_turn && credential.is_none() {
+            // Refused here rather than at the first viewer: webrtc-rs
+            // rejects a TURN URL with no credentials
+            // (`ErrNoTurnCredentials`, the W3C rule at
+            // <https://www.w3.org/TR/webrtc/#set-the-configuration>
+            // step 11.3.2) while configuring the peer connection, which
+            // fails every `POST /offer` -- including the STUN servers
+            // that would otherwise have worked.
+            bail!(
+                "--web-ice-server: `{url}` is a TURN URL, which cannot be used without \
+                 credentials — give --web-turn-user and --web-turn-credential-file. \
+                 There is no anonymous TURN: a TURN URL with no credentials fails every \
+                 WebRTC offer, not just that server"
+            );
+        }
+
+        servers.push(if is_turn {
+            IceServer {
+                url: url.clone(),
+                username: username.clone().unwrap_or_default(),
+                credential: credential.clone().unwrap_or_default(),
+            }
+        } else {
+            // STUN takes no credentials, and webrtc-rs ignores any set
+            // on a stun: URL, so saying so here keeps the two in step.
+            IceServer::stun(url.clone())
+        });
     }
-    Ok(args.web_ice_server.clone())
+
+    if username.is_some() && !turn_seen {
+        bail!(
+            "--web-turn-user was given with no TURN server to use it on: add a \
+             `turn:` or `turns:` URL with --web-ice-server, or drop the credential flags"
+        );
+    }
+
+    Ok(servers)
+}
+
+/// The password `--rdp` clients log in with, when the operator chose
+/// one: from `--rdp-password`, or read from `--rdp-password-file`.
+///
+/// `None` means neither flag was given, and the caller generates one
+/// per launch. The distinction is the caller's to act on and is
+/// deliberately not collapsed here: a generated password has to be
+/// printed, because nobody else knows it, and a chosen one must not
+/// be, because printing it puts it in the journal of every service
+/// that runs ryll with `StandardOutput=journal`.
+///
+/// Resolved at startup, like the other flags validated in this
+/// module, so an unreadable or empty password file fails the launch
+/// rather than the first login attempt. Generation stays with the
+/// caller because `generate_password` lives behind the `rdp` feature.
+#[cfg(feature = "rdp")]
+pub fn rdp_password(args: &Args) -> Result<Option<String>> {
+    match (&args.rdp_password, &args.rdp_password_file) {
+        // clap's `conflicts_with` refuses both at once.
+        (Some(password), _) => Ok(Some(password.clone())),
+        (None, Some(path)) => Ok(Some(read_password_file("--rdp-password-file", path)?)),
+        (None, None) => Ok(None),
+    }
 }
 
 /// SPICE connection configuration
@@ -614,7 +735,7 @@ impl Config {
         } else if let Some(direct) = &args.direct {
             let mut config = Self::from_direct(direct)?;
             if let Some(path) = &args.password_file {
-                config.password = Some(read_password_file(path)?);
+                config.password = Some(read_password_file("--password-file", path)?);
             }
             Ok(config)
         } else {
@@ -909,22 +1030,27 @@ fn validate_disk_path(path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Read a SPICE password from `path` for `--password-file`.
+/// Read a password from `path` for `flag`, which is
+/// `--password-file` or `--rdp-password-file`.
 ///
 /// One trailing line ending (`\n` or `\r\n`) is stripped, so a
 /// ticket file written with `echo` or by a SPICE server works as-is;
 /// any other whitespace is part of the password. An empty password is
 /// refused, because it almost always means the wrong file. Errors name
-/// the path but never echo the file's contents.
-fn read_password_file(path: &Path) -> Result<String> {
-    let content = fs::read_to_string(path)
-        .map_err(|e| anyhow!("--password-file {}: {}", path.display(), e))?;
+/// the flag and the path but never echo the file's contents.
+///
+/// `flag` is passed in rather than hardcoded because both password
+/// flags read a file the same way, and an error that names the wrong
+/// flag sends the reader to the wrong line of their unit file.
+fn read_password_file(flag: &str, path: &Path) -> Result<String> {
+    let content =
+        fs::read_to_string(path).map_err(|e| anyhow!("{flag} {}: {}", path.display(), e))?;
     let password = content
         .strip_suffix('\n')
         .map(|s| s.strip_suffix('\r').unwrap_or(s))
         .unwrap_or(&content);
     if password.is_empty() {
-        bail!("--password-file {}: the file is empty", path.display());
+        bail!("{flag} {}: the file is empty", path.display());
     }
     Ok(password.to_string())
 }
@@ -1420,6 +1546,7 @@ delete-this-file=1\n";
         assert_eq!(args.rdp_port, None);
         assert_eq!(args.rdp_user, "ryll");
         assert_eq!(args.rdp_password, None);
+        assert_eq!(args.rdp_password_file, None);
         assert_eq!(args.rdp_security, RdpSecurityMode::Tls);
         assert_eq!(args.rdp_tls_cert, None);
         assert_eq!(args.rdp_tls_key, None);
@@ -1450,6 +1577,119 @@ delete-this-file=1\n";
         assert_eq!(args.rdp_security, RdpSecurityMode::Nla);
         assert_eq!(args.rdp_tls_cert, Some(PathBuf::from("cert.pem")));
         assert_eq!(args.rdp_tls_key, Some(PathBuf::from("key.pem")));
+    }
+
+    // `rdp_password` is compiled only with the `rdp` feature, so its
+    // tests are too; the flag-parsing tests above need no feature,
+    // because `Args` carries the RDP flags either way.
+    #[cfg(feature = "rdp")]
+    mod rdp_password_file {
+        use super::*;
+
+        // ── --rdp-password-file ─────────────────────────────────
+
+        /// Resolve `--rdp-password-file` over a file holding `content`.
+        ///
+        /// The `TempDir` comes back with the result because dropping it
+        /// removes the file, and on a failing assertion the path is worth
+        /// still existing.
+        fn resolve_rdp_password_file(content: &str) -> (tempfile::TempDir, Result<Option<String>>) {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("rdp-password");
+            fs::write(&path, content).unwrap();
+            let args = rdp_args(&["--rdp-password-file", path.to_str().unwrap()]);
+            let resolved = rdp_password(&args);
+            (tmp, resolved)
+        }
+
+        #[test]
+        fn no_rdp_password_flag_leaves_the_caller_to_generate_one() {
+            // `None` is what tells run_rdp to generate one, and so also
+            // what tells it the password is safe to print.
+            assert_eq!(rdp_password(&rdp_args(&[])).expect("resolve"), None);
+        }
+
+        #[test]
+        fn rdp_password_is_taken_from_the_flag() {
+            let args = rdp_args(&["--rdp-password", "s3cret"]);
+            assert_eq!(
+                rdp_password(&args).expect("resolve").as_deref(),
+                Some("s3cret")
+            );
+        }
+
+        #[test]
+        fn rdp_password_file_strips_one_trailing_newline() {
+            let (_tmp, resolved) = resolve_rdp_password_file("s3cret\n");
+            assert_eq!(resolved.expect("resolve").as_deref(), Some("s3cret"));
+        }
+
+        #[test]
+        fn rdp_password_file_strips_crlf() {
+            let (_tmp, resolved) = resolve_rdp_password_file("s3cret\r\n");
+            assert_eq!(resolved.expect("resolve").as_deref(), Some("s3cret"));
+        }
+
+        #[test]
+        fn rdp_password_file_without_newline_is_used_verbatim() {
+            let (_tmp, resolved) = resolve_rdp_password_file(" s3cret ");
+            assert_eq!(resolved.expect("resolve").as_deref(), Some(" s3cret "));
+        }
+
+        #[test]
+        fn rdp_password_file_that_is_empty_is_refused() {
+            let (_tmp, resolved) = resolve_rdp_password_file("\n");
+            let msg = resolved
+                .expect_err("an empty password file must fail")
+                .to_string();
+            assert!(msg.contains("the file is empty"), "{msg}");
+            // Naming the flag the operator used, not its SPICE sibling:
+            // the two read a file the same way, and an error naming the
+            // wrong one sends them to the wrong line of their unit file.
+            assert!(msg.contains("--rdp-password-file"), "{msg}");
+        }
+
+        #[test]
+        fn rdp_password_file_that_is_missing_names_the_path_and_the_flag() {
+            let args = rdp_args(&["--rdp-password-file", "/nonexistent/rdp-password"]);
+            let msg = rdp_password(&args)
+                .expect_err("a missing password file must fail")
+                .to_string();
+            assert!(msg.contains("/nonexistent/rdp-password"), "{msg}");
+            assert!(msg.contains("--rdp-password-file"), "{msg}");
+        }
+
+        #[test]
+        fn the_two_rdp_password_flags_conflict() {
+            let err = Args::try_parse_from([
+                "ryll",
+                "--rdp",
+                "--file",
+                "x.vv",
+                "--rdp-password",
+                "s3cret",
+                "--rdp-password-file",
+                "/etc/ryll/rdp-password",
+            ])
+            .expect_err("the two RDP password flags should conflict");
+            assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        }
+
+        #[test]
+        fn rdp_password_file_needs_rdp_mode() {
+            // The same rule as --password-file, which requires --direct: a
+            // password file for a mode that is not running is a mistake
+            // worth failing on rather than ignoring.
+            let err = Args::try_parse_from([
+                "ryll",
+                "--file",
+                "x.vv",
+                "--rdp-password-file",
+                "/etc/ryll/rdp-password",
+            ])
+            .expect_err("--rdp-password-file should require --rdp");
+            assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        }
     }
 
     #[test]
@@ -1663,7 +1903,7 @@ delete-this-file=1\n";
                 "stun:stun.example.com:3478"
             ]))
             .expect("a well-formed stun URL"),
-            vec!["stun:stun.example.com:3478".to_string()]
+            vec![IceServer::stun("stun:stun.example.com:3478")]
         );
     }
 
@@ -1690,14 +1930,183 @@ delete-this-file=1\n";
 
     #[test]
     fn ice_servers_accept_every_documented_scheme() {
-        for url in [
-            "stun:stun.example.com:3478",
-            "stuns:stun.example.com:5349",
-            "turn:turn.example.com:3478",
-            "turns:turn.example.com:5349",
-        ] {
+        for url in ["stun:stun.example.com:3478", "stuns:stun.example.com:5349"] {
             web_ice_servers(&web_args(&["--web-ice-server", url]))
                 .unwrap_or_else(|e| panic!("{url} should be accepted: {e}"));
         }
+        // The TURN schemes need credentials with them; see
+        // `turn_url_without_credentials_is_refused`.
+        for url in ["turn:turn.example.com:3478", "turns:turn.example.com:5349"] {
+            web_ice_servers(&web_args(&[
+                "--web-ice-server",
+                url,
+                "--web-turn-user",
+                "ryll",
+                "--web-turn-credential",
+                "s3cret",
+            ]))
+            .unwrap_or_else(|e| panic!("{url} should be accepted with credentials: {e}"));
+        }
+    }
+
+    // ── TURN credentials ────────────────────────────────────
+
+    #[test]
+    fn turn_credentials_are_attached_to_turn_urls_only() {
+        let servers = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "stun:stun.example.com:3478",
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential",
+            "s3cret",
+        ]))
+        .expect("a stun and a turn server");
+        assert_eq!(
+            servers,
+            vec![
+                // STUN takes no credentials, and webrtc-rs ignores any
+                // set on a stun: URL.
+                IceServer::stun("stun:stun.example.com:3478"),
+                IceServer {
+                    url: "turn:turn.example.com:3478".into(),
+                    username: "ryll".into(),
+                    credential: "s3cret".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn turn_credentials_can_come_from_a_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("turn-credential");
+        fs::write(&path, "s3cret\n").unwrap();
+        let servers = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential-file",
+            path.to_str().unwrap(),
+        ]))
+        .expect("a turn server with a credential file");
+        assert_eq!(servers.len(), 1);
+        assert_eq!(servers[0].credential, "s3cret");
+        assert_eq!(servers[0].username, "ryll");
+    }
+
+    #[test]
+    fn turn_credential_file_that_is_missing_names_the_flag() {
+        let err = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential-file",
+            "/nonexistent/turn-credential",
+        ]))
+        .expect_err("a missing credential file must fail the launch");
+        let msg = err.to_string();
+        assert!(msg.contains("--web-turn-credential-file"), "{msg}");
+        assert!(msg.contains("/nonexistent/turn-credential"), "{msg}");
+    }
+
+    #[test]
+    fn turn_url_without_credentials_is_refused() {
+        // Not a quiet degradation to STUN: webrtc-rs returns
+        // ErrNoTurnCredentials while configuring the peer connection,
+        // so an uncredentialed TURN URL fails every POST /offer,
+        // including the STUN servers beside it.
+        let err = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "stun:stun.example.com:3478",
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+        ]))
+        .expect_err("a TURN URL with no credentials must be refused");
+        let msg = err.to_string();
+        assert!(msg.contains("turn:turn.example.com:3478"), "{msg}");
+        assert!(msg.contains("--web-turn-user"), "{msg}");
+        assert!(msg.contains("--web-turn-credential-file"), "{msg}");
+    }
+
+    #[test]
+    fn turn_credentials_with_no_turn_url_are_refused() {
+        // They would do nothing, which looks the same as TURN not
+        // working.
+        let err = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "stun:stun.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential",
+            "s3cret",
+        ]))
+        .expect_err("credentials with no TURN server must be refused");
+        assert!(err.to_string().contains("no TURN server"), "{err}");
+    }
+
+    #[test]
+    fn turn_user_without_a_credential_is_refused() {
+        let err = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+        ]))
+        .expect_err("a username with no credential must be refused");
+        let msg = err.to_string();
+        assert!(msg.contains("needs a credential"), "{msg}");
+        // Pointing at the flag that does not expose it in `ps`.
+        assert!(msg.contains("--web-turn-credential-file"), "{msg}");
+    }
+
+    #[test]
+    fn a_turn_credential_needs_a_username() {
+        for flag in ["--web-turn-credential", "--web-turn-credential-file"] {
+            let err = Args::try_parse_from(["ryll", "--web", "--file", "x.vv", flag, "value"])
+                .expect_err("a credential with no username should be refused");
+            assert_eq!(err.kind(), clap::error::ErrorKind::MissingRequiredArgument);
+        }
+    }
+
+    #[test]
+    fn the_two_turn_credential_flags_conflict() {
+        let err = Args::try_parse_from([
+            "ryll",
+            "--web",
+            "--file",
+            "x.vv",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential",
+            "s3cret",
+            "--web-turn-credential-file",
+            "/etc/ryll/turn",
+        ])
+        .expect_err("the two TURN credential flags should conflict");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+    }
+
+    #[test]
+    fn a_turn_credential_is_redacted_in_debug_output() {
+        let servers = web_ice_servers(&web_args(&[
+            "--web-ice-server",
+            "turn:turn.example.com:3478",
+            "--web-turn-user",
+            "ryll",
+            "--web-turn-credential",
+            "s3cret",
+        ]))
+        .expect("a turn server");
+        let shown = format!("{servers:?}");
+        assert!(!shown.contains("s3cret"), "credential printed: {shown}");
+        assert!(shown.contains("<redacted>"), "{shown}");
+        // The username is not a secret, and is what identifies the
+        // account in a TURN server's own logs.
+        assert!(shown.contains("ryll"), "{shown}");
     }
 }

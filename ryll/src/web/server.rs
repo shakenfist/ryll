@@ -18,7 +18,7 @@ use axum_server::tls_rustls::RustlsConfig;
 use axum_server::Handle;
 use rand::RngCore;
 use shakenfist_spice_renderer::{InputEvent, SurfaceMirror};
-use shakenfist_spice_webrtc::{UdpBindPolicy, WebrtcBridge};
+use shakenfist_spice_webrtc::{IceServer, UdpBindPolicy, WebrtcBridge};
 use subtle::ConstantTimeEq;
 use tokio::sync::{mpsc, watch, Mutex, Notify};
 use tracing::info;
@@ -136,9 +136,12 @@ pub struct WebState {
     /// bridge `POST /offer` builds; the bridge re-resolves it each
     /// time, so an interface that appears mid-session is picked up.
     pub udp_bind: UdpBindPolicy,
-    /// STUN/TURN URLs from `--web-ice-server`. Empty unless the
+    /// STUN/TURN servers from `--web-ice-server`, with any TURN
+    /// credentials from `--web-turn-user` and
+    /// `--web-turn-credential[-file]` already attached and validated
+    /// by [`crate::config::web_ice_servers`]. Empty unless the
     /// operator supplied some, which is the LAN-only default.
-    pub ice_servers: Vec<String>,
+    pub ice_servers: Vec<IceServer>,
     /// Timestamp of the last accepted `POST /offer`. Used to
     /// enforce a 1-second cooldown between offers so an
     /// authenticated client cannot thrash the openh264 encoder
@@ -202,7 +205,7 @@ impl WebState {
         surface_mirror: Arc<Mutex<SurfaceMirror>>,
         active_opus_tx: super::audio::ActiveSenderSlot,
         udp_bind: UdpBindPolicy,
-        ice_servers: Vec<String>,
+        ice_servers: Vec<IceServer>,
     ) -> Self {
         Self::build(
             Some(input_tx),
@@ -223,7 +226,7 @@ impl WebState {
         surface_mirror: Arc<Mutex<SurfaceMirror>>,
         active_opus_tx: super::audio::ActiveSenderSlot,
         udp_bind: UdpBindPolicy,
-        ice_servers: Vec<String>,
+        ice_servers: Vec<IceServer>,
     ) -> Self {
         let mut bytes = [0u8; 32];
         rand::thread_rng().fill_bytes(&mut bytes);
