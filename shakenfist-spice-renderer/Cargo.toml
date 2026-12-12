@@ -63,6 +63,18 @@ mozjpeg = ["shakenfist-spice-compression/mozjpeg"]
 # `cargo build --features digest-decode`.
 digest-decode = ["dep:shakenfist-visual-digest"]
 
+# `harness` exports the test-only scaffolding that drives a channel's
+# message handling without a SPICE server: `channels::test_support`
+# becomes a `pub mod`, and each channel gains a `HarnessDispatch` impl
+# and a constructor that wires it to a loopback socket. It exists for
+# the handler-level regression guard and the fuzz target that drives
+# the same entry point from a separate crate; it pulls in no extra
+# dependency. Off in every shipped build (it is not in `default`, and
+# ryll does not name it), and not a public API promise: this crate is
+# published, so treat anything the feature exposes as free to change
+# in a patch release.
+harness = []
+
 [dependencies]
 # Async runtime
 tokio = { version = "1", features = ["full"] }

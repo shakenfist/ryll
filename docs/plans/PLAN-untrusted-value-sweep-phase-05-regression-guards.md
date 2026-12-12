@@ -346,7 +346,7 @@ what moves out of `#[cfg(test)]` is `test_support` itself, under the
 | Step | Effort | Model | Isolation | Brief for sub-agent |
 |------|--------|-------|-----------|---------------------|
 | 5a | high | opus | worktree | Give all seven channels a dispatch method with the identical signature `async fn handle_message(&mut self, msg_type: u16, payload: &[u8]) -> Result<()>`. Two pieces of very different risk. **`inputs` is a rename only:** `handle_server_message` (`inputs.rs:549`) already has that signature and is already extracted, so rename it and its call site. **`playback` is the real extraction:** its match is inline in `process_messages` (`playback.rs:1015-1338`), and it is the only channel where that is true — `main_channel.rs:970`, `display.rs:1403`, `cursor.rs:283`, `usbredir.rs:274` and `webdav.rs:489` already match. **Pure refactor: no behaviour change, no test edited.** Move the arms verbatim and leave playback's per-message preamble in `process_messages`, where it must keep running for a refused message too: `opcodes.record_recv`, the verbose log, `message_count` and the ack-window `ACK`, and `traffic.record_received`. The match holds exactly one `continue`, at `playback.rs:1149` — phase 1's `playback:start:unplayable` refusal — which becomes `return Ok(())`; both that `continue` and the refusal are mutation-tested by phase 1's step 1d, so a mistake here regresses a tested behaviour. `make test` passing with no test edited is the whole check. Commit subject: "Give every channel a handle_message." |
-| 5b | medium | opus | none | Add a `harness` feature to `shakenfist-spice-renderer/Cargo.toml` (not in `default`, documented in the same style as the existing feature comments at lines 15-65) that (a) changes `channels/mod.rs:8-9` from `#[cfg(test)] pub(crate) mod test_support` to `#[cfg(any(test, feature = "harness"))] pub mod test_support`, (b) makes `loopback()`, `NullTraffic` and `TestChannelPeers` `pub` under the same cfg, and (c) marks each channel's `handle_message` `pub` under `#[cfg(any(test, feature = "harness"))]` and private otherwise. Also move each channel's `#[cfg(test)]` constructor helper (`test_display_channel` at `display.rs:4518`, `test_cursor_channel` at `cursor.rs:1415`, `channel_with` at `playback.rs:1767`, `test_main_channel*` at `main_channel.rs:2728`, `channel_with_virtual_disk` at `usbredir.rs:1288`, `channel_sharing`/`channel_with_share` at `webdav.rs:1202`) under the same cfg and make them `pub`. **Constraint:** `cargo build` with default features, with `--no-default-features`, and with `--no-default-features --features harness,usbredir,webdav` must all succeed, and no `harness` symbol may be reachable without the feature. Add the feature to the `package-check` surface if that target enumerates features. Commit subject: "Add a harness feature exporting channel dispatch." |
+| 5b | high | opus | none | Add a `harness` feature to `shakenfist-spice-renderer/Cargo.toml`, not in `default`, documented in the voice of the existing feature comments, and make `channels/mod.rs`'s `test_support` `#[cfg(any(test, feature = "harness"))] pub mod` with `loopback()`, `NullTraffic` and `TestChannelPeers` `pub`. **Do not export the per-channel `#[cfg(test)]` constructors and do not change any `handle_message`'s visibility** -- see the execution note below for why both were wrong. Instead add a `HarnessDispatch` trait to `test_support.rs` with one method, implemented for all seven channels beside their own dispatch, so a private method is reached from another crate without becoming crate surface and the guard is written once; plus one `harness_*_channel()` constructor per channel in `test_support.rs`, the usbredir and webdav ones gated on their own features so `--features harness` alone still builds. Register `harness` in `tools/check-slim-renderer.sh`'s `FEATURES`, which lints each feature in isolation under `-D warnings` and is the only lane that compiles this one at all. **Constraints:** default, `--no-default-features`, `--features harness` alone and `--features harness,usbredir,webdav` all build and lint clean; no new third-party dependency; no `mod tests` block edited. Commit subject: "Add a harness feature for channel dispatch." |
 | 5c | high | opus | none | Add `proptest` as a `[dev-dependencies]` of the renderer and write the universal property gate in a new `shakenfist-spice-renderer/src/channels/properties.rs`, `#[cfg(test)]`, using `test_support::drive_arbitrary` (which this step adds to `test_support.rs`: a helper taking a channel-constructing async closure plus a message-type range, feeding it arbitrary `(msg_type, payload)` pairs through `handle_message`). Assert, for each of the seven channels: (i) no panic and no `Err` other than the channel's own declared protocol errors; (ii) the channel still handles a known-good message after any sequence of arbitrary ones; (iii) allocation is a bounded multiple of input length, measured with a counting `GlobalAlloc` wrapper — write that allocator in the same file, and state the multiple as a named constant with the reasoning for its value in a comment. Also add one coarser property that writes *framed* bytes to the loopback peer and drives `process_messages`, so `ReceiveBuffer` framing is covered too (decision 1's rejected alternative, kept as a second entry point). Cap proptest cases so the suite stays inside its current runtime; say in a comment what the budget is. Commit subject: "Add a handler-level property gate over every channel." |
 | 5d | high | opus | none | Assert phase 2's properties 1 to 5 in their generic form in `properties.rs`, reading the exact wording from `docs/plans/PLAN-untrusted-value-sweep-phase-02-inventory.md:1527-1582` and the per-fix unit tests phases 3 and 4 left as the model for each. Property 1 (GLZ: one image's decode holds its task no longer than a single cross-reference timeout) needs tokio paused time, as phase 3's own test does. Property 2 is a rate: one `STREAM_REPORT` per *N* inbound frames. Property 3 bounds sockets, tasks and cache budget per message. Property 4 is the mass-storage write bound against the SCSI declared length. Property 5 is the webdav `PING` liveness property — phase 3's step 3e test is the model and phase 2 called this "the one a value-oriented guard would miss entirely", so it is the most important of the five. Each property names the phase 2 item number in a comment. Where a property cannot be expressed generically, say so in the plan's *Execution notes* rather than weakening it into something that passes. Commit subject: "Assert the inventory's five held properties generically." |
 | 5e | high | opus | none | Add `fuzz_handler_dispatch` to `shakenfist-spice-protocol/fuzz/`: a dependency on `shakenfist-spice-renderer` with `default-features = false, features = ["harness", "usbredir", "webdav"]` (pulls no C build — see this plan's survey section), and a target that picks a channel from the first input byte, constructs it via the `harness` constructors, and feeds the rest as `(msg_type, payload)` through `handle_message` on a current-thread tokio runtime. Comment the per-iteration cost honestly: a loopback socket pair and a runtime per iteration, so this is a build-and-doesn't-panic gate like its siblings. Add explicit `-rss_limit_mb` and `-malloc_limit_mb` to the shared `fuzz-smoke-%` rule in the `Makefile` (around line 625) with a comment saying why `-malloc_limit_mb` is the one that matters: a zeroed 8 GiB `vec!` may never raise RSS, and it is the shape of phase 1's finding. `tools/fuzz-targets.sh` discovers targets from the manifest, so the nightly workflow needs no edit — confirm that by running it. Check the fuzz devcontainer still builds. Commit subject: "Fuzz channel dispatch under an allocation ceiling." |
@@ -436,3 +436,42 @@ already share that signature. So 5a is one real extraction and one
 rename rather than two extractions, and the hot-path risk the gate
 exists for applies to `playback` alone. Decision 1, the step 5a row and
 the survey's second finding have all been corrected to say so.
+
+**2026-12-13 (AEDT), step 5b took a different route to the same
+property, and the plan's 5b row is corrected above.** The row asked for
+two things the tree does not support.
+
+It asked that each channel's `#[cfg(test)]` constructor be hoisted out
+of `cfg(test)` and made `pub`. Those helpers live inside `mod tests`
+blocks -- `main_channel`'s and `inputs`' inside a nested module -- with
+inconsistent names and shapes, and `inputs.rs` has two different
+functions both named `test_inputs_channel`. Hoisting the set would have
+restructured seven test modules and renamed to break a collision, for
+scaffolding the guard can own outright. So `test_support.rs` gained
+seven `harness_*_channel()` constructors of its own and every `mod
+tests` helper was left untouched.
+
+It also asked that each channel's `handle_message` be `pub` under the
+feature. That is unnecessary: a trait implemented in the same module
+can call a private method, so `HarnessDispatch` gives the guard and the
+fuzz target one `pub` entry point while `handle_message` stays private
+on all seven channels exactly as step 5a left it. That is a better
+answer to decision 8 than the row's, because the guard is now written
+once against a trait rather than seven times against seven
+constructors.
+
+Two further notes. The trait returns `impl Future<Output = Result<()>>
++ Send` rather than using `async fn`: `-D warnings` implies
+`-D async-fn-in-trait`, which refuses an `async fn` in a public trait
+because auto-trait bounds cannot be specified. The implementations are
+ordinary `async fn`, which that bound accepts. And the harness builds
+the playback channel with a discarding sink rather than
+`PlaybackOutput::Local`, so that constructing one never opens the
+host's audio device in a build that has the `audio` feature on --
+which matters once the guard starts feeding it arbitrary START
+messages.
+
+`tools/source-size-baseline` rises for six channel files, 10 or 11
+lines each, which is the trait impl. The ratchet never lowers a
+baseline by itself, so these are hand edits; each was checked against
+the file's real line count.

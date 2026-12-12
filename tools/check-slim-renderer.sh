@@ -29,8 +29,12 @@ set -euo pipefail
 
 PKG=shakenfist-spice-renderer
 
-# Features of the renderer, each checked in isolation.
-FEATURES=(audio usbredir webdav encoder h264-decode mozjpeg digest-decode)
+# Features of the renderer, each checked in isolation. `harness` is
+# among them because it is off in every shipped build, so this is the
+# only lane that compiles it at all: without it here, a harness item
+# that reached for an optional dependency would go unnoticed until the
+# fuzz workspace tried to build.
+FEATURES=(audio usbredir webdav encoder h264-decode mozjpeg digest-decode harness)
 
 # Packages that must not appear in the slim build's dependency tree.
 # aws-lc-sys and aws-lc-rs are a C build (and a cmake requirement) a

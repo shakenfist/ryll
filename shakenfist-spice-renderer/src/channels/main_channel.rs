@@ -2400,6 +2400,17 @@ impl MainChannel {
     }
 }
 
+#[cfg(any(test, feature = "harness"))]
+impl crate::channels::test_support::HarnessDispatch for MainChannel {
+    async fn harness_handle_message(
+        &mut self,
+        msg_type: u16,
+        payload: &[u8],
+    ) -> anyhow::Result<()> {
+        self.handle_message(msg_type, payload).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Instant;

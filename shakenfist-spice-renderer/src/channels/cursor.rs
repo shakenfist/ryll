@@ -902,6 +902,17 @@ fn mono_edge_highlight(width: usize, height: usize, data: &[u8], dst: &mut [[u8;
     }
 }
 
+#[cfg(any(test, feature = "harness"))]
+impl crate::channels::test_support::HarnessDispatch for CursorChannel {
+    async fn harness_handle_message(
+        &mut self,
+        msg_type: u16,
+        payload: &[u8],
+    ) -> anyhow::Result<()> {
+        self.handle_message(msg_type, payload).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
