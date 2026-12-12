@@ -161,10 +161,6 @@
       "sha": "dc06c44e9d9a0e7fe4888d35adb50908ab37fc7d",
       "date": "2026-10-16"
     },
-    "docs/rdp-frontend.md": {
-      "sha": "55decaa086a9c2127fa86e73198d00b71fe02862",
-      "date": "2026-11-20"
-    },
     "docs/releasing.md": {
       "sha": "2e1341f86bd7a1e2a3e3b4c309a81fd885d2bf29",
       "date": "2026-12-11"
@@ -284,10 +280,6 @@
     "ryll/src/clipboard_arboard.rs": {
       "sha": "058ef513df12824921acda54af01c9b1893f4197",
       "date": "2026-10-17"
-    },
-    "ryll/src/config.rs": {
-      "sha": "02ab9fde0444561003cf645f7918666177dce78c",
-      "date": "2026-11-22"
     },
     "ryll/src/display_gui.rs": {
       "sha": "2f9b12b80f25168000538e48b7b1f826149f404e",
@@ -925,10 +917,6 @@
       "sha": "697ea111dcfe2c42cdb828a39bacf4c9bf79e32f",
       "date": "2026-11-08"
     },
-    "tools/rdp-smoke.py": {
-      "sha": "2aa4b3ead541b7b65a5aa90822b7c7dc542a4b4a",
-      "date": "2026-11-08"
-    },
     "tools/rdp-smoke/Dockerfile": {
       "sha": "36f4995de7230080307abfd7e60142cb056393a4",
       "date": "2026-11-08"
@@ -988,10 +976,6 @@
     "tools/test-publish-crates.sh": {
       "sha": "dda29bb76b53042fa0e0bd8a6a5491e728548653",
       "date": "2026-12-11"
-    },
-    "tools/test-rdp-smoke.py": {
-      "sha": "6e1373befc811e7f3c4e965bcbe58d2f56ffa5ff",
-      "date": "2026-11-08"
     },
     "tools/test-usb-disk.sh": {
       "sha": "6291194d54fb64259540757263974c4afc7c89e0",
