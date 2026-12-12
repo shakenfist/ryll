@@ -422,11 +422,14 @@ endif
 
 # Run tests. ryll's default-off `rdp` feature is turned on so the
 # --rdp mode is compiled and its tests run; release builds leave it
-# off.
+# off. The renderer's default-off `harness` feature is turned on
+# because the handler-allocation test needs it: cargo silently skips a
+# target whose `required-features` are not enabled, so without this the
+# gate would be absent from every run and nothing would say so.
 test: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		$(RYLL_IMAGE) \
-		cargo test --frozen --workspace --features shakenfist-spice-compression/encode,ryll/rdp
+		cargo test --frozen --workspace --features shakenfist-spice-compression/encode,ryll/rdp,shakenfist-spice-renderer/harness
 
 # Run each published library crate's tests in its own cargo
 # resolution. `test` above is one invocation over the workspace, and

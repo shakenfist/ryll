@@ -347,7 +347,7 @@ what moves out of `#[cfg(test)]` is `test_support` itself, under the
 |------|--------|-------|-----------|---------------------|
 | 5a | high | opus | worktree | Give all seven channels a dispatch method with the identical signature `async fn handle_message(&mut self, msg_type: u16, payload: &[u8]) -> Result<()>`. Two pieces of very different risk. **`inputs` is a rename only:** `handle_server_message` (`inputs.rs:549`) already has that signature and is already extracted, so rename it and its call site. **`playback` is the real extraction:** its match is inline in `process_messages` (`playback.rs:1015-1338`), and it is the only channel where that is true — `main_channel.rs:970`, `display.rs:1403`, `cursor.rs:283`, `usbredir.rs:274` and `webdav.rs:489` already match. **Pure refactor: no behaviour change, no test edited.** Move the arms verbatim and leave playback's per-message preamble in `process_messages`, where it must keep running for a refused message too: `opcodes.record_recv`, the verbose log, `message_count` and the ack-window `ACK`, and `traffic.record_received`. The match holds exactly one `continue`, at `playback.rs:1149` — phase 1's `playback:start:unplayable` refusal — which becomes `return Ok(())`; both that `continue` and the refusal are mutation-tested by phase 1's step 1d, so a mistake here regresses a tested behaviour. `make test` passing with no test edited is the whole check. Commit subject: "Give every channel a handle_message." |
 | 5b | high | opus | none | Add a `harness` feature to `shakenfist-spice-renderer/Cargo.toml`, not in `default`, documented in the voice of the existing feature comments, and make `channels/mod.rs`'s `test_support` `#[cfg(any(test, feature = "harness"))] pub mod` with `loopback()`, `NullTraffic` and `TestChannelPeers` `pub`. **Do not export the per-channel `#[cfg(test)]` constructors and do not change any `handle_message`'s visibility** -- see the execution note below for why both were wrong. Instead add a `HarnessDispatch` trait to `test_support.rs` with one method, implemented for all seven channels beside their own dispatch, so a private method is reached from another crate without becoming crate surface and the guard is written once; plus one `harness_*_channel()` constructor per channel in `test_support.rs`, the usbredir and webdav ones gated on their own features so `--features harness` alone still builds. Register `harness` in `tools/check-slim-renderer.sh`'s `FEATURES`, which lints each feature in isolation under `-D warnings` and is the only lane that compiles this one at all. **Constraints:** default, `--no-default-features`, `--features harness` alone and `--features harness,usbredir,webdav` all build and lint clean; no new third-party dependency; no `mod tests` block edited. Commit subject: "Add a harness feature for channel dispatch." |
-| 5c | high | opus | none | Add `proptest` as a `[dev-dependencies]` of the renderer and write the universal property gate in a new `shakenfist-spice-renderer/src/channels/properties.rs`, `#[cfg(test)]`, using `test_support::drive_arbitrary` (which this step adds to `test_support.rs`: a helper taking a channel-constructing async closure plus a message-type range, feeding it arbitrary `(msg_type, payload)` pairs through `handle_message`). Assert, for each of the seven channels: (i) no panic and no `Err` other than the channel's own declared protocol errors; (ii) the channel still handles a known-good message after any sequence of arbitrary ones; (iii) allocation is a bounded multiple of input length, measured with a counting `GlobalAlloc` wrapper — write that allocator in the same file, and state the multiple as a named constant with the reasoning for its value in a comment. Also add one coarser property that writes *framed* bytes to the loopback peer and drives `process_messages`, so `ReceiveBuffer` framing is covered too (decision 1's rejected alternative, kept as a second entry point). Cap proptest cases so the suite stays inside its current runtime; say in a comment what the budget is. Commit subject: "Add a handler-level property gate over every channel." |
+| 5c | high | opus | none | Add `proptest` as a renderer `[dev-dependencies]`, spelled as the compression crate spells it. **Two homes, not one** -- see the execution note below. In `shakenfist-spice-renderer/src/channels/properties.rs`, `#[cfg(test)]`, the properties that need no allocator: no panic, liveness (the channel still answers a well-formed `PING` after a sequence it accepted), and a coarser framing property that writes *framed* bytes to the loopback peer so `ReceiveBuffer` is covered rather than bypassed. In `shakenfist-spice-renderer/tests/handler_allocation.rs`, an integration test with `required-features = ["harness"]` following the `encoder_smoke` pattern, the allocation property, with the counting `#[global_allocator]` copied from `shakenfist-spice-compression/tests/glz_shared_source.rs` -- a thread-local `Cell` with a const initialiser, so the allocator never allocates. **The strategy is the thing that decides whether this gate means anything:** a uniformly random `u16` opcode reaches the unknown-opcode arm nearly every time, so sweep each channel's named server opcodes exhaustively against a fixed body corpus and use arbitrary opcodes only as a second property. State the case budget and the allocation bound as named constants with their reasoning. Add `shakenfist-spice-renderer/harness` to `make test`'s feature list, or cargo skips the allocation target without a word. Commit subject: "Add a handler-level property gate over every channel." |
 | 5d | high | opus | none | Assert phase 2's properties 1 to 5 in their generic form in `properties.rs`, reading the exact wording from `docs/plans/PLAN-untrusted-value-sweep-phase-02-inventory.md:1527-1582` and the per-fix unit tests phases 3 and 4 left as the model for each. Property 1 (GLZ: one image's decode holds its task no longer than a single cross-reference timeout) needs tokio paused time, as phase 3's own test does. Property 2 is a rate: one `STREAM_REPORT` per *N* inbound frames. Property 3 bounds sockets, tasks and cache budget per message. Property 4 is the mass-storage write bound against the SCSI declared length. Property 5 is the webdav `PING` liveness property — phase 3's step 3e test is the model and phase 2 called this "the one a value-oriented guard would miss entirely", so it is the most important of the five. Each property names the phase 2 item number in a comment. Where a property cannot be expressed generically, say so in the plan's *Execution notes* rather than weakening it into something that passes. Commit subject: "Assert the inventory's five held properties generically." |
 | 5e | high | opus | none | Add `fuzz_handler_dispatch` to `shakenfist-spice-protocol/fuzz/`: a dependency on `shakenfist-spice-renderer` with `default-features = false, features = ["harness", "usbredir", "webdav"]` (pulls no C build — see this plan's survey section), and a target that picks a channel from the first input byte, constructs it via the `harness` constructors, and feeds the rest as `(msg_type, payload)` through `handle_message` on a current-thread tokio runtime. Comment the per-iteration cost honestly: a loopback socket pair and a runtime per iteration, so this is a build-and-doesn't-panic gate like its siblings. Add explicit `-rss_limit_mb` and `-malloc_limit_mb` to the shared `fuzz-smoke-%` rule in the `Makefile` (around line 625) with a comment saying why `-malloc_limit_mb` is the one that matters: a zeroed 8 GiB `vec!` may never raise RSS, and it is the shape of phase 1's finding. `tools/fuzz-targets.sh` discovers targets from the manifest, so the nightly workflow needs no edit — confirm that by running it. Check the fuzz devcontainer still builds. Commit subject: "Fuzz channel dispatch under an allocation ceiling." |
 | 5f | high | opus | worktree | Mutation-check the guard, per the `mutation-check` skill, with the twist that this phase's subject is the *guard* and not a fix. For each of the eight refusals and bounds phases 1, 3 and 4 landed — `PlaybackStart::playable` (`shakenfist-spice-protocol/src/messages/playback.rs:72`), `ChannelsList::linkable` (`messages/main.rs:104`), the `STREAM_REPORT_MIN_WINDOW_SIZE` clamp (`display.rs:158`), the mass-storage overshoot refusal (`usb/virtual_msc.rs:261`), the GLZ cross-reference deadline, the webdav backpressure drop, the RDP clipboard bound (`shakenfist-spice-rdp/src/clipboard.rs:383`) and the web cursor clamp (`ryll/src/web/cursor.rs:198`) — break it, **disable the per-fix unit test that phases 1/3/4 wrote for it**, and confirm the new property gate fails anyway. Run each mutant under `timeout`, one per run, and count a timeout as killed. Record a table of mutant, which property caught it, and whether the per-fix test was needed. A mutant the guard cannot catch is a finding for the plan's *Execution notes*, not a step to retry: say whether the property is wrong or the guard does not reach that path. Restore every file afterwards and confirm `git status --short` is clean. Commit subject: "Record the guard's mutation results." |
@@ -475,3 +475,79 @@ messages.
 lines each, which is the trait impl. The ratchet never lowers a
 baseline by itself, so these are hand edits; each was checked against
 the file's real line count.
+
+**2026-12-13 (AEDT), step 5c is in two files rather than one, and the
+plan's 5c row is corrected above.** The row put the allocation property
+in `src/channels/properties.rs` with the rest. It cannot go there: the
+measurement needs a `#[global_allocator]`, which replaces the allocator
+for an entire test binary, and in `src/` under `cfg(test)` that is every
+other unit test in the renderer. This repository had already answered
+the same question once, in
+`shakenfist-spice-compression/tests/glz_shared_source.rs`, whose header
+says why it is an integration test; 5c follows that file's pattern
+rather than inventing another, including its thread-local `Cell`
+counter with a const initialiser so that no allocation happens inside
+the allocator, and its `try_with` guard for thread teardown.
+
+**`make test` would have skipped the new gate silently.** The
+allocation test carries `required-features = ["harness"]`, and cargo
+skips a target whose required features are off without printing
+anything. `make test` named only
+`shakenfist-spice-compression/encode,ryll/rdp`, so the gate would have
+been compiled by the lint lane and run by nothing. The Makefile now
+names `shakenfist-spice-renderer/harness` too. This is the same
+silent-under-run shape that `tools/fuzz-targets.sh` and
+`tools/check-slim-renderer.sh` both carry comments about, and it is
+worth naming a third time because it is the failure mode a guard phase
+is most exposed to: a gate that does not run looks exactly like a gate
+that passes.
+
+**What makes the gate non-vacuous, and what it does not prove.** Two
+tests per channel carry the evidence. The first asserts that the
+opcode list the properties sweep is exactly the set the protocol crate
+has a name for, by scanning the whole `u16` space through
+`message_names::*_server`; a new `*_server` constant therefore fails
+the build until it is swept, which is what stops the properties
+drifting into testing only the unknown-opcode arm. The second drives
+every swept opcode against a fixed body corpus and requires a floor
+of opcodes to *refuse* at least one body -- 5 of 25 on main, 14 of 42
+on display, 5 of 15 on cursor, 3 of 14 on playback, 3 of 10 on inputs,
+5 of 9 on usbredir, 4 of 11 on webdav. Every channel's catch-all logs
+the opcode and returns `Ok`, checked across all seven, so an `Err` can
+only have come from a named arm. The floors are what the sweep measures
+today, so they are a ratchet: a fall means an arm that used to refuse
+something has stopped.
+
+Those floors are a *lower bound* on arm coverage, not a coverage
+figure. An arm that refuses by returning `Ok` is reached without being
+counted -- playback's unplayable `START` is exactly that shape -- so the
+definitive non-vacuity evidence is still step 5f's mutation table.
+
+**What the allocation bound does and does not catch.** It is
+`16 KiB + 32 x body_len`, with a canary that runs first and requires a
+well-formed `PING` to allocate more than nothing and no more than
+8 KiB, so a bound that had grown accidentally enormous fails even
+though the sweep would still pass. Thirty-two is four times the worst
+ratio measured (webdav's mux demuxer, about eight times a 16 KiB
+`SPICEVMC_DATA` body; usbredir about four), so the bound will not
+notice a decoder that starts allocating twice what it did. It is not
+meant to: the class this phase exists for is four to six orders of
+magnitude out, an 8 GiB request from a fourteen-byte message.
+
+**Two paths are measured by nothing here, and go to the fuzz target.**
+The counter is per thread, so work a handler moves off the calling
+thread under-reports silently rather than failing. Checked per channel:
+display, cursor, playback, inputs and usbredir spawn nothing from
+dispatch; `main` uses `spawn_blocking` for host-clipboard reads but
+returns at once with no backend attached, and the harness attaches
+none; `webdav` spawns a hyper task and a reader task per mux client,
+but only when a directory is shared, and the harness shares none. So
+webdav's shared-directory path is unmeasured, and step 5e's
+`-malloc_limit_mb` is where it gets covered, because that hooks the
+allocator process-wide.
+
+`tools/test-crates-standalone.sh` is deliberately unchanged: its
+resolutions are the ones a crates.io consumer lives in, and `harness`
+is off by default and test-only, so it is not one of those. The
+`#[cfg(test)]` half of the gate already runs in both of its renderer
+resolutions.

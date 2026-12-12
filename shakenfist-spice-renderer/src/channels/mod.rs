@@ -4,6 +4,8 @@ pub mod display;
 pub mod inputs;
 pub mod main_channel;
 pub mod playback;
+#[cfg(test)]
+mod properties;
 pub(crate) mod stream_compose;
 #[cfg(any(test, feature = "harness"))]
 pub mod test_support;

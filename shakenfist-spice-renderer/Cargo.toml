@@ -175,6 +175,12 @@ bytes = "1"
 # JPEG fixtures in the display channel's tests, on every platform; the
 # normal dependency above is unix-only.
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+# Generated-input properties over every channel's message dispatch
+# (`channels/properties.rs`) and the allocation property in
+# `tests/handler_allocation.rs`. Spelled as the compression crate
+# spells it: `std` only, so none of proptest's optional integrations
+# are built.
+proptest = { version = "1", default-features = false, features = ["std"] }
 tempfile = "3"
 tokio = { version = "1", features = ["test-util"] }
 
@@ -210,3 +216,13 @@ required-features = ["encoder"]
 name = "webrtc_h264_smoke"
 path = "tests/webrtc_h264_smoke.rs"
 required-features = ["encoder"]
+
+# Drives every channel's dispatch from outside the crate, so it needs
+# the harness. `make test` names `shakenfist-spice-renderer/harness` for
+# this target and only this one: cargo skips a target whose
+# required-features are off without saying so, so a gate that is not
+# named in the test command is a gate that never runs.
+[[test]]
+name = "handler_allocation"
+path = "tests/handler_allocation.rs"
+required-features = ["harness"]
