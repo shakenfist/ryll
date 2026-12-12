@@ -71,7 +71,7 @@ async-trait = "0.1"
 # BSD-3-Clause, both already on deny.toml's allowlist; pulls in libc
 # on unix and windows-sys 0.61 on Windows, and 0.61.2 is already in
 # Cargo.lock, so it adds no duplicate dependency version.
-if-addrs = "0.15"
+if-addrs = "0.16"
 
 # Async runtime
 tokio = { version = "1", features = ["full"] }
