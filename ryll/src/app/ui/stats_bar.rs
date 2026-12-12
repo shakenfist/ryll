@@ -6,10 +6,11 @@ use shakenfist_spice_protocol::NotifySeverity;
 use crate::app::reconnect::ReconnectState;
 use crate::app::trigger_snapshot::REGION_SELECT_PENDING;
 use crate::app::RyllApp;
-use crate::bugreport::{AppSnapshot, BugReportType};
+use crate::bugreport::BugReportType;
 use crate::input_egui::HostShortcut;
 use crate::notifications::{self as notifications, NotificationSource};
 use crate::reconnect_policy::MAX_RECONNECT_ATTEMPTS;
+use crate::snapshot::AppSnapshot;
 use crate::streaming_state::{self, StreamingState};
 
 /// The stats-bar auto-snapshot line and its hover text: zips on disk
