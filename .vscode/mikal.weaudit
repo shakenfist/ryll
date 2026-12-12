@@ -348,10 +348,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/app/notification_snapshots.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/session_init.rs",
       "author": "mikal"
     },
@@ -421,10 +417,6 @@
     },
     {
       "path": "ryll/src/reconnect_policy.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/ui_state.rs",
       "author": "mikal"
     },
     {
@@ -612,10 +604,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/app/bug_report.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/reconnect.rs",
       "author": "mikal"
     },
@@ -712,10 +700,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/testsupport.rs",
-      "author": "mikal"
-    },
-    {
       "path": ".cargo/audit.toml",
       "author": "mikal"
     },
@@ -785,10 +769,6 @@
     },
     {
       "path": "docs/index.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/rendering-pipeline.md",
       "author": "mikal"
     },
     {
@@ -1020,23 +1000,11 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/app/events.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/web/scancode_parity.rs",
       "author": "mikal"
     },
     {
-      "path": "ryll/src/notifications.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/trigger_snapshot.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/ui/traffic_panel.rs",
       "author": "mikal"
     },
     {
@@ -1064,19 +1032,11 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/auto_snapshot.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/web/cursor.rs",
       "author": "mikal"
     },
     {
       "path": "PLAN-TEMPLATE.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/channel-diagnostics-audit.md",
       "author": "mikal"
     },
     {
