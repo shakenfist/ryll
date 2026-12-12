@@ -121,9 +121,21 @@
       "sha": "563cccba794c97855b9f7c0ff475f40135e6149e",
       "date": "2026-12-11"
     },
+    "docs/channel-diagnostics-audit.md": {
+      "sha": "62657ff4e6c57a4811d6074399e9cc5a53659ec0",
+      "date": "2026-12-11"
+    },
+    "docs/design-decisions.md": {
+      "sha": "864f37a87c4f8e722fb0b19ac7c58530ecf2c417",
+      "date": "2026-12-13"
+    },
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
+    },
+    "docs/development.md": {
+      "sha": "e9297b6933fc1e19d3fbc82c3a7361b50e4ee32e",
+      "date": "2026-12-13"
     },
     "docs/device-redirection.md": {
       "sha": "4b9be93f69f5242e100bca2c41c20cfc7d5169ed",
@@ -164,6 +176,10 @@
     "docs/session-lifecycle.md": {
       "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
       "date": "2026-12-09"
+    },
+    "docs/troubleshooting.md": {
+      "sha": "3898ad2ac6cc5e25c71b1edabf9ac9f24b8a223a",
+      "date": "2026-12-13"
     },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
