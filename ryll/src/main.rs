@@ -9,10 +9,12 @@ mod notifications;
 #[cfg(feature = "rdp")]
 mod rdp;
 mod reconnect_policy;
+mod snapshot;
 #[cfg(feature = "gui")]
 mod streaming_state;
 #[cfg(test)]
 mod testsupport;
+mod traffic;
 mod web;
 #[cfg(not(feature = "capture"))]
 mod capture {
@@ -79,7 +81,7 @@ use tracing::{info, warn};
 use tracing_subscriber::fmt;
 use tracing_subscriber::prelude::*;
 
-use crate::bugreport::{AppSnapshot, BugReport, ChannelSnapshots, PedanticConfig, TrafficBuffers};
+use crate::bugreport::{BugReport, PedanticConfig};
 use crate::capture::CaptureSession;
 use crate::config::{
     parse_share_dir, parse_virtual_disks, Args, Config, ShareDirConfig, VirtualDiskConfig,
@@ -88,6 +90,9 @@ use crate::notifications::{
     register_gap_notification_observer, NotificationStore, NotificationStoreSink,
     SharedNotifications,
 };
+use crate::snapshot::AppSnapshot;
+use crate::traffic::TrafficBuffers;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 
 /// Process-global shutdown flag, raised by the Ctrl+C handler.
 /// Each connection-bearing entry point (`run_gui`, `run_headless`)
@@ -473,8 +478,8 @@ fn run_headless(
              See docs/multi-mode-parity.md."
         );
         // `target` here becomes `ReportMetadata::target`
-        // (bugreport.rs), which lands in a bug-report zip: pass
-        // `display_target()` rather than `config.host`, which under
+        // (bugreport/metadata.rs), which lands in a bug-report zip:
+        // pass `display_target()` rather than `config.host`, which under
         // a proxy tunnel is a signed pseudo-hostname.
         BugReport::register_pedantic_observer(
             pedantic,

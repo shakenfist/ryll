@@ -1,4 +1,5 @@
 use eframe::egui;
+use shakenfist_spice_renderer::snapshots::ChannelSnapshots;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
@@ -6,12 +7,12 @@ use tokio::sync::{mpsc, oneshot, Notify};
 use tracing::{error, info, warn};
 
 use crate::auto_snapshot::AutoSnapshotState;
-use crate::bugreport::{ChannelSnapshots, TrafficBuffers};
 use crate::clipboard_arboard::ArboardClipboard;
 use crate::input_egui::HeldKeys;
 use crate::notifications::NotificationSource;
 use crate::reconnect_policy::{ReconnectPolicy, MAX_RECONNECT_ATTEMPTS};
 use crate::settings;
+use crate::traffic::TrafficBuffers;
 use shakenfist_spice_protocol::NotifySeverity;
 use shakenfist_spice_renderer::channels::DisplaySize;
 use shakenfist_spice_renderer::{

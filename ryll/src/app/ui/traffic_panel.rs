@@ -2,7 +2,8 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::bugreport::{format_size, TrafficBuffers, TrafficDirection, TrafficViewEntry, CHANNELS};
+use crate::bugreport::format_size;
+use crate::traffic::{TrafficBuffers, TrafficDirection, TrafficViewEntry, CHANNELS};
 
 /// Maximum entries shown in the traffic viewer.
 const TRAFFIC_VIEWER_MAX_ENTRIES: usize = 200;

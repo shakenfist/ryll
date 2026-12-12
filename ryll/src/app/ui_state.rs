@@ -13,7 +13,7 @@ use std::time::Instant;
 
 use eframe::egui;
 
-use crate::bugreport::{OpenUiElement, UiChange, UiSnapshot, UiState};
+use crate::snapshot::{OpenUiElement, UiChange, UiSnapshot, UiState};
 
 /// Openings and closings kept for a bug report.
 pub(super) const UI_CHANGE_LOG_CAPACITY: usize = 64;

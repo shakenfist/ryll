@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
-use crate::bugreport::TrafficBuffers;
+use crate::traffic::TrafficBuffers;
 
 /// How long a notification's traffic-buffer snapshot is kept
 /// before being treated as expired. The "File bug report" button
