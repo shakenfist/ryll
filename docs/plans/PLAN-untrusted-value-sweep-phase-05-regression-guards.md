@@ -631,3 +631,69 @@ phase 2 inventory. It is explicitly a proposal -- it says that nobody
 has run the inventory on kerbside, that this is the suggestion that
 somebody should, and that no is a fine answer -- and nothing in that
 repository was changed.
+
+### Step 5f: what the guard actually catches
+
+Each mutant was applied from a pristine copy by a driver script, run
+as one `timeout make test` in a throwaway detached worktree at the
+phase head, and restored from the copy. `~/bin/mutation-check` could
+not express these mutants: each needs the edit *and* the per-fix tests
+disabled in the same run, and the helper takes one edit.
+
+| # | Site, and the edit | Caught by | Per-fix test needed? |
+|---|---|---|---|
+| 1 | `PlaybackStart::playable` body to `true` | **nothing -- survived** | n/a |
+| 2 | `ChannelsList::linkable` body to `true` | `no_channels_list_hands_more_channels_onward_than_a_session_can_link` | no |
+| 3 | `STREAM_REPORT` clamp: drop the `.max(STREAM_REPORT_MIN_WINDOW_SIZE)` | `no_activate_report_buys_more_than_one_report_per_three_frames` | no |
+| 4 | Mass-storage overshoot: `if received > remaining` to `if false` | `no_sequence_writes_past_what_a_scsi_command_declared`, and its canary | no |
+| 5 | GLZ deadline: `get_or_insert_with` to `insert`, making the budget per-reference | `one_images_glz_decode_holds_its_task_for_one_cross_reference_timeout`, and its canary | no |
+| 6 | webdav backpressure: `try_send` back to an awaited `send` | **nothing in the guard** -- every one of the 52 `properties::*` tests passed; webdav's own unit tests hung, and the run was killed at 1200s | yes |
+| 7 | RDP clipboard bound | **not run** -- out of the guard's reach by construction, see below | n/a |
+| 8 | web cursor clamp | **not run** -- out of the guard's reach by construction, see below | n/a |
+
+**Four of the six are killed by the guard with every per-fix test
+disabled**, which is what this phase was for. Two are not, and both are
+findings rather than steps to retry.
+
+**The two the plan listed outside the renderer were never reachable.**
+`shakenfist-spice-renderer/Cargo.toml` names neither
+`shakenfist-spice-rdp` nor `ryll`; both of those depend on the
+renderer, not the reverse. A guard under
+`shakenfist-spice-renderer/src/channels/` cannot execute the RDP
+clipboard bound or the web cursor clamp at any input, so they are out
+of reach by construction and no mutant was run for them.
+
+**Finding: the guard is blind to a soft refusal, not just to
+`playable`.** `drive_one` scores a handler as `Ok(result.is_ok())`, so
+a refusal that logs and returns `Ok(())` is indistinguishable from a
+handler that accepted the value. Phase 1's own `playback:start`
+refusal is exactly that shape, which is why mutant 1 survived: the
+no-panic, liveness and arm-coverage properties all see success either
+way, and the per-channel "refusing opcodes" floors count only the arms
+that return `Err`. The allocation property does not cover it either,
+because the harm an unplayable `START` would do is paid off-handler.
+
+This is the finding that matters most, because it bounds what the
+guard promises. It does **not** say the guard is weak against the class
+this plan is about: mutants 2 to 5 are bounds whose breach is
+observable, and the guard killed all four unaided. It says the guard
+sees a refusal only when the refusal is a hard one. A convention that
+says "a new refusal is caught by the property gate" would therefore be
+false as written, and `STYLEGUIDE.md` must say which kind.
+
+**Finding: item 5's property is right and its inputs cannot reach the
+bound**, as the note above predicted before 5f ran. The property sends
+one to seven mux frames; `CLIENT_WRITE_QUEUE_DEPTH` is 32. Seven frames
+cannot fill a thirty-two slot queue whatever they contain, and the
+wedge needs a client whose duplex nobody drains, which only a
+hand-built test arranges. Mutant 6 was caught, but by webdav's own
+unit tests, and as a 1200-second timeout rather than an assertion.
+
+**Decision 5 is therefore met in part, and the shortfall is stated
+rather than rounded up.** The guard catches four of the six reachable
+bugs phases 1, 3 and 4 fixed, with their own tests disabled. It does
+not catch phase 1's playback refusal, and it does not catch the webdav
+backpressure drop. Closing either is a change to the guard's design --
+scoring refusals by observable effect rather than by return value, and
+a hand-built queue-filling test -- and both are out of this phase's
+scope.
