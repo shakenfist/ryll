@@ -251,9 +251,9 @@ mod platform {
     pub(super) fn host_lock_keys() -> Option<LockKeys> {
         // `modifierFlags` is the current state, not an event's. AppKit
         // wants the main thread, which is where this is called from.
-        let flags = unsafe { NSEvent::modifierFlags_class() };
+        let flags = NSEvent::modifierFlags_class();
         Some(LockKeys {
-            caps_lock: flags.contains(NSEventModifierFlags::NSEventModifierFlagCapsLock),
+            caps_lock: flags.contains(NSEventModifierFlags::CapsLock),
             // A Mac keyboard has neither, and reporting them as off is
             // the truth about that keyboard rather than a guess.
             num_lock: false,
