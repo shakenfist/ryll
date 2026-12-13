@@ -384,14 +384,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-protocol/fuzz/fuzz_targets",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-protocol/fuzz/Cargo.toml",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/messages/cursor.rs",
       "author": "mikal"
     },
@@ -473,10 +465,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/control/mod.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/test_support.rs",
       "author": "mikal"
     },
     {
@@ -633,10 +621,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/display/mod.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/cursor.rs",
       "author": "mikal"
     },
     {
@@ -828,10 +812,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/channels/usbredir.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/playback_sink.rs",
       "author": "mikal"
     },
@@ -880,18 +860,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/channels/webdav.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/playback.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/Cargo.toml",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/encoder/frame_source.rs",
       "author": "mikal"
     },
@@ -901,14 +869,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/tests/codec_type_constants.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/tests",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/main_channel.rs",
       "author": "mikal"
     },
     {
@@ -1044,15 +1004,7 @@
       "author": "mikal"
     },
     {
-      "path": "STYLEGUIDE.md",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-rdp/src/clipboard.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "AGENTS.md",
       "author": "mikal"
     },
     {
@@ -1085,10 +1037,6 @@
     },
     {
       "path": "tools/docker-pull-retry.sh",
-      "author": "mikal"
-    },
-    {
-      "path": "tools/check-slim-renderer.sh",
       "author": "mikal"
     },
     {
@@ -1172,15 +1120,7 @@
       "author": "mikal"
     },
     {
-      "path": "docs/spice-protocol.md",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/lib.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/mod.rs",
       "author": "mikal"
     },
     {
@@ -1248,10 +1188,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/channels/inputs.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/encoder/h264.rs",
       "author": "mikal"
     },
@@ -1280,10 +1216,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/fuzz.yml",
-      "author": "mikal"
-    },
-    {
       "path": "docs/control-socket-protocol.md",
       "author": "mikal"
     },
@@ -1304,15 +1236,7 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-renderer/src/channels/display.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/link.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "Makefile",
       "author": "mikal"
     },
     {
@@ -1345,18 +1269,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/channels/stream_compose.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer",
       "author": "mikal"
     },
     {

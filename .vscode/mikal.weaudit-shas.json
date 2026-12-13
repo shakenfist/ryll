@@ -37,10 +37,6 @@
       "sha": "b9b3936053b8685ef0ae47f656b2f35aa62ba637",
       "date": "2026-10-05"
     },
-    ".github/workflows/fuzz.yml": {
-      "sha": "47b5840d8fe84bdf0128df32855e27842e9f6cda",
-      "date": "2026-12-13"
-    },
     ".github/workflows/manual-build.yml": {
       "sha": "2140c87622ed3f29a943753d7e8bcdaf65f4537f",
       "date": "2026-12-09"
@@ -85,10 +81,6 @@
       "sha": "184c9d627fa3530a464f0cce0d7d80ff06026eed",
       "date": "2026-12-13"
     },
-    "AGENTS.md": {
-      "sha": "8e78821abb5a778a2a2d1185233602bd6cb7d69c",
-      "date": "2026-12-11"
-    },
     "Cargo.toml": {
       "sha": "213bebf11c998456e3e53b5db8aef0270a8ba06b",
       "date": "2026-12-11"
@@ -96,10 +88,6 @@
     "MERGE-TEMPLATE.md": {
       "sha": "0140d2ec3450f2d92a459e06b03f17b20e97eabf",
       "date": "2026-12-11"
-    },
-    "Makefile": {
-      "sha": "1fdb29db63258f02fe74f39c6338b038f6f4c4e4",
-      "date": "2026-12-13"
     },
     "PLAN-TEMPLATE.md": {
       "sha": "c0fc58b147072382bc18fe444c9a7b0ca5e56265",
@@ -119,10 +107,6 @@
     },
     "SECURITY.md": {
       "sha": "f5b7858877792de47955ff4e45c944199b05cb52",
-      "date": "2026-12-11"
-    },
-    "STYLEGUIDE.md": {
-      "sha": "e79fe76b2308041376cbf6e72f7bcaa1d151b960",
       "date": "2026-12-11"
     },
     "clippy.toml": {
@@ -188,10 +172,6 @@
     "docs/session-lifecycle.md": {
       "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
       "date": "2026-12-09"
-    },
-    "docs/spice-protocol.md": {
-      "sha": "0ba655ea54941d281a67f358a02f94a97110400a",
-      "date": "2026-12-13"
     },
     "docs/troubleshooting.md": {
       "sha": "3898ad2ac6cc5e25c71b1edabf9ac9f24b8a223a",
@@ -461,10 +441,6 @@
       "sha": "fe68c971b7971971a920ec01e21f0154c6041be4",
       "date": "2026-07-10"
     },
-    "shakenfist-spice-protocol/fuzz/Cargo.toml": {
-      "sha": "55b4989f375e221e4bd1ed1c5b670875b309774a",
-      "date": "2026-10-20"
-    },
     "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_agent_reassembly.rs": {
       "sha": "1264d8b105bd3544b672c2385416ca44b6c42dd2",
       "date": "2026-10-20"
@@ -637,10 +613,6 @@
       "sha": "5413652db7fed7757da5d0c4844691d9c94ef418",
       "date": "2026-12-13"
     },
-    "shakenfist-spice-renderer/Cargo.toml": {
-      "sha": "40e9d1a76d6775a1fbc9fb3fcf4958cb9873f629",
-      "date": "2026-12-11"
-    },
     "shakenfist-spice-renderer/README.md": {
       "sha": "e85ae5e7398447de9a1833174114082bcd150647",
       "date": "2026-11-07"
@@ -657,45 +629,13 @@
       "sha": "a950f922ebef76486b9317f7169bf0fd9248e52b",
       "date": "2026-11-23"
     },
-    "shakenfist-spice-renderer/src/channels/cursor.rs": {
-      "sha": "cc827463f21058b34732ffb42bc4dcb120bee6c5",
-      "date": "2026-11-23"
-    },
-    "shakenfist-spice-renderer/src/channels/display.rs": {
-      "sha": "41e4168862978a1d1f269de9a7d2b1ec549e894e",
-      "date": "2026-12-13"
-    },
     "shakenfist-spice-renderer/src/channels/display/tests/stream_compositing.rs": {
       "sha": "046ac6a913df8b5f1f189471bd7bfe8fd1a18ed7",
       "date": "2026-12-13"
     },
-    "shakenfist-spice-renderer/src/channels/inputs.rs": {
-      "sha": "1590c14f3c2d9c2ac6705bb955bae8a2d61fce0f",
-      "date": "2026-12-13"
-    },
-    "shakenfist-spice-renderer/src/channels/main_channel.rs": {
-      "sha": "19fcd537dc32fb49438d7aba6e772845d3979d8c",
-      "date": "2026-12-11"
-    },
-    "shakenfist-spice-renderer/src/channels/mod.rs": {
-      "sha": "24d7b70d5a8ea322cfbea95018cd32f620804c42",
-      "date": "2026-12-13"
-    },
-    "shakenfist-spice-renderer/src/channels/playback.rs": {
-      "sha": "d0207bd5b3ff8d4728a6ae51a600ef7e43d74ae4",
-      "date": "2026-12-11"
-    },
     "shakenfist-spice-renderer/src/channels/stream_compose.rs": {
       "sha": "5cb82dad4bce3e12072b1ffc7b189b019ca53844",
       "date": "2026-12-13"
-    },
-    "shakenfist-spice-renderer/src/channels/test_support.rs": {
-      "sha": "be4d5a1a4dd9a7a0e6245ee72c76c1ba5669841b",
-      "date": "2026-11-07"
-    },
-    "shakenfist-spice-renderer/src/channels/usbredir.rs": {
-      "sha": "0b38ee217e4d0981afe011d74829d5d4032bd10d",
-      "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/channels/volume.rs": {
       "sha": "c4d93576f940ad4089e4791164bbd114e3f1ffb4",
@@ -704,10 +644,6 @@
     "shakenfist-spice-renderer/src/channels/watchdog.rs": {
       "sha": "f5a71924c175312fc6ee96cd5e23f99703596048",
       "date": "2026-09-19"
-    },
-    "shakenfist-spice-renderer/src/channels/webdav.rs": {
-      "sha": "31ce9479011a757964415e81b25808ada688d1ea",
-      "date": "2026-12-11"
     },
     "shakenfist-spice-renderer/src/clipboard.rs": {
       "sha": "37372e892f28cf050b8835f8259b483fa6793ddf",
@@ -1016,10 +952,6 @@
     "tools/check-runner-labels.py": {
       "sha": "3816b6ac87340689ba9b2ebba943cbd2f410891b",
       "date": "2026-12-11"
-    },
-    "tools/check-slim-renderer.sh": {
-      "sha": "74844096fd5abecaaac5fe5b4c0573024466c7ed",
-      "date": "2026-12-12"
     },
     "tools/ci-prune-reviews.sh": {
       "sha": "3c00a9489c0b571bfdd0d1f1170344cfc33b44ff",
