@@ -192,7 +192,7 @@ print-%:
 	lint lint-fix test help \
 	test-crates \
 	deb rpm kasm-image web-smoke web-smoke-tls fuzz-fmt-check fuzz-fmt package-check publish-crates \
-	fuzz-fetch fuzz-dirs \
+	fuzz-fetch fuzz-lock fuzz-dirs \
 	test-qemu test-qemu-usb test-qemu-desktop test-qemu-stop test-k1-idle \
 	macos-prereqs macos-build macos-release \
 	build-tokio-console check-windows release-rdp rdp-smoke-image rdp-smoke \
@@ -225,6 +225,7 @@ help:
 	@echo "  make devcontainer           - Build the development container"
 	@echo "  make fuzz-devcontainer      - Build the fuzzing container (nightly + cargo-fuzz)"
 	@echo "  make fuzz-fetch             - Pre-download the detached fuzz workspace's crates"
+	@echo "  make fuzz-lock              - Refresh the detached fuzz workspace's Cargo.lock"
 	@echo "  make fuzz-fmt-check         - Format-check the detached fuzz workspace"
 	@echo "  make fuzz-fmt               - Reformat the detached fuzz workspace"
 	@echo "  make fuzz-build-TARGET      - Build one cargo-fuzz target"
@@ -422,11 +423,14 @@ endif
 
 # Run tests. ryll's default-off `rdp` feature is turned on so the
 # --rdp mode is compiled and its tests run; release builds leave it
-# off.
+# off. The renderer's default-off `harness` feature is turned on
+# because the handler-allocation test needs it: cargo silently skips a
+# target whose `required-features` are not enabled, so without this the
+# gate would be absent from every run and nothing would say so.
 test: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		$(RYLL_IMAGE) \
-		cargo test --frozen --workspace --features shakenfist-spice-compression/encode,ryll/rdp
+		cargo test --frozen --workspace --features shakenfist-spice-compression/encode,ryll/rdp,shakenfist-spice-renderer/harness
 
 # Run each published library crate's tests in its own cargo
 # resolution. `test` above is one invocation over the workspace, and
@@ -601,6 +605,23 @@ fuzz-fetch: ensure-cache fuzz-devcontainer
 		$(RYLL_FUZZ_IMAGE) \
 		cargo +nightly fetch --locked
 
+# Refresh the detached fuzz workspace's Cargo.lock after editing
+# fuzz/Cargo.toml. What `lock` is for the main workspace, and needed for
+# the same reason it is: `fuzz-fetch` passes --locked and the build
+# targets run with CARGO_NET_OFFLINE, so without this there is no
+# in-container path to a lockfile update and the first `make
+# fuzz-build-%` after a dependency change fails at `fuzz-fetch` with
+# "the lock file needs to be updated but --locked was passed". `lock`
+# itself does not reach here: this crate detaches from the parent
+# workspace (see fuzz/Cargo.toml's `[workspace]` table), so it resolves
+# its own lockfile. Compiles nothing, so no build script runs -- `cargo
+# fetch` resolves and downloads.
+fuzz-lock: ensure-cache fuzz-devcontainer
+	$(DOCKER_RUN) \
+		-w /workspace/$(FUZZ_DIR) \
+		$(RYLL_FUZZ_IMAGE) \
+		cargo +nightly fetch
+
 # Build one cargo-fuzz target, e.g. `make fuzz-build-fuzz_link_mess_parse`.
 #
 # Offline, like every other target that compiles: --network none, the
@@ -623,13 +644,44 @@ fuzz-build-%: fuzz-fetch target-dir fuzz-dirs
 # Smoke-run one cargo-fuzz target for a bounded time. This is a
 # build-and-doesn't-panic gate, not a real fuzz campaign — long
 # coverage-guided fuzzing is tracked in shakenfist/ryll#135.
+#
+# Both memory ceilings are named rather than inherited, and the one that
+# does the work is -malloc_limit_mb. It hooks the allocator and fails on
+# the *request*, so it catches a server-chosen length reaching something
+# like `vec![0i16; 0xffffffff]` -- an 8 GiB zeroed allocation asked for
+# by a fourteen-byte message, which is the shape of the bug this lane
+# exists to catch. -rss_limit_mb cannot: Linux overcommits and zero
+# pages are lazy, so a process that never touches those pages has an RSS
+# that never rises and an RSS ceiling that never fires.
+#
+# 1 GiB for the malloc limit, because the largest single allocation this
+# tree deliberately permits is one decoded image at
+# `limits::MAX_IMAGE_PIXELS` of RGBA, 256 MiB (see
+# shakenfist-spice-compression/src/limits.rs), and a handler target can
+# reach that from a small message by declaring large dimensions. 4x
+# headroom above it keeps that legitimate path from aborting the
+# nightly, and it still leaves the 8 GiB request above 8x clear of the
+# ceiling, so the bug this is for aborts and anything larger does too.
+#
+# 4 GiB for the RSS limit, raised from libFuzzer's default 2048, because
+# the handler target can hold a surface set (`MAX_TOTAL_SURFACE_PIXELS`,
+# 512 MiB of RGBA) plus an image cache plus AddressSanitizer's own
+# redzones and shadow, and a ceiling tight enough to be interesting
+# there is a ceiling loose enough to be flaky. RSS is not the guard
+# here; it is a backstop against a leak that the malloc limit, which is
+# per request, would not notice.
+#
+# These apply to all twelve targets, the parser ones included. For a
+# target that allocates nothing large this is documentation rather than a
+# constraint; none of them comes near either figure.
 fuzz-smoke-%: fuzz-fetch target-dir fuzz-dirs
 	$(DOCKER_RUN_OFFLINE) $(FUZZ_MOUNTS) \
 		-e CARGO_NET_OFFLINE=true \
 		-w /workspace/$(FUZZ_DIR) \
 		$(RYLL_FUZZ_IMAGE) \
 		cargo +nightly fuzz run --target-dir /workspace/target/fuzz $* \
-		-- -max_total_time=30 -runs=100000
+		-- -max_total_time=30 -runs=100000 \
+		-rss_limit_mb=4096 -malloc_limit_mb=1024
 
 # Build the cargo-deny container: the base devcontainer plus
 # cargo-deny.

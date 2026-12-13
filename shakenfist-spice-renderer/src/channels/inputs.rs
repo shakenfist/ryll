@@ -538,15 +538,14 @@ impl InputsChannel {
                 &message.raw,
             );
 
-            self.handle_server_message(msg_type, message.payload())
-                .await?;
+            self.handle_message(msg_type, message.payload()).await?;
         }
 
         self.update_snapshot();
         Ok(())
     }
 
-    async fn handle_server_message(&mut self, msg_type: u16, payload: &[u8]) -> Result<()> {
+    async fn handle_message(&mut self, msg_type: u16, payload: &[u8]) -> Result<()> {
         let msg_type_str = message_names::inputs_server(msg_type);
 
         // Log all messages in verbose mode
@@ -1732,6 +1731,17 @@ pub fn translate_paste(text: &str) -> Result<Vec<PasteKey>, PasteError> {
     Ok(keys)
 }
 
+#[cfg(any(test, feature = "harness"))]
+impl crate::channels::test_support::HarnessDispatch for InputsChannel {
+    async fn harness_handle_message(
+        &mut self,
+        msg_type: u16,
+        payload: &[u8],
+    ) -> anyhow::Result<()> {
+        self.handle_message(msg_type, payload).await
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
@@ -2906,11 +2916,11 @@ mod tests {
         async fn short_init_and_key_modifiers_are_ignored() {
             let (mut channel, _peers) = test_inputs_channel().await;
             channel
-                .handle_server_message(inputs_server::INIT, &[0; InputsInit::SIZE - 1])
+                .handle_message(inputs_server::INIT, &[0; InputsInit::SIZE - 1])
                 .await
                 .expect("a short INIT is no error");
             channel
-                .handle_server_message(inputs_server::KEY_MODIFIERS, &[0; KeyModifiers::SIZE - 1])
+                .handle_message(inputs_server::KEY_MODIFIERS, &[0; KeyModifiers::SIZE - 1])
                 .await
                 .expect("a short KEY_MODIFIERS is ignored");
         }
@@ -3063,11 +3073,11 @@ mod tests {
         async fn short_set_ack_and_ping_end_the_channel() {
             let (mut channel, _peers) = test_inputs_channel().await;
             assert!(channel
-                .handle_server_message(inputs_server::SET_ACK, &[0; SetAck::SIZE - 1])
+                .handle_message(inputs_server::SET_ACK, &[0; SetAck::SIZE - 1])
                 .await
                 .is_err());
             assert!(channel
-                .handle_server_message(inputs_server::PING, &[0; Ping::SIZE - 1])
+                .handle_message(inputs_server::PING, &[0; Ping::SIZE - 1])
                 .await
                 .is_err());
         }
@@ -3127,7 +3137,7 @@ mod tests {
 
         async fn ack(channel: &mut InputsChannel) {
             channel
-                .handle_server_message(inputs_server::MOUSE_MOTION_ACK, &[])
+                .handle_message(inputs_server::MOUSE_MOTION_ACK, &[])
                 .await
                 .expect("an ack is handled");
         }

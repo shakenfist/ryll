@@ -7500,6 +7500,7 @@ dependencies = [
  "lz4_flex",
  "nusb",
  "opus-decoder",
+ "proptest",
  "rtc",
  "rtrb",
  "serde",

@@ -59,15 +59,20 @@ jobs:
     name: Fuzz
     runs-on: [self-hosted, vm, debian-13-docker, l]
     # Covers every target end to end, not one target: the matrix this
-    # replaced had a leg per target and this budget was per leg. Four
-    # targets at roughly 255s of shared devcontainer build plus 78s
-    # each finish inside ten minutes, so there is a lot of headroom --
-    # but the work is serial now and tools/fuzz-targets.sh exists so
-    # the target count grows without anyone editing this file, so the
-    # budget is worth revisiting when it does. A timeout truncates the
-    # loop, and the targets never reached write no marker; only
-    # targets-ran.txt's absence catches that, as one run-level issue
-    # that cannot name them.
+    # replaced had a leg per target and this budget was per leg. The
+    # count grows without anyone editing this file, because
+    # tools/fuzz-targets.sh reads it from the manifest, so the figures
+    # here are revisited when it does. At twelve targets: roughly 255s
+    # of shared devcontainer build, then eleven parser targets at about
+    # 78s each, then fuzz_handler_dispatch, which is the first target
+    # whose build is the expensive part -- it links the renderer, so
+    # cargo-fuzz compiles some 200 more crates under AddressSanitizer
+    # than a parser target needs. That measured about two minutes on a
+    # 16-core workstation and should be assumed slower here. Call it
+    # half an hour in total, well inside the budget. A timeout
+    # truncates the loop, and the targets never reached write no
+    # marker; only targets-ran.txt's absence catches that, as one
+    # run-level issue that cannot name them.
     timeout-minutes: 90
     # One job rather than a matrix leg per target. Every leg of the
     # matrix this replaced spent 255 of its 340 seconds on
