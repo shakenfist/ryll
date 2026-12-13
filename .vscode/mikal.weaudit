@@ -1140,10 +1140,6 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/lock_keys.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/ui/pointer_grab.rs",
       "author": "mikal"
     },
