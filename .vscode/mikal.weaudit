@@ -1140,35 +1140,11 @@
       "author": "mikal"
     },
     {
-      "path": "ryll/src/app/mod.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/lock_keys.rs",
       "author": "mikal"
     },
     {
-      "path": "ryll/Cargo.toml",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/rdp.rs",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/ui/pointer_grab.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/main.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/bugreport.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/connection.rs",
       "author": "mikal"
     },
     {
@@ -1181,26 +1157,6 @@
     },
     {
       "path": "ryll/src/web/audio.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/ui/stats_bar.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app/ui",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/app",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/web/server.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "ryll/src/input_egui.rs",
       "author": "mikal"
     },
     {
@@ -1224,15 +1180,7 @@
       "author": "mikal"
     },
     {
-      "path": "ARCHITECTURE.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/spice-protocol.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/features.md",
       "author": "mikal"
     },
     {
@@ -1268,15 +1216,7 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-webrtc/src/bridge.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-rdp/tests/no_crypto_provider.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/web-mode-internals.md",
       "author": "mikal"
     },
     {
@@ -1305,14 +1245,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/encoder/task.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-webrtc/src/lib.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-protocol/src/lib.rs",
       "author": "mikal"
     },
     {
@@ -1353,14 +1285,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/snapshots.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/multi-mode-parity.md",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/diagnostics.md",
       "author": "mikal"
     },
     {
@@ -1436,10 +1360,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/configuration.md",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-renderer/src/channels/stream_compose.rs",
       "author": "mikal"
     },
@@ -1453,10 +1373,6 @@
     },
     {
       "path": "shakenfist-spice-renderer",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/web-frontend.md",
       "author": "mikal"
     },
     {
@@ -1480,10 +1396,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-protocol/src",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/tests/no_crypto_provider.rs",
       "author": "mikal"
     },
@@ -1493,14 +1405,6 @@
     },
     {
       "path": "shakenfist-spice-webrtc/src/rtcp.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-webrtc/src",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-webrtc",
       "author": "mikal"
     }
   ],
