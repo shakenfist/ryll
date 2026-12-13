@@ -98,6 +98,11 @@ reader of untrusted wire input has to follow. Adding one of these
 without visiting every place that page lists leaves the feature half
 wired.
 
+The renderer's default-off `harness` feature exports channel test
+scaffolding and is not a public API; `make test` must keep naming it,
+or the `handler_allocation` test is silently skipped
+([`docs/development.md`](docs/development.md)).
+
 ## ChannelEvent versus a trait
 
 Prefer a `ChannelEvent` variant when the concern is event-shaped (a

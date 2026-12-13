@@ -380,6 +380,23 @@ glob over `fuzz_targets/`, because it is what `cargo fuzz build
 module dropped in the directory, and would miss a `[[bin]]` whose
 `path` points elsewhere.
 
+`fuzz_handler_dispatch` is the one target that is not a parser: it
+drives all seven channels' message handlers through the renderer's
+`harness` feature. It is the expensive build in the lane because it
+links the whole renderer, with `usbredir` and `webdav` on, where the
+parser targets link only the protocol crate.
+
+The shared `fuzz-smoke-%` rule runs every target with two libFuzzer
+limits, `-rss_limit_mb=4096` and `-malloc_limit_mb=1024`. The malloc
+limit is the one that matters: it fails on the allocation *request*, so
+a server-chosen length reaching a multi-gigabyte `vec!` aborts even
+though Linux overcommits and the pages are never touched, which an RSS
+ceiling cannot see. The 1 GiB figure leaves room for the largest
+allocation the tree permits on purpose, one decoded image at the pixel
+cap. The RSS limit is raised from libFuzzer's default as a backstop
+against a leak, since the handler target can legitimately hold a full
+surface set.
+
 The extraction lives in `tools/fuzz-targets.sh` rather than
 inline in the workflow. It decides which targets get fuzzed at
 all, which makes its failure mode silence — a target it drops is

@@ -337,7 +337,7 @@ whole message when it fails:
 if !start.playable() {
     self.starts_refused = self.starts_refused.saturating_add(1);
     warn_once!("playback:start:unplayable", "playback: refusing START: ...");
-    continue;
+    return Ok(());
 }
 ```
 
@@ -367,6 +367,37 @@ rate, a geometry, an id or a capacity is refused whatever the neighbouring
 code does, and a new value may be clamped only if it tunes how often or
 how hard ryll itself acts and nothing else is derived from it. If you
 are unsure which side a value falls on, refuse it.
+
+#### Covering a refusal with the property gate
+
+`shakenfist-spice-renderer/src/channels/properties.rs` drives every
+channel's `handle_message` with generated `(msg_type, payload)` pairs,
+and the integration test `tests/handler_allocation.rs` checks that no
+handler allocates more than a bounded multiple of the body it was
+given. A new refusal is expected to be covered there, but the gate only
+sees **half** of the refusals you can write.
+
+- **A refusal whose breach is observable is caught.** Returning `Err`
+  (which ends the channel), exceeding a size, a count, a rate or a
+  deadline that a property asserts on: a mutant that removed such a
+  bound was killed by the gate with the bound's own unit test
+  disabled. To cover a new one, add a test to the section at the end of
+  `properties.rs`, name the bound it asserts, build the channel with
+  `test_support`'s loopback constructors, and use
+  `HEAVY_PROPTEST_CASES` if a case drives a whole sequence of
+  messages.
+- **A soft refusal is not caught.** A refusal that logs and returns
+  `Ok(())` looks exactly like acceptance to the properties, which score
+  a handler by whether the call succeeded. The playback `START` refusal
+  quoted above is this kind: replacing `PlaybackStart::playable` with
+  `true` leaves every property passing, so its own unit test is the only
+  thing guarding it. Do not rely on the gate for a soft refusal.
+
+If a refusal is soft, give a property something to assert on. A channel
+that counts its refusals, as playback does with `starts_refused`,
+exposes a value a property can compare before and after a message, and
+that is how such a refusal could be covered. Whichever kind you write,
+it still needs its own unit test beside the code.
 
 ### Re-emitting guest bytes to a third party
 
