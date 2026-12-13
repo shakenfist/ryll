@@ -15,16 +15,40 @@ libfuzzer-sys = "0.4"
 # same "0.9" the parent crate uses (see ../Cargo.toml).
 rsa = "0.9"
 
+# Only needed by the `fuzz_handler_dispatch` target, which drives a channel's
+# dispatch on a current-thread runtime. Named explicitly rather than leant on
+# as the renderer's transitive tokio, because this crate calls
+# `runtime::Builder` itself. "rt" is the current-thread runtime, "net" brings
+# the IO driver the harness's loopback socket pair needs, and "time" the clock
+# the channels' own timeouts run on. Spelled "1" as every crate in the
+# workspace spells it.
+tokio = { version = "1", features = ["rt", "net", "time"] }
+
 [dependencies.shakenfist-spice-protocol]
 path = ".."
 
 # For the `fuzz_lz4_decode` target. Only the LZ4 decoder is needed, so the
-# default decoder set (and mozjpeg's C build) is left out. openh264 is not a
-# feature yet, so its C build is still pulled in (ryll#499).
+# default decoder set is left out: `mozjpeg` and `h264-decode` are the
+# features that would pull a C build (libjpeg-turbo and openh264
+# respectively), and neither is named here, so this tree compiles no C at
+# all. `cargo tree` over this workspace names neither `mozjpeg-sys` nor
+# `openh264-sys2`.
 [dependencies.shakenfist-spice-compression]
 path = "../../shakenfist-spice-compression"
 default-features = false
 features = ["lz4"]
+
+# For the `fuzz_handler_dispatch` target. `harness` exports the channel
+# constructors and the one dispatch entry point the target drives; `usbredir`
+# and `webdav` are named so that all seven channels are linked rather than
+# five, since those two are feature-gated in the renderer. The renderer's
+# other default features are the C builds and local audio, so
+# `default-features = false` plus these three keeps this workspace pure Rust
+# and keeps the nightly's build time where it is.
+[dependencies.shakenfist-spice-renderer]
+path = "../../shakenfist-spice-renderer"
+default-features = false
+features = ["harness", "usbredir", "webdav"]
 
 # Detach this crate from the parent Cargo workspace. cargo-fuzz needs
 # nightly and its own dependency resolution; without this empty
@@ -105,6 +129,13 @@ bench = false
 [[bin]]
 name = "fuzz_receive_buffer"
 path = "fuzz_targets/fuzz_receive_buffer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_handler_dispatch"
+path = "fuzz_targets/fuzz_handler_dispatch.rs"
 test = false
 doc = false
 bench = false
