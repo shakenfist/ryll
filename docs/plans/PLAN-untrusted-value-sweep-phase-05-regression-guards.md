@@ -697,3 +697,36 @@ backpressure drop. Closing either is a change to the guard's design --
 scoring refusals by observable effect rather than by return value, and
 a hand-built queue-filling test -- and both are out of this phase's
 scope.
+
+**2026-12-14 (AEDT), merge CI found the guard's own harness reading an
+empty socket.** The webdav liveness property failed in the merge queue
+on macOS, on an input of one mux frame and a `PING`, saying the channel
+had accepted the `PING` and never sent the `PONG`. The channel had sent
+it. `peer_drain` collected the reply with `tokio`'s `try_read`, which
+answers from the readiness flag the IO driver sets and returns
+`WouldBlock` *without making the syscall* while that flag is unset
+(`runtime/io/registration.rs:194`) -- so the drain reported an empty
+socket whenever the driver had not yet seen the write, however long the
+bytes had been in the receive queue. The helper's comment justified
+itself on the kernel's behaviour ("a loopback write completes into the
+reader's buffer"), which is true and which `try_read` never consults.
+
+The race is with the IO driver, not with the channel, so it is not a
+macOS bug: a socket pair, a flushed write and a drain with no await
+between them returns nothing on Linux too, every time. That is now
+`peer_drain_sees_a_write_with_no_intervening_await`, which fails
+deterministically against the old helper on Linux -- the bug was always
+reproducible here and the macOS runner was only the first to be unlucky.
+
+What it cost is the more useful half. Of the three call sites, the
+webdav property is the one that flaked, because it asserted the `PONG`
+was present. The other two count `STREAM_REPORT`s against an upper
+bound, and a short drain makes that count too low -- so the rate
+property would have *passed* on a truncated read, measuring nothing.
+This is the "a gate that does not run looks exactly like a gate that
+passes" shape a third time, and the first instance of it inside the
+guard's own scaffolding rather than around it. The fix is in the
+helper, so all three sites are covered: `peer_drain` now awaits the
+read under a short quiet window, and the webdav property waits for the
+`PONG` by needle through `peer_wrote` instead of draining and
+searching, which costs a passing case nothing.
