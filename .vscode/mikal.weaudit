@@ -1196,10 +1196,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/ci.md",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/host_subject.rs",
       "author": "mikal"
     },
@@ -1301,10 +1297,6 @@
     },
     {
       "path": "shakenfist-spice-rdp/src",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
       "author": "mikal"
     },
     {
