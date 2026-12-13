@@ -94,6 +94,15 @@ const TEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// this is only ever paid by a case that is about to fail.
 const PEER_QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How long [`peer_drain`] waits for more before calling a socket
+/// drained.
+///
+/// Every byte it collects was written by a call that has already
+/// returned, so this waits on the IO driver and never on the channel.
+/// Far below [`PEER_QUIET_TIMEOUT`] because a drain has no needle to
+/// return early on: it is added to every call.
+const PEER_DRAIN_QUIET: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The name every `message_names::*` function returns for an opcode it
 /// has no name for. The same string `OpcodeCounters` keys on.
 const UNKNOWN_OPCODE_NAME: &str = "unknown";
@@ -341,14 +350,14 @@ fn expected_pong(id: u32) -> Vec<u8> {
 /// The accumulator holds everything the channel has written since it
 /// was built -- its own handshake included -- so the needle is searched
 /// for rather than expected at an offset.
-async fn peer_wrote(peers: &mut TestChannelPeers, needle: &[u8]) -> bool {
+async fn peer_wrote(peer: &mut tokio::net::TcpStream, needle: &[u8]) -> bool {
     let mut seen = Vec::new();
     let mut chunk = [0u8; 65536];
     loop {
         if seen.windows(needle.len()).any(|window| window == needle) {
             return true;
         }
-        match tokio::time::timeout(PEER_QUIET_TIMEOUT, peers.peer.read(&mut chunk)).await {
+        match tokio::time::timeout(PEER_QUIET_TIMEOUT, peer.read(&mut chunk)).await {
             Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return false,
             Ok(Ok(read)) => seen.extend_from_slice(&chunk[..read]),
         }
@@ -579,7 +588,7 @@ macro_rules! channel_properties {
                             Ok(false) => return Some(PING_REFUSED.to_owned()),
                             Err(why) => return Some(why),
                         }
-                        if peer_wrote(&mut peers, &expected_pong(id)).await {
+                        if peer_wrote(&mut peers.peer, &expected_pong(id)).await {
                             None
                         } else {
                             Some(PONG_MISSING.to_owned())
@@ -730,23 +739,70 @@ fn paused_runtime() -> tokio::runtime::Runtime {
 }
 
 /// Everything the channel has written to its peer and not yet had read
-/// back, without waiting for more.
+/// back, up to [`PEER_DRAIN_QUIET`] of silence.
 ///
-/// A loopback write completes into the reader's buffer, so by the time
-/// a handler has returned everything it sent is readable; a read that
-/// would block means there is nothing further rather than that the
-/// channel is slow. That is what makes this safe to call where
-/// [`peer_wrote`] would cost its whole quiet timeout.
-fn peer_drain(peer: &mut tokio::net::TcpStream) -> Vec<u8> {
+/// Reads rather than polls: `try_read` answers from the readiness flag
+/// tokio's IO driver sets and returns `WouldBlock` without making the
+/// syscall while that flag is unset, so a drain built on it calls a
+/// socket empty whenever the driver has not yet seen the write. The
+/// bytes being in the receive queue is no defence -- `try_read` never
+/// looks. Costs a quiet window on every call, unlike [`peer_wrote`],
+/// which has a needle to return early on.
+async fn peer_drain(peer: &mut tokio::net::TcpStream) -> Vec<u8> {
     let mut out = Vec::new();
     let mut chunk = [0u8; 65536];
     loop {
-        match peer.try_read(&mut chunk) {
-            Ok(0) => return out,
-            Ok(read) => out.extend_from_slice(&chunk[..read]),
-            Err(_) => return out,
+        match tokio::time::timeout(PEER_DRAIN_QUIET, peer.read(&mut chunk)).await {
+            Ok(Ok(0)) | Ok(Err(_)) | Err(_) => return out,
+            Ok(Ok(read)) => out.extend_from_slice(&chunk[..read]),
         }
     }
+}
+
+/// [`peer_drain`] sees a write that no await has been reached since.
+///
+/// The guard on the guards: every property that counts what a channel
+/// sent reads an empty drain as an empty socket, so a drain that can
+/// miss a completed write makes those counts too low and the bounds
+/// they feed pass on nothing. Written against a bare socket because
+/// the race is with the IO driver and no channel is needed to reach
+/// it -- which is also what makes it fail on every platform rather
+/// than on whichever runner is unlucky.
+#[test]
+fn peer_drain_sees_a_write_with_no_intervening_await() {
+    runtime().block_on(async {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("a listening socket");
+        let addr = listener.local_addr().expect("its address");
+        let mut peer = tokio::net::TcpStream::connect(addr)
+            .await
+            .expect("a connected peer");
+        let (mut channel_side, _) = listener.accept().await.expect("the accepted end");
+
+        channel_side
+            .write_all(b"what the channel sent")
+            .await
+            .expect("the write lands in the peer's receive queue");
+        channel_side.flush().await.expect("and is flushed");
+
+        // Nothing awaits between the flush and the drain, which is the
+        // shape every caller has: a handler call or a read loop returns
+        // and the drain follows it.
+        assert_eq!(
+            peer_drain(&mut peer).await,
+            b"what the channel sent",
+            "a drain that misses a completed write makes every count it feeds too low"
+        );
+
+        // And the other half of the contract, or the assertion above
+        // would be satisfied by a drain that blocked until something
+        // arrived: an empty socket still drains empty.
+        assert!(
+            peer_drain(&mut peer).await.is_empty(),
+            "a socket with nothing in it has to drain empty"
+        );
+    });
 }
 
 /// How many messages of type `msg_type` `bytes` frames.
@@ -1083,7 +1139,10 @@ proptest! {
                     .await?;
             }
             let wall_ms = started.elapsed().as_millis();
-            let sent = count_sent(&peer_drain(&mut peers.peer), display_client::STREAM_REPORT);
+            let sent = count_sent(
+                &peer_drain(&mut peers.peer).await,
+                display_client::STREAM_REPORT,
+            );
             Ok::<_, String>((sent, wall_ms))
         });
         let (sent, wall_ms) = match outcome {
@@ -1129,7 +1188,10 @@ async fn an_activated_report_does_send_reports() {
             .await
             .expect("stream_data must not error");
     }
-    let sent = count_sent(&peer_drain(&mut peers.peer), display_client::STREAM_REPORT);
+    let sent = count_sent(
+        &peer_drain(&mut peers.peer).await,
+        display_client::STREAM_REPORT,
+    );
     assert!(
         sent >= 1,
         "an activated stream report has to produce reports, or the rate bound guards nothing"
@@ -1787,17 +1849,12 @@ proptest! {
                 // does after it is not a property of anything.
                 return Ok(None);
             }
-            let written = peer_drain(&mut peer);
+            let answered = peer_wrote(&mut peer, &expected_pong(id)).await;
             let clients = snapshot
                 .lock()
                 .expect("lock poisoned")
                 .http_requests_received;
-            Ok(Some((
-                written
-                    .windows(expected_pong(id).len())
-                    .any(|window| window == expected_pong(id)),
-                clients,
-            )))
+            Ok(Some((answered, clients)))
         });
         let measured = match outcome {
             Ok(measured) => measured,
