@@ -831,10 +831,17 @@ jobs:
     name: skillsaw
     runs-on: [self-hosted, vm, debian-13, s]
     timeout-minutes: 15
-    needs: [check_paths]
+    # No check_paths gate, unlike the build lanes: this is a content
+    # scanner, and the filter's code_changed output excludes docs/**.
+    # Gated on it, the agent context lint skipped the one change set it
+    # exists for -- a prose-only pull request, which is where an
+    # instruction smuggled into text an agent loads would arrive.
+    # gitleaks and bidi-check are ungated for the same reason.
+    #
+    # Fork-guarded, like bidi-check and unlike gitleaks, because it
+    # runs tools/ scripts from the checkout that a fork can edit.
     if: >-
       github.event_name != 'merge_group'
-      && needs.check_paths.outputs.code_changed != 'false'
       && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository)
     concurrency:

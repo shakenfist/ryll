@@ -1168,18 +1168,20 @@ and every lint for them. Both gates still pass, because their jq
 counts a skipped dependency as success, so such a pull request
 goes through the queue without running a single build.
 
-Only the content scanners still run: `gitleaks` and `bidi-check`
-consume no filter at all, because review notes are prose, and a
-secret or a smuggled character lands in prose as easily as in
-code. They cost about fifteen seconds between them.
+Only the content scanners still run: `gitleaks`, `bidi-check` and
+`skillsaw` consume no filter at all, because review notes are
+prose, and a secret, a smuggled character or an instruction
+planted for an agent to load lands in prose as easily as in code.
 
 `check_paths` publishes two outputs, and which one a job consumes
-is decided by what the job reads:
+— or whether it consumes either — is decided by what the job
+reads:
 
 | Output | False when | Consumed by |
 |--------|-----------|-------------|
-| `code_changed` | the change is only `docs/**` or review state | the tier jobs and the lints that read source: `lint`, `build-linux`, `check-windows`, `build`, `cargo-audit`, `cargo-deny`, `shellcheck`, `offline-mount`, `skillsaw` |
+| `code_changed` | the change is only `docs/**` or review state | the tier jobs and the lints that read source: `lint`, `build-linux`, `check-windows`, `build`, `cargo-audit`, `cargo-deny`, `shellcheck`, `offline-mount` |
 | `non_review_changed` | the change is only review state | the whole-tree checks: `source-size-ratchet`, `runner-labels` |
+| neither | — | the content scanners: `gitleaks`, `bidi-check`, `skillsaw` |
 
 The whole-tree checks need the second output rather than the
 first. They measure the tree against a baseline instead of
