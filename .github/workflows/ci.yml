@@ -26,6 +26,14 @@ name: CI
 # and a secret or a smuggled character lands in documentation or a
 # review note as easily as in code.
 #
+# The whole-tree checks (source-size-ratchet, runner-labels) consume
+# check_paths' other output, non_review_changed, which skips the review
+# state and not docs/. They measure the tree rather than the diff, so
+# docs/ can change their verdict and review marks cannot. So the job
+# graph sorts into three classes, not two, and a new job has to be
+# placed in one of them: what the check reads decides, not how much of
+# the tree it reads.
+#
 # Every self-hosted job that runs code from the checkout also carries a
 # fork guard, because the `vm` runners hold the CI mesh's SSH key and
 # sfcbr credentials, and a fork can edit whatever such a job runs. The
@@ -65,6 +73,7 @@ jobs:
       pull-requests: read
     outputs:
       code_changed: ${{ steps.filter.outputs.code || 'true' }}
+      non_review_changed: ${{ steps.filter.outputs.non_review || 'true' }}
     steps:
       # Only merge_group needs a checkout: there the filter diffs
       # against base_sha with git. On pull_request it reads the changed
@@ -96,11 +105,26 @@ jobs:
           # defeats the '!REVIEWS.md' style exclusions. 'every' requires a
           # file to match ALL patterns, which is the correct semantics for
           # an "everything except the review artefacts" filter.
+          #
+          # Both keys below are that shape, and both are negative for
+          # that reason: the quantifier belongs to the step, not to a
+          # key, and under 'every' a positive key listing REVIEWS.md and
+          # the weaudit files would match nothing, because no file is
+          # both. 'code' is what the build jobs consume. 'non_review'
+          # drops the '!docs/**' line, so it is false only for a pull
+          # request that is review state and nothing else: it gates the
+          # whole-tree checks, which docs/ can affect and review marks
+          # cannot.
           predicate-quantifier: 'every'
           filters: |
             code:
               - '**'
               - '!docs/**'
+              - '!REVIEWS.md'
+              - '!.vscode/*.weaudit'
+              - '!.vscode/*.weaudit-shas.json'
+            non_review:
+              - '**'
               - '!REVIEWS.md'
               - '!.vscode/*.weaudit'
               - '!.vscode/*.weaudit-shas.json'
@@ -649,9 +673,16 @@ jobs:
   # `pre-commit run --all-files`, so without this job the check would
   # gate only commits made with hooks installed.
   #
-  # It does not consume check_paths, for the reason the hook is
-  # always_run: a source file anywhere, docs/ included, or the baseline
-  # or exclude file can change the verdict, and the job takes seconds.
+  # It consumes check_paths' non_review_changed rather than
+  # code_changed, for the reason the hook is always_run: a source file
+  # anywhere, docs/ included, or the baseline or exclude file can
+  # change the verdict, and code_changed skips docs/. Review state is
+  # the one thing that cannot change the verdict -- the ratchet
+  # measures files by extension, and neither .md nor .json is in its
+  # SOURCE_EXTENSIONS or its comment-pass map -- so a review-only pull
+  # request runs this job only to be handed a failure it did not cause.
+  # #921 was that: five files of review marks, red on a 3-line overrun
+  # in ryll/src/rdp.rs already sitting on develop.
   #
   # The merge_group exclusion is this repository's tier split, not drift
   # from the template this job was adopted from: the smoke tier is what
@@ -663,6 +694,7 @@ jobs:
     name: source size ratchet
     runs-on: [self-hosted, vm, debian-13, s]
     timeout-minutes: 15
+    needs: [check_paths]
     # Read-only: the job runs a script from the checkout and needs no
     # more. Job-level permissions replace the workflow-level ones, which
     # include `pull-requests: write` and `issues: write`.
@@ -670,9 +702,13 @@ jobs:
       contents: read
     # Fork-guarded for the same reason as the bidi scan above: it runs
     # tools/source-size-ratchet.py from the checkout, which a fork can
-    # edit.
+    # edit. !cancelled() for the reason codeql-analysis.yml's analyze
+    # job carries it: without it a check_paths that failed would skip
+    # this job, and the gates below read a skip as success.
     if: >-
-      github.event_name != 'merge_group'
+      !cancelled()
+      && github.event_name != 'merge_group'
+      && needs.check_paths.outputs.non_review_changed != 'false'
       && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository)
     concurrency:
@@ -696,19 +732,25 @@ jobs:
   # binding, no runner appears, and the job queues for a day rather than
   # going red -- so this lint is the only thing that reports it. Same
   # argument as the ratchet above for why it is a job and not only a
-  # hook. See "The Proxmox lane" in docs/ci.md.
+  # hook, and the same non_review_changed gate for the same reason: it
+  # reads workflow files, which review marks are not. See "The Proxmox
+  # lane" in docs/ci.md.
   runner-labels:
     name: runner label contract
     runs-on: [self-hosted, vm, debian-13, s]
     timeout-minutes: 15
+    needs: [check_paths]
     # It only reads files from the checkout, so it needs none of the
     # workflow-level write scopes.
     permissions:
       contents: read
     # Fork-guarded for the same reason as the checks above: it runs a
-    # script from the checkout, which a fork can edit.
+    # script from the checkout, which a fork can edit. !cancelled() as
+    # for the ratchet above.
     if: >-
-      github.event_name != 'merge_group'
+      !cancelled()
+      && github.event_name != 'merge_group'
+      && needs.check_paths.outputs.non_review_changed != 'false'
       && (github.event_name != 'pull_request'
           || github.event.pull_request.head.repo.full_name == github.repository)
     concurrency:
