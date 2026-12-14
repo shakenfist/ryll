@@ -1102,7 +1102,8 @@ rather than findings. All are filed. They are grouped by theme rather
 than one issue per row, which is this repository's own practice for
 push-audit follow-ups (#672 and #656 are the precedents); the *Issue*
 column gives the issue and, where the issue is a numbered list, the
-item within it.
+item within it. Filing them was a precondition for this plan going
+*Complete*, and it is met.
 
 | id | Issue | What |
 |----|-------|------|
