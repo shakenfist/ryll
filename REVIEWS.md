@@ -281,7 +281,7 @@ for how this works, including how to verify the attestations.
 | tools/run-shellcheck.sh | mikal | 2026-07-26 | a070aa57d157 | - |
 | tools/sign-release-tag.sh | mikal | 2026-11-08 | cc23ebc95fbc | - |
 | tools/source-size-exclude | mikal | 2026-11-23 | f85e09343c99 | - |
-| tools/source-size-ratchet.py | mikal | 2026-12-08 | fa4cad633ebc | development@facbd4fc8f02 |
+| tools/source-size-ratchet.py | mikal | 2026-12-11 | 9418050c80fc | development@0935cbc7834c |
 | tools/start-desktop-qemu.sh | mikal | 2026-09-23 | 6d1810430685 | - |
 | tools/tag-release.sh | mikal | 2026-11-08 | 16a49ce3cf6b | - |
 | tools/test-check-ci-gates.py | mikal | 2026-12-11 | beeca2204fc5 | - |
