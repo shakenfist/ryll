@@ -241,6 +241,34 @@ repos:
         pass_filenames: false
         files: ^tools/(test-)?check-ci-gates\.py$
 
+      # The workspace version as every lockfile in the tree records
+      # it. The two are refreshed by different make targets -- `lock`
+      # does not reach the detached fuzz workspace -- and a lockfile
+      # left behind fails in whichever lane resolves it next, which for
+      # the fuzz workspace is a nightly no pull request enters. The
+      # 0.4.0 bump went out that way (#902). Stdlib only, so no managed
+      # environment; -I keeps tools/ off sys.path as the checks above
+      # do.
+      - id: lockfile-versions
+        name: lockfiles record the workspace version
+        entry: python3 -I tools/check-lockfile-versions.py
+        language: system
+        # It reads every lockfile and every member manifest: the rule is
+        # a property of the tree, not of the files in the commit.
+        pass_filenames: false
+        files: (^|/)Cargo\.(toml|lock)$|^tools/(test-)?check-lockfile-versions\.py$
+
+      # And the checker, whose own failure mode is the same silence one
+      # step further out: one that reads no lockfile, matches no
+      # workspace crate or resolves every version to None passes like a
+      # clean tree.
+      - id: lockfile-versions-test
+        name: lockfile version checker unit tests
+        entry: python3 -I tools/test-check-lockfile-versions.py
+        language: system
+        pass_filenames: false
+        files: ^tools/(test-)?check-lockfile-versions\.py$
+
       # The feature parity matrix: one cell per mode in every row, and a
       # verdict the page defines at the start of every cell.
       - id: parity-matrix

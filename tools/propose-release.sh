@@ -37,18 +37,29 @@ info() { echo "==> $*"; }
 # is the same in every repository that uses this template.
 
 # Sets the release version to $1 everywhere the repository records it,
-# Cargo.lock included. The six crates inherit [workspace.package]'s
+# both lockfiles included. The six crates inherit [workspace.package]'s
 # version, but the renderer and ryll also name their sibling crates with
 # a `version =` qualifier beside the `path`, which crates.io requires and
 # which must move with it. cargo-release rewrites both (it only edits
 # Cargo.toml files, so the host's cargo need not meet the workspace's
 # MSRV). `make lock` then rewrites Cargo.lock inside the build container:
 # `make test` is --frozen, so a stale lockfile would stop the proposal.
+#
+# `make fuzz-lock` does the same for shakenfist-spice-protocol/fuzz,
+# which `lock` cannot reach: the fuzz crate detaches from the parent
+# workspace and resolves its own lockfile from the members it depends on
+# by path. Nothing in a pull request resolves that lockfile -- fuzz.yml
+# runs on cron -- so leaving it behind breaks a nightly days later
+# instead of this proposal, which is how the 0.4.0 bump went out (#902).
+# tools/check-lockfile-versions.py, which the pre-commit run below
+# invokes, is the check that refuses a tree where either lockfile has
+# been left behind; this call is what keeps it from firing.
 bump_version() {
     command -v cargo-release >/dev/null \
         || err "cargo-release is not installed; run: cargo install --locked cargo-release"
     cargo release version "$1" --workspace --execute --no-confirm
     make lock
+    make fuzz-lock
 }
 
 # The tests to run on the bumped tree before it is committed. The queue
