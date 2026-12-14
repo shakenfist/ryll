@@ -41,7 +41,7 @@ too_many_lines = "warn"
 unused_dependencies = "deny"
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 # Fixed by `ironrdp-server`, which shakenfist-spice-rdp depends on and
 # which declares 1.89 itself; a workspace whose RDP crate pulls a 1.89
