@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-compression"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -1509,7 +1509,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "byteorder",
@@ -1541,7 +1541,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-renderer"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -1567,7 +1567,7 @@ dependencies = [
 
 [[package]]
 name = "shakenfist-spice-usbredir"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "byteorder",
