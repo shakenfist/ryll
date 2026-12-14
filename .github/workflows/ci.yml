@@ -597,6 +597,22 @@ jobs:
       - name: Test the gate coverage checker
         run: python3 -I tools/test-check-ci-gates.py
 
+      # The workspace version as every lockfile records it. `make
+      # lock` does not reach the detached fuzz workspace, so a release
+      # bump can leave its lockfile behind, and the lane that resolves
+      # it is a nightly no pull request enters -- the 0.4.0 bump went
+      # out that way and the nightly broke days later (#902). Here
+      # because a commit made with hooks uninstalled would otherwise
+      # carry it in. Stdlib only, about a second.
+      - name: Check the lockfile versions
+        run: python3 -I tools/check-lockfile-versions.py
+
+      # And the checker, whose own failure mode is that silence one
+      # step further out: one that reads no lockfile or matches no
+      # workspace crate passes like a clean tree.
+      - name: Test the lockfile version checker
+        run: python3 -I tools/test-check-lockfile-versions.py
+
       # The audit range is the one part of the audit scripts whose
       # failure mode is silence, so its guards are pinned by a scratch-
       # repo smoke test. Pure git plumbing, about a second, no Docker.
