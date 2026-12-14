@@ -249,7 +249,7 @@ rather than waiting for a reviewer.
 | 3. Close the gaps | PLAN-untrusted-value-sweep-phase-03-close-the-gaps.md | Complete | 320fd49 |
 | 4. Gateway validation | PLAN-untrusted-value-sweep-phase-04-gateway-validation.md | Complete | 50283f61 |
 | 5. Regression guards | PLAN-untrusted-value-sweep-phase-05-regression-guards.md | Complete | dfd6d0dd |
-| 6. Push audit | - | Not started | |
+| 6. Push audit | PLAN-untrusted-value-sweep-phase-06-push-audit.md | In progress | |
 
 ### Phase 1: Audio geometry and notify text
 
