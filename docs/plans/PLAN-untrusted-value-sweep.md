@@ -1093,35 +1093,35 @@ larger than it. Nothing is left without a decision.
 | SEC1-10 | `MAX_HEADS` does not de-duplicate channel ids | Deliberate and documented: a four-monitor guest legitimately lists four displays with distinct ids |
 | ST6 | Two of nine new counters are on the control socket, seven snapshot-only | A documented design choice, stated on both doc pages |
 | CQ1-6 | The `inputs.rs` rename churned about eight test call sites | This is phase 5's recorded done-criterion failure. The rename was the point of the step; the churn is mechanical and changed no assertion |
-| CQ1-4, CQ1-5, CQ1-1, CQ1-2, CQ2-13 | Five refactors: splitting `properties.rs`, a `harness_impl!` macro, a `refuse!` macro, a shared `decompress_vmc`, and the fuzz target's seven identical arms | All are real and none is a defect. A refactor of working, tested code does not belong in a pull request whose subject is audit findings. Filed instead, so the next person to touch these files has the analysis |
+| CQ1-4, CQ1-5, CQ1-1, CQ1-2, CQ2-13 | Five refactors: splitting `properties.rs`, a `harness_impl!` macro, a `refuse!` macro, a shared `decompress_vmc`, and the fuzz target's seven identical arms | All are real and none is a defect. A refactor of working, tested code does not belong in a pull request whose subject is audit findings. Filed as #933 instead, so the next person to touch these files has the analysis |
 
 #### To be filed as issues
 
 These predate this plan or are larger than it, so they are issues
-rather than findings. **Not yet filed: the operator's approval is
-needed before this session opens them.** Filing them is the findings
-pull request's last task, with the issue numbers written back into
-this table; the plan does not go *Complete* while any row here is
-still unfiled.
+rather than findings. All are filed. They are grouped by theme rather
+than one issue per row, which is this repository's own practice for
+push-audit follow-ups (#672 and #656 are the precedents); the *Issue*
+column gives the issue and, where the issue is a numbered list, the
+item within it.
 
-| id | What |
-|----|------|
-| SEC1-2 | The activate-report window floor is re-fired per frame through a server-chosen `MULTI_MEDIA_TIME`, so the amplification the floor exists to stop costs one extra inbound message per frame |
-| SEC1-9 / SEC2-12 | The GLZ wait budget bounds one image, not the aggregate: a stream of images each naming one unsatisfiable reference holds the display task 100 ms apiece, and nothing refuses |
-| SEC1-1 | Whether `image_cache_cap_bytes` should be divided by `MAX_HEADS` rather than handed whole to each display. The misleading comment is fixed in the findings pull request; changing the cap's meaning is a design question with an operator-visible flag attached |
-| SEC1-5 | About ten server-driveable plain `warn!` sites left in `usbredir.rs` after the `warn_once!` sweep converted four |
-| SEC1-4, SEC1-6 | A snapshot publish per hostile message on two refusal paths; `write_buf` appended to before the overshoot check, so one packet permanently inflates its capacity |
-| SEC2-13 | Sanitised notify text can reach about 192 KiB and the 500-entry store makes about 94 MiB; the sanitiser's doc asks callers to cap the result and no caller does |
-| SEC2-15, SEC2-16, SEC2-17 | `--verbose` is level-based so a dependency logging untrusted text at `warn` still reaches the terminal unsanitised; `"`, `=` and `,` survive sanitising so `log_detail`'s field boundaries are forgeable; `w * h * 4` overflows on a 32-bit target |
-| TR1 | The Opus gate, the `CHANNELS_LIST` bound and the `START` refusal have no live-server test, and no `make test-qemu` result is recorded for these phases |
-| TR2, TR3 | `RECENTLY_CLOSED_IDS` eviction is untested and no mutant covered it; the 64 MiB decompression cap is tested at zero and cap+1 but never at the cap |
-| TR6 | The guest-to-client clipboard bound is tested through `set_host_text` rather than a real guest offer, so the guest-copy path the bound exists for is never driven |
-| CQ2-10 | Two callers decode lossily and then sanitise, one of them hand-rolling `Cow` juggling to avoid a double allocation; a `sanitise_untrusted_bytes` helper in `text.rs` removes both |
-| TR5 | Twelve assertions use `warn_once_keys().contains` against a process-wide set that is never cleared, so they cannot test "once rather than per occurrence" nor attribute a firing to their own test |
-| TR7, TR8, CQ1-3 + TR9 | The liveness property's PING arm is stateless and a synchronous spin only hangs it; the rate bound loosens on a slow runner; the `$min_refusing` floors count how many opcodes refuse rather than which |
-| CQ2-16 | Two source-size baseline raises that look like the wrong call, where a test-module split was the obvious seam |
-| CQ1-8 + ST7, CQ1-9 + ST8, CQ2-15, CQ2-20, CQ1-10 | Comment proportion and placement across `snapshots.rs`, `webdav.rs`, the `Makefile` and the web cursor, plus a counter living on `MemoryClipboard` because both sides hold the clipboard |
-| DOC2 | Four restated caps have no named constant to point at, so the code needs naming before the docs can stop quoting numbers |
+| id | Issue | What |
+|----|-------|------|
+| SEC1-2 | #930.1 | The activate-report window floor is re-fired per frame through a server-chosen `MULTI_MEDIA_TIME`, so the amplification the floor exists to stop costs one extra inbound message per frame |
+| SEC1-9 / SEC2-12 | #930.2 | The GLZ wait budget bounds one image, not the aggregate: a stream of images each naming one unsatisfiable reference holds the display task 100 ms apiece, and nothing refuses |
+| SEC1-1 | #931 | Whether `image_cache_cap_bytes` should be divided by `MAX_HEADS` rather than handed whole to each display. The misleading comment is fixed in the findings pull request; changing the cap's meaning is a design question with an operator-visible flag attached |
+| SEC1-5 | #930.3 | About ten server-driveable plain `warn!` sites left in `usbredir.rs` after the `warn_once!` sweep converted four |
+| SEC1-4, SEC1-6 | #930.4, #930.5 | A snapshot publish per hostile message on two refusal paths; `write_buf` appended to before the overshoot check, so one packet permanently inflates its capacity |
+| SEC2-13 | #930.6 | Sanitised notify text can reach about 192 KiB and the 500-entry store makes about 94 MiB; the sanitiser's doc asks callers to cap the result and no caller does |
+| SEC2-15, SEC2-16, SEC2-17 | #930.7-9 | `--verbose` is level-based so a dependency logging untrusted text at `warn` still reaches the terminal unsanitised; `"`, `=` and `,` survive sanitising so `log_detail`'s field boundaries are forgeable; `w * h * 4` overflows on a 32-bit target |
+| TR1 | #932.1 | The Opus gate, the `CHANNELS_LIST` bound and the `START` refusal have no live-server test, and no `make test-qemu` result is recorded for these phases |
+| TR2, TR3 | #932.2, #932.3 | `RECENTLY_CLOSED_IDS` eviction is untested and no mutant covered it; the 64 MiB decompression cap is tested at zero and cap+1 but never at the cap |
+| TR6 | #932.5 | The guest-to-client clipboard bound is tested through `set_host_text` rather than a real guest offer, so the guest-copy path the bound exists for is never driven |
+| CQ2-10 | #933.5 | Two callers decode lossily and then sanitise, one of them hand-rolling `Cow` juggling to avoid a double allocation; a `sanitise_untrusted_bytes` helper in `text.rs` removes both |
+| TR5 | #932.4 | Twelve assertions use `warn_once_keys().contains` against a process-wide set that is never cleared, so they cannot test "once rather than per occurrence" nor attribute a firing to their own test |
+| TR7, TR8, CQ1-3 + TR9 | #932.6-8 | The liveness property's PING arm is stateless and a synchronous spin only hangs it; the rate bound loosens on a slow runner; the `$min_refusing` floors count how many opcodes refuse rather than which |
+| CQ2-16 | #934.5 | Two source-size baseline raises that look like the wrong call, where a test-module split was the obvious seam |
+| CQ1-8 + ST7, CQ1-9 + ST8, CQ2-15, CQ2-20, CQ1-10 | #934.1-4, #933.7 | Comment proportion and placement across `snapshots.rs`, `webdav.rs`, the `Makefile` and the web cursor, plus a counter living on `MemoryClipboard` because both sides hold the clipboard |
+| DOC2 | #934.6 | Four restated caps have no named constant to point at, so the code needs naming before the docs can stop quoting numbers |
 
 #### Recorded as not findings
 
