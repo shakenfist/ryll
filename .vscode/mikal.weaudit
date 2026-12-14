@@ -1016,10 +1016,6 @@
       "author": "mikal"
     },
     {
-      "path": "Cargo.toml",
-      "author": "mikal"
-    },
-    {
       "path": "tools/proxmox-smoke.py",
       "author": "mikal"
     },
@@ -1220,10 +1216,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-rdp/Cargo.toml",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/link.rs",
       "author": "mikal"
     },
@@ -1265,10 +1257,6 @@
     },
     {
       "path": "shakenfist-spice-rdp/tests",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-rdp",
       "author": "mikal"
     },
     {

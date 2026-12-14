@@ -77,10 +77,6 @@
       "sha": "1f53f681ae0be57f075ddf35696097b2771a9b0e",
       "date": "2026-11-08"
     },
-    "Cargo.toml": {
-      "sha": "213bebf11c998456e3e53b5db8aef0270a8ba06b",
-      "date": "2026-12-11"
-    },
     "MERGE-TEMPLATE.md": {
       "sha": "0140d2ec3450f2d92a459e06b03f17b20e97eabf",
       "date": "2026-12-11"
@@ -547,10 +543,6 @@
     },
     "shakenfist-spice-protocol/tests/no_crypto_provider.rs": {
       "sha": "eeb99944e39205331fa242ec589e95937f14d4fd",
-      "date": "2026-12-13"
-    },
-    "shakenfist-spice-rdp/Cargo.toml": {
-      "sha": "a0550e3380e2027bce6e7c4306df01c837a69b42",
       "date": "2026-12-13"
     },
     "shakenfist-spice-rdp/README.md": {
