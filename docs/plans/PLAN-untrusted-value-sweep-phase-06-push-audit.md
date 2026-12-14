@@ -71,6 +71,11 @@ What the survey found instead was in the *runbook*, not the plan,
 and it is the reason this phase's steps depart from it. See
 decision 1.
 
+Line numbers cited into `PUSH-AUDIT.md` in this section and in the
+steps below are as of `9988c4f0`, before step 6g rewrote those
+regions; follow them by section name -- *Two ways this runbook is
+invoked* -- rather than by line.
+
 ### Phase 5 is complete
 
 | Check | Result |
@@ -193,13 +198,15 @@ master plan (five phases each), then `tools/source-size-baseline`,
 ### Wave 1 does not audit the range
 
 `PUSH-AUDIT.md:156-158` says content-scanning checks read each file
-at `AUDIT_HEAD`. That is true of the TODO scan, the long-line check
-and the `log_message` snapshot, and **false of everything else in
-wave 1**: `pre-commit run --all-files` (`wave1.sh:62`),
-`./scripts/check-rust.sh check` (`:69`), the Docker `cargo test
---workspace` (`:79-86`) and the raw-`println!` grep (`:116-121`)
-all run against whatever is checked out. The runbook does not say
-so. Decision 2 follows from it.
+at `AUDIT_HEAD`. In wave 1 that is true of exactly two checks, the
+long-line check and the `log_message` snapshot, and **false of
+everything else**: `pre-commit run --all-files` (`wave1.sh:65`),
+`./scripts/check-rust.sh check` (`:73`), the Docker `cargo test
+--workspace` (`:80-93`) and the raw-`println!` grep (`:123-133`)
+all run against whatever is checked out. The TODO scan reads at
+`AUDIT_HEAD` too, but it is `wave2-mechanical.sh:40-50` and not
+wave 1's at all. The runbook does not say so. Decision 2 follows
+from it.
 
 ### What the audit is likely to find
 
@@ -356,10 +363,14 @@ The five merges, in order, are `f4526760` `74e1682d` `320fd498`
 - The execution record holds wave 1's exit code, the five wave 2
   runs' exit codes and output in summary, and the step 6e triage
   table.
-- Every row of the 6e table marked `still-present` appears under
-  *Items deferred from the push audit* in the master plan, as
-  fixed, to be fixed in the findings pull request, or declined with
-  a reason. Checkable by counting: the two numbers are equal.
+- Every row of the 6e table except the withdrawn `CQ1-7` appears
+  under *Items deferred from the push audit* in the master plan, as
+  fixed in the findings pull request, declined with a reason, or to
+  be filed as an issue. Grouped ids (`FUZZ-DRAIN`,
+  `SEC1-9 / SEC2-12`, `CQ1-3 + TR9`, `CQ1-8 + ST7`, `CQ1-9 + ST8`)
+  are one row in one table and several in the other, so this is a
+  reconciliation rather than a row count; the triage table's closing
+  paragraph states the totals it comes to.
 - The two findings phase 5 already declined appear in the 6e table
   marked as decided, not as new findings, if the agents raise them.
 - The master plan's Execution table reads phase 5 `Complete` with
@@ -546,7 +557,8 @@ has:
 
 Findings that were one finding under several ids, so they are decided
 once: `FUZZ-DRAIN` = `SEC2-11` + `CQ2-11` + `CQ2-12`; `SEC2-14` +
-`CQ2-17` are one site and one edit; `CQ1-3` + `TR9` are the same
+`CQ2-17` are one site, though `SEC2-14`'s half is since declined
+(see the master plan); `CQ1-3` + `TR9` are the same
 `$min_refusing` floors; `CQ1-8` + `ST7` and `CQ1-9` + `ST8` overlap.
 
 ### The three findings that matter
@@ -569,12 +581,16 @@ the management session across all four links.
 `docs/troubleshooting.md:926-928` says "A real server leaves all of
 them at zero, so a non-zero value means something upstream is malformed
 or hostile, not that ryll is misconfigured." Two bullets below it
-disagree: `activate_reports_clamped` is raised for "an honest server
-asking for 2", and `glz_dictionary_cross_refs_abandoned` names
-`--glz-dictionary-cap-mib` -- a ryll option -- as "the benign cause".
-The GLZ case contradicts the preamble's own last clause, so an
-operator is told not to look at ryll's configuration exactly where
-ryll's configuration is the cause.
+disagree. `glz_dictionary_cross_refs_abandoned` at `:942-948` names
+`--glz-dictionary-cap-mib` -- a ryll option -- as "the benign cause",
+contradicting the preamble's own last clause, so an operator is told
+not to look at ryll's configuration exactly where ryll's
+configuration is the cause. `activate_reports_clamped` at `:937-941`
+is the same thing by inference: a window under 5 is raised to 5,
+which `docs/channel-diagnostics-audit.md:135-136` notes "an honest
+server asking for 2 also meets", so the counter fires on a bound
+acting on an honest request -- which the preamble says cannot
+happen.
 
 **`SEC1-1` (medium) -- the image-cache cap multiplies by head count.**
 `MAX_HEADS` caps displays at 16, but `session.rs:443` hands each the
@@ -618,23 +634,24 @@ author.
 Step 6g made three corrections to `PUSH-AUDIT.md`: that
 `wave2-mechanical.sh` is run once per merge with the exact range where
 a plan landed as several merges, with this plan's numbers as the worked
-example; that only the TODO, long-line and `log_message` checks read at
-`AUDIT_HEAD` while `pre-commit`, clippy, `cargo test` and the
-`println!` grep read the checkout, so wave 1's verdict is about the
-tree it runs in; and that the combined patch belongs in the session
-scratchpad rather than `/tmp`. No shared block was touched, checked by
-grepping the diff.
+example; that in wave 1 only the long-line check and the `log_message`
+snapshot read at `AUDIT_HEAD` while `pre-commit`, clippy, `cargo test`
+and the `println!` grep read the checkout, so wave 1's pass/fail
+verdict is about the tree it runs in; and that the combined patch
+belongs in the session scratchpad rather than `/tmp`. No shared block
+was touched, checked by grepping the diff. As first written the second
+correction also put the TODO scan in wave 1, where it does not live --
+it is `wave2-mechanical.sh:40-50` -- and this branch corrects that
+before it lands.
 
 The disposition of every finding is in the master plan under *Items
 deferred from the push audit*. The plan stays `In progress` for the
 findings pull request to close, per the back brief.
 
-### Step 6e: the triage table
+### Appendix: step 6e's triage table
 
-Against `develop` at `9988c4f0`, whose code is byte-identical to this
-worktree's, so every citation is a direct read. Nothing was
-`already-fixed`: no fixing commit could be named for any finding, so
-nothing was downgraded on a guess.
+The table belonging to *Step 6e: triage against `develop` at
+`9988c4f0`* above, carried to the end because it is 55 rows long.
 
 | id | Finding | Sev | Status | Current location |
 |----|---------|-----|--------|------------------|
@@ -696,6 +713,7 @@ nothing was downgraded on a guess.
 
 Fifty-five rows: the 54 findings plus `CQ1-7R`, which replaced the
 withdrawn `CQ1-7`. Of them, 52 are `still-present` or `moved`, two are
-`decided` and one is withdrawn. Every row that is not
-`decided` or withdrawn is disposed of in the master plan under *Items
-deferred from the push audit*.
+`decided` and one is withdrawn. Every row but the withdrawn `CQ1-7` is
+disposed of in the master plan under *Items deferred from the push
+audit*, the two `decided` ones as phase 5's declinations rather than as
+new ones.

@@ -91,8 +91,11 @@ lands directly on the default branch instead. A single
 commit is only ever enough when it is a merge commit.
 
 Given those commits, build the combined patch in the
-session's scratchpad directory (not `/tmp`) and hand the
-judgment agents its path, rather than a revision range:
+session's scratchpad directory -- a per-session working
+directory outside the repository, so the patch is neither
+committed by accident nor left in a world-readable `/tmp`
+-- and hand the judgment agents its path, rather than a
+revision range:
 
 ```
 for m in <the phase merge commits>; do
@@ -100,8 +103,10 @@ for m in <the phase merge commits>; do
 done > <session scratchpad directory>/plan-audit.patch
 ```
 
-The two scripts want a range rather than a patch, so give
-them the outer bounds:
+The two scripts want a range rather than a patch. Where the
+plan landed as a single merge, or as phases that all went
+through one branch, that range is the outer bounds and
+nothing further is needed:
 
 ```
 AUDIT_BASE=<first phase merge>^1
@@ -109,30 +114,31 @@ AUDIT_HEAD=<last phase merge>
 export AUDIT_BASE AUDIT_HEAD
 ```
 
-Anything unrelated that landed between those two points
-falls inside that range, so read the scripts' output as a
-superset and check each hit against the patch before
-acting on it. Where a plan's phases all landed on one
-branch, the range is exact and no filtering is needed.
-
-That filtering is needed for `wave1.sh`, which cannot be run
-per merge (it reads the tree it runs in, as described below),
-but it is needless for `wave2-mechanical.sh`. That script
-reads only git and costs nothing to run repeatedly, so where
-a plan landed as several merges, run it once per merge with
-the exact range, which removes the filtering step rather
-than managing it:
+Where a plan landed as several merges, anything unrelated
+that landed between the outer bounds falls inside them, and
+the two scripts want different things done about that.
+`wave2-mechanical.sh` reads only git and costs nothing to
+run repeatedly, so run it once per merge with the exact
+range, which deletes the filtering step rather than
+managing it:
 
 ```
 AUDIT_BASE=<m>^1 AUDIT_HEAD=<m> tools/audit/wave2-mechanical.sh
 ```
 
-`PLAN-untrusted-value-sweep` landed as five merges:
-`f4526760` (PR #815), `74e1682d` (#826), `320fd498` (#843),
-`50283f61` (#900) and `dfd6d0dd` (#922). Their union is 59
-files and +15,227 / -1,121. The outer range
-`f4526760^1..dfd6d0dd` is 240 files and +51,190 / -12,384:
-four times the diff, with 181 files of unrelated work in it.
+`wave1.sh` cannot be run per merge -- it reads the tree it
+runs in, as described below -- so it gets the outer bounds,
+and the hits from its two range-scoped advisory checks are
+read as a superset and checked against the patch before any
+of them is acted on.
+
+What that is worth, on one plan: `PLAN-untrusted-value-sweep`
+landed as five merges, `f4526760` (PR #815) through
+`dfd6d0dd` (#922). Their union is 59 files and
++15,227 / -1,121; the outer range `f4526760^1..dfd6d0dd` is
+240 files and +51,190 / -12,384 -- four times the diff, with
+181 files of unrelated work in it. (Figures as of that
+plan's close; they are cited here only for the ratio.)
 
 If the *Phase order* table records no commits — true of
 every plan written before this convention — reconstruct
@@ -173,18 +179,28 @@ rather than as a status, and that is its documented
 contract. Neither fails on a range that will not resolve
 at all: a shallow clone with no `develop` stays a NOTE.
 
-Only some of wave 1 reads each file at `AUDIT_HEAD` rather
-than out of the working tree: the TODO scan, the long-line
-check and the `log_message` snapshot. Uncommitted edits are
-not audited by those, so commit first. The rest of wave 1
-reads whatever is checked out: `pre-commit run --all-files`,
+Exactly two of wave 1's checks read each file at
+`AUDIT_HEAD` rather than out of the working tree, and both
+are advisory: the long-line check and the `log_message`
+snapshot. The TODO / FIXME / HACK / XXX scan reads at
+`AUDIT_HEAD` as well, but it belongs to
+`wave2-mechanical.sh`, not to wave 1. Uncommitted edits are
+not audited by any of the three, so commit first.
+The checks that can fail wave 1 *on the code* read whatever
+is checked out instead: `pre-commit run --all-files`,
 `./scripts/check-rust.sh check`, the Docker
-`cargo test --workspace` and the raw `println!` / `eprintln!`
-grep. Wave 1's verdict is therefore about the tree it runs
-in, not about the audit range. A failure in those stages is
-a regression on the default branch today rather than a
-defect in the audited work, so run wave 1 from a worktree at
-the default branch tip.
+`cargo test --workspace` and the raw
+`println!` / `eprintln!` grep. Wave 1's pass/fail verdict is
+therefore about the tree it runs in, not about the audit
+range, and a failure in those stages is a regression on the
+default branch today rather than a defect in the audited
+work -- so run wave 1 from a worktree at the default branch
+tip. The two advisory checks do follow the range, so their
+hits are a separate question and have to be triaged against
+the audited files; when the `log_message` check cannot find
+its directory at `AUDIT_HEAD` at all that is exit 7, which
+says the audit has gone stale rather than that the code is
+wrong.
 `tools/audit/test-audit-range.sh` pins all of that against
 a scratch repository, and runs in CI beside shellcheck.
 

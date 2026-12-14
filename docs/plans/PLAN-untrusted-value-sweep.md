@@ -1055,8 +1055,10 @@ status column in `index.md` to *Complete*.
 ### Items deferred from the push audit
 
 Phase 6 ran `PUSH-AUDIT.md` over the five phase merges and produced 54
-findings. Every one is disposed of below. The audit's own record, with
-the evidence for each, is in
+findings. One, `CQ1-7`, was withdrawn as invalid and replaced by
+`CQ1-7R`; the other 53 and `CQ1-7R` are all disposed of below, two of
+them by recording the declination phase 5 had already written. The
+audit's own record, with the evidence for each, is in
 [PLAN-untrusted-value-sweep-phase-06-push-audit.md](PLAN-untrusted-value-sweep-phase-06-push-audit.md).
 
 Findings are **fixed in the findings pull request**, **declined** with a
@@ -1072,7 +1074,7 @@ larger than it. Nothing is left without a decision.
 | FUZZ-DRAIN | Fuzz target's `drain` uses `try_read` and `feed` never yields | The same race `bc55375c` fixed in the in-tree helper. It voids two claims the target's header makes, and costs one `yield_now` and an awaited read |
 | CQ2-14 | `fuzz/Cargo.toml` claims the tree "compiles no C at all" | False, and introduced by this plan: `ring` builds C via `rustls-webpki`. The next person deciding whether a fuzz dependency is safe would rely on it |
 | CQ1-7R | `warn_once!`'s doc claims lazy message evaluation | The `format!` is eager and the registry mutex is taken on every call. The false doc already caused a reviewer in this audit to call a correct guard redundant, and it invites the same error at forty other call sites |
-| SEC2-14 + CQ2-17 | `guest_text` converts to CRLF before measuring, and its comment misstates the unit | One site, one edit: measure before converting and correct the comment together |
+| CQ2-17 | `guest_text`'s comment misstates the unit: the text is what `CF_UNICODETEXT` carries, UTF-16 code units, while `limit` is compared against UTF-8 `len()` | A one-line comment correction, on a comment whose whole job is to say which bound applies |
 | ST1, ST2, ST3 | Three `warn_once!` keys each cover two or three distinct refusals | A key that cannot tell two refusals apart silences the second one. Phase 1 set this convention; these three break it |
 | ST4, ST5 | One key hyphenated against the convention; one key whose message names a different channel | Cheap, and a key is a diagnostic contract |
 | SEC1-8 | `cross_refs_abandoned` is the one new counter on wrapping `fetch_add` | Consistency with the other eight, which all saturate |
@@ -1083,6 +1085,7 @@ larger than it. Nothing is left without a decision.
 
 | id | What | Why declined |
 |----|------|--------------|
+| SEC2-14 | `guest_text` measures after converting to CRLF, not before | Measuring after is the bound, and `guest_text` says so: what goes to the client is the CRLF form, taken under the same `limit` as the client's text, so neither direction can offer a paste the other could not carry. Measuring first would let a text of n LF lines be accepted and then sent as `limit + n` bytes, loosening the bound and breaking the symmetry with `client_text`, which measures after `crlf_to_lf` for the same reason. Only `CQ2-17`, the unit in the comment, is a defect |
 | TR4 | The property gate cannot see a refusal that returns `Ok(())` | Already declined in writing by phase 5. Closing it is a change to the gate's scoring, not a fix |
 | DEC2 | The webdav backpressure drop is unreachable from a generated sequence | Already declined in writing by phase 5. Needs a hand-built queue-filling test |
 | SEC1-3 | Taking the webdav write off the channel task grew guest-held buffering about 32-fold | Bounded, reachable only by a guest that opens 64 clients and stalls them, and honestly documented at the constant. It bought the removal of a real deadlock that wedged `PING` |
@@ -1096,7 +1099,10 @@ larger than it. Nothing is left without a decision.
 
 These predate this plan or are larger than it, so they are issues
 rather than findings. **Not yet filed: the operator's approval is
-needed before this session opens them.**
+needed before this session opens them.** Filing them is the findings
+pull request's last task, with the issue numbers written back into
+this table; the plan does not go *Complete* while any row here is
+still unfiled.
 
 | id | What |
 |----|------|
@@ -1135,11 +1141,13 @@ The unvalidated `PLAYBACK_START` geometry and the unsanitised
 filed as an issue. Issue #692 was filed by the same review and is
 owned by Phase 4.
 
-Phase 6's audit added one: the web frontend's cursor hot spot is
-clamped only when the shape is scaled down, so an in-bound shape
-carries the server's raw value to the browser, which draws the pointer
-away from where input lands. Phase 4 clamped the geometry and left the
-hot spot, which is the same finding its own scope statement aimed at.
+Phase 6's audit found one more, which is fixed in the findings pull
+request rather than on this branch -- `SEC2-10`, under *Items deferred
+from the push audit*. The web frontend's cursor hot spot is clamped
+only when the shape is scaled down, so an in-bound shape carries the
+server's raw value to the browser, which draws the pointer away from
+where input lands. Phase 4 clamped the geometry and left the hot spot,
+which is the same finding its own scope statement aimed at.
 
 ### Back brief
 
