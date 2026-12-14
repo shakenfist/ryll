@@ -211,6 +211,13 @@ class CheckLockfileVersions(unittest.TestCase):
                                              'source = "registry+https://github.com/rust-lang/crates.io-index"\n')
             self.assertEqual(CHECK.main([str(root)]), 1)
 
+    def test_malformed_lockfile_is_a_finding_not_a_traceback(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            root = tree(scratch)
+            (root / 'Cargo.lock').write_text('this is [not toml\n')
+            failures, _, _ = CHECK.check_tree(root)
+        self.assertTrue(any('Cargo.lock: is not valid TOML' in failure for failure in failures))
+
     def test_detached_lockfile_holding_no_workspace_crate_is_a_finding(self):
         # The root lock keeps the tree-wide total non-zero, so only a
         # per-lockfile floor sees the detached one go quiet.
@@ -231,7 +238,7 @@ class CheckLockfileVersions(unittest.TestCase):
         self.addCleanup(patch.stop)
         failures, checked, _ = CHECK.check_tree(REPO)
         self.assertEqual(failures, [])
-        self.assertGreaterEqual(checked, 9, 'the seven members and the fuzz workspace it pins')
+        self.assertGreaterEqual(checked, 11, 'seven members in the root lock, four path members in the fuzz lock')
 
     def test_every_refresh_command_is_called_by_bump_version(self):
         # The check demands a REFRESH entry for each lockfile; nothing

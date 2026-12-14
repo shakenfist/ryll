@@ -92,7 +92,9 @@ def member_versions(root):
     """Map each workspace member's crate name to the version its manifest gives it.
 
     Member paths are read literally, as this workspace lists them; a glob
-    entry is reported as not found rather than expanded.
+    entry is reported as not found rather than expanded. A crate cargo
+    auto-discovers as a path dependency but the manifest does not list is
+    out of scope and is not reported.
     """
     manifest = root / 'Cargo.toml'
     with manifest.open('rb') as handle:
@@ -135,10 +137,13 @@ def find_lockfiles(root):
 
 def check_lockfile(root, relative, versions):
     """Findings for one lockfile, and the number of member entries it was checked on."""
-    with (root / relative).open('rb') as handle:
-        packages = tomllib.load(handle).get('package', [])
-
     key = relative.as_posix()
+    try:
+        with (root / relative).open('rb') as handle:
+            packages = tomllib.load(handle).get('package', [])
+    except tomllib.TOMLDecodeError as error:
+        return [f'{key}: is not valid TOML ({error})'], 0
+
     fix = REFRESH.get(key)
     failures = []
     if fix is None:

@@ -267,7 +267,7 @@ repos:
         entry: python3 -I tools/test-check-lockfile-versions.py
         language: system
         pass_filenames: false
-        files: ^tools/(test-)?check-lockfile-versions\.py$
+        files: ^(tools/(test-)?check-lockfile-versions\.py|tools/propose-release\.sh|Makefile)$
 
       # The feature parity matrix: one cell per mode in every row, and a
       # verdict the page defines at the start of every cell.
