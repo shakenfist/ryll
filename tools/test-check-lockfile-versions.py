@@ -19,6 +19,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 REPO = HERE.parent
@@ -89,8 +90,16 @@ def tree(root, *, one='1.2.3', two='1.2.3', member_version=None, detached=None):
         (root / 'detached' / 'Cargo.lock').write_text(DETACHED_LOCK.format(one=detached))
     return root
 
+REAL_REFRESH = dict(CHECK.REFRESH)
+
 
 class CheckLockfileVersions(unittest.TestCase):
+
+    def setUp(self):
+        # The real table names the fuzz lockfile, which fixture trees lack.
+        patch = unittest.mock.patch.object(CHECK, 'REFRESH', {'Cargo.lock': 'make lock'})
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def check(self, **kwargs):
         with tempfile.TemporaryDirectory() as scratch:
@@ -155,13 +164,21 @@ class CheckLockfileVersions(unittest.TestCase):
         self.assertEqual(failures, [])
         self.assertEqual(checked, 2)
 
+    def test_refresh_entry_with_no_lockfile_is_a_finding(self):
+        # A deleted or moved lockfile must not leave its refresh command
+        # looking like coverage.
+        with unittest.mock.patch.object(CHECK, 'REFRESH', {'Cargo.lock': 'make lock', 'gone/Cargo.lock': 'x'}):
+            failures, _ = self.check()
+        self.assertEqual(len(failures), 1)
+        self.assertIn('gone/Cargo.lock: recorded in REFRESH but not found', failures[0])
+
     def test_build_output_and_cargo_cache_are_not_read(self):
-        # rglob would otherwise reach a lockfile per vendored crate,
-        # none of which this has any business checking.
+        # Vendored crates carry a lockfile each, none of which this has
+        # any business checking.
         with tempfile.TemporaryDirectory() as scratch:
             root = tree(scratch)
-            for skipped in ('target', '.cargo-cache'):
-                (root / skipped).mkdir()
+            for skipped in ('target', '.cargo-cache', '.cargo-tools/registry'):
+                (root / skipped).mkdir(parents=True)
                 (root / skipped / 'Cargo.lock').write_text(ROOT_LOCK.format(one='0.0.1', two='0.0.1'))
             failures, checked = CHECK.check_tree(root)
         self.assertEqual(failures, [])
@@ -197,6 +214,9 @@ class CheckLockfileVersions(unittest.TestCase):
     def test_the_real_tree_is_clean(self):
         # The assertion that would have caught #902, and the only one
         # here that reads this repository rather than a fixture.
+        patch = unittest.mock.patch.dict(CHECK.REFRESH, REAL_REFRESH, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
         failures, checked = CHECK.check_tree(REPO)
         self.assertEqual(failures, [])
         self.assertGreaterEqual(checked, 9, 'the seven members and the fuzz workspace it pins')

@@ -202,7 +202,9 @@ else runs on the host and requires:
   runs `cargo metadata` to list the workspace crates.
 - `docker` — used by `make test` (and by `pre-commit` via
   `scripts/check-rust.sh`) to run the Rust toolchain in the
-  devcontainer.
+  devcontainer. Stage 1's `make fuzz-lock` also builds the fuzz
+  devcontainer (nightly toolchain plus cargo-fuzz) on first use, which
+  needs network and some minutes.
 - `gh` — the GitHub CLI, signed in (`gh auth login`). Used in
   stage 1 to open the pull request, and in stage 2 to watch the
   release workflow and open the release page on completion.

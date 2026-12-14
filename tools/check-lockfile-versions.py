@@ -50,6 +50,7 @@ tree to check. Run with `python3 -I` so that a module planted beside it
 in tools/ cannot shadow the standard library from inside the check.
 """
 
+import os
 import pathlib
 import sys
 import tomllib
@@ -66,9 +67,10 @@ REFRESH = {
 }
 
 # Directories never descended when looking for lockfiles: build output,
-# the committed cargo cache (which holds a lockfile per vendored crate),
-# and git's own tree.
-SKIP = {'.git', 'target', '.cargo-cache', 'node_modules'}
+# the committed cargo cache and the locally installed scanners in
+# .cargo-tools (both hold a lockfile per vendored crate), and git's own
+# tree.
+SKIP = {'.git', 'target', '.cargo-cache', '.cargo-tools', 'node_modules'}
 
 
 def member_versions(root):
@@ -105,10 +107,10 @@ def member_versions(root):
 def find_lockfiles(root):
     """Every Cargo.lock in the tree, as paths relative to its root, sorted."""
     found = []
-    for path in root.rglob('Cargo.lock'):
-        if any(part in SKIP for part in path.relative_to(root).parts):
-            continue
-        found.append(path.relative_to(root))
+    for directory, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP]
+        if 'Cargo.lock' in filenames:
+            found.append((pathlib.Path(directory) / 'Cargo.lock').relative_to(root))
     return sorted(found)
 
 
@@ -162,6 +164,14 @@ def check_tree(root):
     if not lockfiles:
         failures.append('no lockfile was found, so this check read nothing')
         return failures, 0
+
+    present = {relative.as_posix() for relative in lockfiles}
+    for key in REFRESH:
+        if key not in present:
+            failures.append(
+                f'{key}: recorded in REFRESH but not found; remove the entry and its bump_version() call '
+                f'if the lockfile is gone'
+            )
 
     checked = 0
     for relative in lockfiles:

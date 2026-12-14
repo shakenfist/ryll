@@ -37,7 +37,7 @@ info() { echo "==> $*"; }
 # is the same in every repository that uses this template.
 
 # Sets the release version to $1 everywhere the repository records it,
-# both lockfiles included. The six crates inherit [workspace.package]'s
+# both lockfiles included. The seven crates inherit [workspace.package]'s
 # version, but the renderer and ryll also name their sibling crates with
 # a `version =` qualifier beside the `path`, which crates.io requires and
 # which must move with it. cargo-release rewrites both (it only edits
