@@ -512,10 +512,6 @@
       "author": "mikal"
     },
     {
-      "path": "tools/propose-release.sh",
-      "author": "mikal"
-    },
-    {
       "path": "tools/rdp-measure.sh",
       "author": "mikal"
     },
@@ -1020,10 +1016,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/releasing.md",
-      "author": "mikal"
-    },
-    {
       "path": "Cargo.toml",
       "author": "mikal"
     },
@@ -1277,10 +1269,6 @@
     },
     {
       "path": "shakenfist-spice-rdp",
-      "author": "mikal"
-    },
-    {
-      "path": ".pre-commit-config.yaml",
       "author": "mikal"
     },
     {

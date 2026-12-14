@@ -77,10 +77,6 @@
       "sha": "1f53f681ae0be57f075ddf35696097b2771a9b0e",
       "date": "2026-11-08"
     },
-    ".pre-commit-config.yaml": {
-      "sha": "184c9d627fa3530a464f0cce0d7d80ff06026eed",
-      "date": "2026-12-13"
-    },
     "Cargo.toml": {
       "sha": "213bebf11c998456e3e53b5db8aef0270a8ba06b",
       "date": "2026-12-11"
@@ -160,10 +156,6 @@
     "docs/rdp-mode-internals.md": {
       "sha": "daf310c25884324d69bd555f95755876aa258e9c",
       "date": "2026-12-13"
-    },
-    "docs/releasing.md": {
-      "sha": "2e1341f86bd7a1e2a3e3b4c309a81fd885d2bf29",
-      "date": "2026-12-11"
     },
     "docs/session-lifecycle.md": {
       "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
@@ -1016,10 +1008,6 @@
     "tools/pcap-inspect.py": {
       "sha": "2771fe57b2233883b2d7ae1039d90ecfa718dab5",
       "date": "2026-10-16"
-    },
-    "tools/propose-release.sh": {
-      "sha": "9be794dacc8a75fcea835b3eb6f9e8b532e6f79b",
-      "date": "2026-11-08"
     },
     "tools/proxmox-smoke.py": {
       "sha": "07bec6446cd71610572d991ed4fe8bbad063ccd2",
