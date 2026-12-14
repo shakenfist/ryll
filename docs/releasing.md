@@ -309,7 +309,13 @@ It also refuses a lockfile it has no refresh command for, so a new
 detached workspace fails the check until its command is recorded in the
 script's `REFRESH` table and called from `bump_version()`. That is the
 gap #902 came through -- not the stale entry, but a lockfile the bump
-did not know about.
+did not know about. A unit test pins the other half: every command in
+`REFRESH` must appear in `bump_version()`.
+
+The check covers workspace versions only. A dependency change in
+`fuzz/Cargo.toml` made without `make fuzz-lock` is still seen first by
+the nightly, the only lane that runs `--locked` against the fuzz
+lockfile.
 
 ### Stage 2: tag the merged commit
 

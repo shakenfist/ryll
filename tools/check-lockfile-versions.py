@@ -43,8 +43,13 @@ Three rules, each of which can only fail in the loud direction:
     one.
 
 Scope is the versions of the workspace's own crates. Whether the rest
-of a lockfile is up to date is what `--locked` checks, in the lane that
-uses it, where a stale third-party pin is loud and immediate.
+of a lockfile is up to date is what `--locked` checks. For the root lock
+that is every build; for the fuzz lock the only `--locked` lane is the
+nightly, so a dependency change in fuzz/Cargo.toml made without
+`make fuzz-lock` is still caught late. That gap is not closed here (see
+docs/releasing.md).
+
+Python 3.11+, standard library only (tomllib).
 
 Run with no arguments to check the repository this lives in, or pass a
 tree to check. Run with `python3 -I` so that a module planted beside it
@@ -54,7 +59,15 @@ in tools/ cannot shadow the standard library from inside the check.
 import os
 import pathlib
 import sys
-import tomllib
+
+try:
+    import tomllib
+except ImportError:  # pragma: no cover - environment, not logic
+    sys.exit(
+        'check-lockfile-versions: this check needs Python 3.11 or newer (tomllib).\n'
+        'Refusing to pass: a check that cannot read a lockfile has found nothing, '
+        'which is not the same as there being nothing to find.'
+    )
 
 # How each lockfile is refreshed. Keyed by path from the repository
 # root, because that is what a finding has to name for the reader to
@@ -72,7 +85,7 @@ REFRESH = {
 # .cargo-tools (both hold a lockfile per vendored crate), and git's own
 # tree. The walk is of the filesystem, not of git, on purpose: a stray
 # Cargo.lock (a nested worktree, a vendor directory) is a finding.
-SKIP = {'.git', 'target', '.cargo-cache', '.cargo-tools', 'node_modules'}
+SKIP = {'.git', 'target', '.cargo-cache', '.cargo-tools', 'node_modules', 'vendor', '.venv'}
 
 
 def member_versions(root):
@@ -135,7 +148,8 @@ def check_lockfile(root, relative, versions):
         failures.append(
             f'{key}: no refresh command recorded, so the release bump does not reach it; add an entry '
             f'to REFRESH in tools/check-lockfile-versions.py and call it from bump_version() in '
-            f'tools/propose-release.sh'
+            f'tools/propose-release.sh. If this is a scratch checkout or vendor directory, move it '
+            f'outside the tree or add it to SKIP'
         )
 
     checked = 0
@@ -160,16 +174,16 @@ def check_lockfile(root, relative, versions):
 
 
 def check_tree(root):
-    """Findings for the whole tree, and the number of member entries checked across it."""
+    """Findings for the whole tree, member entries checked, and lockfiles found."""
     versions, failures = member_versions(root)
     if not versions:
         failures.append('no workspace member versions could be read, so this check read nothing')
-        return failures, 0
+        return failures, 0, 0
 
     lockfiles = find_lockfiles(root)
     if not lockfiles:
         failures.append('no lockfile was found, so this check read nothing')
-        return failures, 0
+        return failures, 0, 0
 
     present = {relative.as_posix() for relative in lockfiles}
     for key in REFRESH:
@@ -188,12 +202,12 @@ def check_tree(root):
         if key in REFRESH and not count:
             failures.append(f'{key}: records no workspace crate, so this check verified nothing in it')
 
-    return failures, checked
+    return failures, checked, len(lockfiles)
 
 
 def main(argv):
     root = pathlib.Path(argv[0]) if argv else pathlib.Path(__file__).resolve().parent.parent
-    failures, checked = check_tree(root)
+    failures, checked, lockfile_count = check_tree(root)
 
     if not checked and not failures:
         # A lockfile that records none of the workspace's crates, or a
@@ -209,7 +223,7 @@ def main(argv):
 
     print(f'check-lockfile-versions: {checked} workspace crate '
           f'{"entry" if checked == 1 else "entries"} across '
-          f'{len(find_lockfiles(root))} lockfiles, clean')
+          f'{lockfile_count} lockfiles, clean')
     return 0
 
 
