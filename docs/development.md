@@ -430,11 +430,12 @@ pre-commit run --all-files
 ```
 
 The hooks need `python3` with **PyYAML** on the host (Debian:
-`python3-yaml`). Two hooks are `language: system` and run the host's
+`python3-yaml`). Several hooks are `language: system` and run the host's
 interpreter rather than an environment pre-commit builds:
-`check-fork-guards` and `ci-gates` read `.github/workflows/` with it,
-while `source-size-ratchet` and `lockfile-versions` are stdlib only.
-Without PyYAML the first two fail rather than passing quietly.
+`check-fork-guards`, `ci-gates` and `runner-labels` read
+`.github/workflows/` with it, while `source-size-ratchet` and
+`lockfile-versions` are stdlib only. Without PyYAML the first three fail
+rather than passing quietly.
 
 The pre-commit hooks run, as `.pre-commit-config.yaml` defines them:
 

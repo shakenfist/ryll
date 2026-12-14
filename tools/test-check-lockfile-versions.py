@@ -211,6 +211,18 @@ class CheckLockfileVersions(unittest.TestCase):
                                              'source = "registry+https://github.com/rust-lang/crates.io-index"\n')
             self.assertEqual(CHECK.main([str(root)]), 1)
 
+    def test_detached_lockfile_holding_no_workspace_crate_is_a_finding(self):
+        # The root lock keeps the tree-wide total non-zero, so only a
+        # per-lockfile floor sees the detached one go quiet.
+        with tempfile.TemporaryDirectory() as scratch:
+            root = tree(scratch, detached='1.2.3')
+            (root / 'detached' / 'Cargo.lock').write_text('version = 4\n')
+            with unittest.mock.patch.object(CHECK, 'REFRESH', {'Cargo.lock': 'make lock',
+                                                               'detached/Cargo.lock': 'make x'}):
+                failures, _ = CHECK.check_tree(root)
+        self.assertEqual(len(failures), 1)
+        self.assertIn('detached/Cargo.lock: records no workspace crate', failures[0])
+
     def test_the_real_tree_is_clean(self):
         # The assertion that would have caught #902, and the only one
         # here that reads this repository rather than a fixture.

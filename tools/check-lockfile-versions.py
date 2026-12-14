@@ -7,7 +7,7 @@ two lockfiles record it: the root `Cargo.lock`, which `make lock`
 rewrites, and `shakenfist-spice-protocol/fuzz/Cargo.lock`, which only
 `make fuzz-lock` reaches -- the fuzz crate detaches from the parent
 workspace (see its `[workspace]` table) and resolves its own lockfile
-from the two crates it depends on by path.
+from the members it depends on by path, directly or transitively.
 
 A lockfile left at the old version fails late and far from the edit that
 caused it. Every build path passes `--locked` or `--frozen`, so the
@@ -17,7 +17,7 @@ workspace that lane is nightly and nothing else enters it: `fuzz.yml`
 runs on cron and `workflow_dispatch`, so no pull request resolves the
 fuzz lock, and the first sign is a nightly that fails at its first step
 days after the release it came from. That is how 0.4.0 went out (#902):
-`cargo release version` moved the two crates to 0.4.0, `make lock`
+`cargo release version` moved the workspace crates to 0.4.0, `make lock`
 rewrote the root lock, and the fuzz lock kept saying 0.3.0.
 
 This check is cheap enough to run on every commit that touches a
@@ -37,9 +37,10 @@ Three rules, each of which can only fail in the loud direction:
     a new detached workspace cannot be added without deciding how the
     release bump reaches its lockfile -- which is the gap that made
     #902 possible, not the stale entry itself; and
-  * at least one such entry was checked, so a tree whose lockfiles have
-    been emptied, or a parse that silently matches nothing, does not
-    read like a clean one.
+  * at least one such entry was checked in each lockfile REFRESH names,
+    and in the tree as a whole, so a lockfile that has been emptied, or
+    a parse that silently matches nothing, does not read like a clean
+    one.
 
 Scope is the versions of the workspace's own crates. Whether the rest
 of a lockfile is up to date is what `--locked` checks, in the lane that
@@ -69,12 +70,17 @@ REFRESH = {
 # Directories never descended when looking for lockfiles: build output,
 # the committed cargo cache and the locally installed scanners in
 # .cargo-tools (both hold a lockfile per vendored crate), and git's own
-# tree.
+# tree. The walk is of the filesystem, not of git, on purpose: a stray
+# Cargo.lock (a nested worktree, a vendor directory) is a finding.
 SKIP = {'.git', 'target', '.cargo-cache', '.cargo-tools', 'node_modules'}
 
 
 def member_versions(root):
-    """Map each workspace member's crate name to the version its manifest gives it."""
+    """Map each workspace member's crate name to the version its manifest gives it.
+
+    Member paths are read literally, as this workspace lists them; a glob
+    entry is reported as not found rather than expanded.
+    """
     manifest = root / 'Cargo.toml'
     with manifest.open('rb') as handle:
         workspace = tomllib.load(handle).get('workspace', {})
@@ -178,6 +184,9 @@ def check_tree(root):
         found, count = check_lockfile(root, relative, versions)
         failures += found
         checked += count
+        key = relative.as_posix()
+        if key in REFRESH and not count:
+            failures.append(f'{key}: records no workspace crate, so this check verified nothing in it')
 
     return failures, checked
 
