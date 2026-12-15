@@ -536,10 +536,6 @@
       "author": "mikal"
     },
     {
-      "path": "README.md",
-      "author": "mikal"
-    },
-    {
       "path": "tools/lz4-fixtures/lz4_check.py",
       "author": "mikal"
     },
