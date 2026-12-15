@@ -106,6 +106,13 @@ Project reference files:
 - [AGENTS.md](https://github.com/shakenfist/ryll/blob/develop/AGENTS.md) - Guide for AI coding assistants
 - [STYLEGUIDE.md](https://github.com/shakenfist/ryll/blob/develop/STYLEGUIDE.md) - Code conventions and patterns
 
+## Commercial support and sponsorship
+
+Paid support for Ryll, commercial development and sponsorship are
+arranged with its maintainer, Michael Still: see
+[Work with us](https://mach33labs.com/work-with-us/). Bug reports and
+questions are welcome in the issue tracker either way.
+
 ## License
 
 Apache-2.0
