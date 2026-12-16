@@ -115,7 +115,7 @@ and the sections are not in numeric order.
      `shakenfist-spice-protocol`.
   2. Keep the per-connection key invariant whatever
      happens upstream; it, not the crate version, is what
-     makes the exposure nil.
+     makes the exposure negligible.
 - **Remove ignore when:** the `pkcs1` conflict clears and
   `rsa` 0.10 resolves, or we migrate off the `rsa` crate.
 
@@ -294,8 +294,8 @@ the ignored list (or, better, gets fixed).
   `tests/webrtc_h264_smoke.rs`, and the second arrives
   through `shakenfist-spice-rdp` behind the default-off `rdp`
   feature, which release builds do not enable. That makes
-  this a weaker risk than items 2 and 3, which are in the
-  shipped TLS path.
+  this a weaker risk than item 3, which is in the shipped TLS
+  path.
 - **Action plan:**
   1. Move the renderer's `webrtc_h264_smoke` dev-dependency
      from `rtp` 0.17 onto `rtc::rtp`, which the webrtc 0.20
