@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "RDP frontend for the ryll SPICE client: serves a SPICE session to stock RDP clients with IronRDP"
 readme = "README.md"
 

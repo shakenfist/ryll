@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 authors.workspace = true
 repository.workspace = true
+homepage.workspace = true
 description = "Shared SPICE rendering substrate for ryll: software framebuffer, channel handlers, session orchestration."
 readme = "README.md"
 
