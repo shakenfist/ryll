@@ -676,14 +676,6 @@
       "author": "mikal"
     },
     {
-      "path": ".cargo/audit.toml",
-      "author": "mikal"
-    },
-    {
-      "path": ".cargo",
-      "author": "mikal"
-    },
-    {
       "path": ".devcontainer/deny/Dockerfile",
       "author": "mikal"
     },
@@ -1001,10 +993,6 @@
     },
     {
       "path": "SECURITY.md",
-      "author": "mikal"
-    },
-    {
-      "path": "deny.toml",
       "author": "mikal"
     },
     {
