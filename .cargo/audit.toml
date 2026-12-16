@@ -20,8 +20,9 @@
 
 [advisories]
 ignore = [
-    # rsa Marvin timing attack. No fixed version in the ecosystem.
-    # See PLAN-supply-chain-followups.md item 2.
+    # rsa Marvin timing attack. A fixed rsa exists but cannot be
+    # resolved (pkcs1 range conflict); exposure is nil because each
+    # SPICE ticket key decrypts exactly once. See PLAN-supply-chain-followups.md item 2.
     "RUSTSEC-2023-0071",
 
     # curve25519-dalek AVX-512 scalar multiplication bug. The

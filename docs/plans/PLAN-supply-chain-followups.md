@@ -90,18 +90,29 @@ and the sections are not in numeric order.
   no key is ever queried twice. The timing on offer is the
   server's, not the client's: the server holds the private
   key and does the decryption.
-- **Attack surface:** `shakenfist-spice-protocol`'s
-  `decrypt_password`, reached from `read_auth_ticket`.
-  That is the only RSA decryption in the tree; the `ryll`
-  crate declares `rsa` directly but no longer uses it.
+- **Attack surface:** the only decryption performed by the
+  affected `rsa` 0.9.x is `shakenfist-spice-protocol`'s
+  `decrypt_password`, reached from `read_auth_ticket`; the
+  `ryll` crate declares `rsa` directly but no longer uses it.
+  No shipped ryll binary performs that decryption: it is the
+  server half of the handshake, whose consumer is the
+  kerbside proxy rewrite. The invariant above is a documented
+  contract on `generate_ticket_keypair`, not something this
+  tree enforces. The other `rsa` in the graph, a 0.10
+  release candidate, arrives through `picky`, `sspi` and
+  `winscard` behind the default-off `rdp` feature, the same
+  path and "not in a shipped artefact" argument as item 9.
 - **Action plan:**
   1. `rsa` 0.10.0 released on 2026-11-08 and fixes the
      timing leak, but cannot be resolved: `picky` pins
      `pkcs1 =0.8.0-rc.4`, in the same semver range as the
-     `pkcs1 ^0.8` that `rsa` 0.10 requires. #93 tracks the
-     chain — a `picky` release against `pkcs1` 0.8.0
-     final, then an `ironrdp-connector` release that takes
-     it.
+     `pkcs1 ^0.8` that `rsa` 0.10 requires. It clears with
+     the same `ironrdp-connector` release as item 9, once
+     `picky` moves to `pkcs1` 0.8.0 final;
+     shakenfist/ryll#93 tracks it. Pinning our own `rsa`
+     to the rc already in the tree is rejected: the
+     prerelease would reach every consumer of the published
+     `shakenfist-spice-protocol`.
   2. Keep the per-connection key invariant whatever
      happens upstream; it, not the crate version, is what
      makes the exposure nil.

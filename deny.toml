@@ -39,13 +39,15 @@ unsound = "workspace"
 ignore = [
     # RUSTSEC-2023-0071: rsa Marvin timing attack. The attack recovers
     # a key from many timed decryptions with that one key. The only
-    # decryption we do is the SPICE ticket, RSA-OAEP by protocol, and
+    # decryption in the affected rsa 0.9.x is the SPICE ticket, and
     # `generate_ticket_keypair` makes a fresh key per connection that
     # decrypts exactly one ticket, so no key is ever queried twice.
-    # rsa 0.10.0 fixes the timing leak but cannot be resolved: picky
-    # pins pkcs1 to a release candidate in the same semver range as
-    # the pkcs1 0.8.0 final rsa 0.10 requires. Tracked in #93 and
-    # PLAN-supply-chain-followups.md.
+    # The other rsa in the graph, 0.10 rc via picky/sspi/winscard, is
+    # the default-off `rdp` feature. rsa 0.10.0 fixes the timing leak
+    # but cannot be resolved: picky pins pkcs1 to a release candidate,
+    # which sits in the same semver range as the pkcs1 0.8.0 final
+    # that rsa 0.10 requires, so cargo cannot satisfy both. Tracked in
+    # shakenfist/ryll#93 and PLAN-supply-chain-followups.md item 2.
     # https://rustsec.org/advisories/RUSTSEC-2023-0071
     "RUSTSEC-2023-0071",
 
