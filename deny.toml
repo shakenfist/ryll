@@ -37,10 +37,14 @@ yanked = "deny"
 unmaintained = "workspace"
 unsound = "workspace"
 ignore = [
-    # RUSTSEC-2023-0071: rsa Marvin timing attack.
-    # No fixed version available in the ecosystem yet. Exploitation
-    # requires local timing observation of the SPICE client;
-    # realistic exposure is low. Tracked in
+    # RUSTSEC-2023-0071: rsa Marvin timing attack. The attack recovers
+    # a key from many timed decryptions with that one key. The only
+    # decryption we do is the SPICE ticket, RSA-OAEP by protocol, and
+    # `generate_ticket_keypair` makes a fresh key per connection that
+    # decrypts exactly one ticket, so no key is ever queried twice.
+    # rsa 0.10.0 fixes the timing leak but cannot be resolved: picky
+    # pins pkcs1 to a release candidate in the same semver range as
+    # the pkcs1 0.8.0 final rsa 0.10 requires. Tracked in #93 and
     # PLAN-supply-chain-followups.md.
     # https://rustsec.org/advisories/RUSTSEC-2023-0071
     "RUSTSEC-2023-0071",

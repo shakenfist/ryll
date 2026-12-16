@@ -83,27 +83,30 @@ and the sections are not in numeric order.
 
 ### 2. `rsa` 0.9.10 Marvin timing attack (RUSTSEC-2023-0071)
 
-- **Ignore rationale:** no fixed version is available in
-  the ecosystem. The RustSec advisory has been open since
-  2023. The attack requires timing observation of RSA
-  operations performed by the ryll client; the attacker
-  would need to be on the same machine or have a
-  high-precision network timing side-channel.
-- **Attack surface:** whatever uses `rsa` in our tree —
-  likely TLS key operations or SPICE ticket decryption.
-  Needs confirmation via `cargo tree -i rsa`.
+- **Ignore rationale:** the attack recovers a private key
+  from many timed decryptions with that one key.
+  `generate_ticket_keypair` makes a fresh key for every
+  connection and decrypts exactly one ticket with it, so
+  no key is ever queried twice. The timing on offer is the
+  server's, not the client's: the server holds the private
+  key and does the decryption.
+- **Attack surface:** `shakenfist-spice-protocol`'s
+  `decrypt_password`, reached from `read_auth_ticket`.
+  That is the only RSA decryption in the tree; the `ryll`
+  crate declares `rsa` directly but no longer uses it.
 - **Action plan:**
-  1. Identify direct dependents via `cargo tree -i rsa`.
-  2. Check whether our usage performs RSA operations on
-     attacker-observable timing (SPICE ticket decrypt is
-     a plausible candidate).
-  3. If yes, consider constant-time RSA alternatives
-     (`rustls`'s crypto provider, `boring-rs`, etc.) or
-     switch the SPICE auth path to a non-RSA scheme.
-  4. Track the `rsa` crate for a fix — subscribe to the
-     RustSec advisory or the `rsa` crate releases.
-- **Remove ignore when:** a patched `rsa` version ships,
-  or we migrate off the `rsa` crate.
+  1. `rsa` 0.10.0 released on 2026-11-08 and fixes the
+     timing leak, but cannot be resolved: `picky` pins
+     `pkcs1 =0.8.0-rc.4`, in the same semver range as the
+     `pkcs1 ^0.8` that `rsa` 0.10 requires. #93 tracks the
+     chain — a `picky` release against `pkcs1` 0.8.0
+     final, then an `ironrdp-connector` release that takes
+     it.
+  2. Keep the per-connection key invariant whatever
+     happens upstream; it, not the crate version, is what
+     makes the exposure nil.
+- **Remove ignore when:** the `pkcs1` conflict clears and
+  `rsa` 0.10 resolves, or we migrate off the `rsa` crate.
 
 ### 3. `rustls-pemfile` 2.2.0 unmaintained (RUSTSEC-2025-0134)
 
