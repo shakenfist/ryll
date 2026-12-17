@@ -131,9 +131,10 @@ fn main() -> Result<()> {
     })
     .expect("failed to set Ctrl+C handler");
 
-    // The library crates leave the rustls provider to the binary (SPICE TLS,
-    // axum-server). aws-lc-rs, not ring, for its post-quantum key exchange;
-    // see "The embedder chooses the rustls crypto provider" in
+    // The library crates read the process-wide rustls provider and leave
+    // installing it to the binary (SPICE TLS, RDP TLS, axum-server).
+    // aws-lc-rs, not ring, for its post-quantum key exchange; see "The
+    // embedder chooses the rustls crypto provider" in
     // docs/design-decisions.md. Idempotent.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 

@@ -299,9 +299,9 @@ conventions in `AGENTS.md` and `docs/design-decisions.md`:
   ACK handling, channel name prefix on log messages
   (e.g. `"display: ..."`, `"playback: ..."`), and sending
   channel events through `EventSink::emit()` rather than a
-  bare `mpsc` send, which is what wakes the renderer
-  ("Event-driven egui repaints rather than a polling
-  cadence" in `docs/design-decisions.md`).  The hand-paired
+  bare `mpsc` send, which is what wakes the renderer (see
+  "Event-driven egui repaints rather than a polling cadence" in
+  `docs/design-decisions.md`).  The hand-paired
   `event_tx.send(...)` / `repaint_notify.notify_one()` this
   check used to look for no longer exists; an audit of a
   branch that reintroduces the pair should say so.

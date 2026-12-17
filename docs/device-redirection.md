@@ -515,7 +515,8 @@ the [plan that built it](https://github.com/shakenfist/ryll/blob/8634fe4e378c7b2
   one reconnect.
 - **Nothing ryll sends on this channel is compressed.** It decompresses
   `SPICEVMC_COMPRESSED_DATA` from the server but never sends it; see
-  "WebDAV shares local directory via embedded HTTP server" in
+  the send-side compression note under "WebDAV shares local directory
+  via embedded HTTP server" in
   [the design decisions](design-decisions.md) for why send-side LZ4 was
   dropped rather than fixed.
 - **Known gaps.** The channel's own

@@ -62,6 +62,12 @@ degraded GitHub rendering (a literal `!!!` paragraph above an
 indented code block) is knowingly accepted. Do not "fix" them back
 to blockquotes or ASCII art.
 
+Cite `docs/design-decisions.md` entries by quoting the decision's title
+verbatim on one source line, never by number: numbers drift when
+decisions are inserted. Renaming a decision means grepping for the old
+title. Completed plans in `docs/plans/` are historical records and keep
+the numbers they were written with.
+
 Do not quote dependency versions in `docs/`. A version copied out of
 a manifest goes stale at the next bump and then reads as a claim that
 the older version is still supported; the manifests are the only
