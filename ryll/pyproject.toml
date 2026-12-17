@@ -35,7 +35,7 @@ classifiers = [
 ]
 
 [project.urls]
-"Homepage" = "https://shakenfist.com"
+"Homepage" = "https://mach33labs.com/projects/ryll/"
 "Source" = "https://github.com/shakenfist/ryll"
 "Bug Tracker" = "https://github.com/shakenfist/ryll/issues"
 
