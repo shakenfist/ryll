@@ -1,6 +1,10 @@
 {
   "version": 1,
   "files": {
+    ".cargo/audit.toml": {
+      "sha": "1b18fcc757012c3ecd4bfced52fa4abafe01d8da",
+      "date": "2026-12-18"
+    },
     ".devcontainer/Dockerfile": {
       "sha": "6c9fd633d49a305acf0f3d108692db3484b46e2e",
       "date": "2026-11-08"
@@ -29,13 +33,29 @@
       "sha": "55c965c127be1f6fb342d431401c90f799ae0ddc",
       "date": "2026-12-09"
     },
+    ".github/workflows/ci.yml": {
+      "sha": "a2d620c43be5c3b691a21760582a30b9030e4887",
+      "date": "2026-12-18"
+    },
+    ".github/workflows/codeql-analysis.yml": {
+      "sha": "d47d989db0b635f5c811da4f06f0607bcfdaf526",
+      "date": "2026-12-18"
+    },
     ".github/workflows/export-repo-config.yml": {
       "sha": "b9b3936053b8685ef0ae47f656b2f35aa62ba637",
       "date": "2026-10-05"
     },
+    ".github/workflows/fuzz.yml": {
+      "sha": "51f8c9a7db8dc46ad317c4456d9d777672d2eb46",
+      "date": "2026-12-18"
+    },
     ".github/workflows/manual-build.yml": {
       "sha": "2140c87622ed3f29a943753d7e8bcdaf65f4537f",
       "date": "2026-12-09"
+    },
+    ".github/workflows/mermaid-lint.yml": {
+      "sha": "b03b52d15c5486cd099dd93c8e75876a03e4fb1f",
+      "date": "2026-12-18"
     },
     ".github/workflows/pr-re-review.yml": {
       "sha": "b199ca07d11e89f270d28103c9c4f6ede9ee1e0e",
@@ -81,6 +101,10 @@
       "sha": "c0fc58b147072382bc18fe444c9a7b0ca5e56265",
       "date": "2026-12-11"
     },
+    "README.md": {
+      "sha": "f934640d564836b06f3b459769e1f571be011179",
+      "date": "2026-12-18"
+    },
     "REVIEW-STATE-TEMPLATE.md": {
       "sha": "6a462431712cca819d2b86ac012a8b3d9d10ae1a",
       "date": "2026-07-29"
@@ -105,13 +129,25 @@
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
     },
+    "docs/development.md": {
+      "sha": "7dc0f355f58dd4716d0f7209e278a4d5f1d62c56",
+      "date": "2026-12-18"
+    },
     "docs/device-redirection.md": {
       "sha": "4b9be93f69f5242e100bca2c41c20cfc7d5169ed",
       "date": "2026-12-11"
     },
+    "docs/diagnostics.md": {
+      "sha": "def061f600b4ca6ff7ac6589512571f807dd5116",
+      "date": "2026-12-18"
+    },
     "docs/extending.md": {
       "sha": "2849a4473e119cc48e987ae2f5a3133cdd3ecb27",
       "date": "2026-12-09"
+    },
+    "docs/features.md": {
+      "sha": "57dea571b4431fad90d637e09928bf46389cdcd7",
+      "date": "2026-12-18"
     },
     "docs/index.md": {
       "sha": "9bdff52ca680138f7d69702a18567bda29b4a911",
@@ -133,21 +169,49 @@
       "sha": "518de92ccf3999ad33e5104a4a519d0d1fb24b51",
       "date": "2026-08-18"
     },
+    "docs/multi-mode-parity.md": {
+      "sha": "75eb6b4e346ed0ddb8b3864c36d498a4f1829f1f",
+      "date": "2026-12-18"
+    },
     "docs/portability.md": {
       "sha": "dc06c44e9d9a0e7fe4888d35adb50908ab37fc7d",
       "date": "2026-10-16"
+    },
+    "docs/rdp-frontend.md": {
+      "sha": "ce52176683b91ee1098582fd24f33d1e0b0b14d5",
+      "date": "2026-12-18"
     },
     "docs/rdp-mode-internals.md": {
       "sha": "daf310c25884324d69bd555f95755876aa258e9c",
       "date": "2026-12-13"
     },
+    "docs/releasing.md": {
+      "sha": "fa608506e2ac4ecdcbaf8d4666afc15f82860ca9",
+      "date": "2026-12-18"
+    },
+    "docs/rendering-pipeline.md": {
+      "sha": "edd6b182b724fd9b37cbd7fdea5ca8e8b5be0f7f",
+      "date": "2026-12-18"
+    },
     "docs/session-lifecycle.md": {
       "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
       "date": "2026-12-09"
     },
+    "docs/spice-protocol.md": {
+      "sha": "e5745d7fdf6e3c0317eac78d92eaeba89d2edfee",
+      "date": "2026-12-18"
+    },
     "docs/troubleshooting.md": {
       "sha": "3898ad2ac6cc5e25c71b1edabf9ac9f24b8a223a",
       "date": "2026-12-13"
+    },
+    "docs/web-frontend.md": {
+      "sha": "679d6399bb650f3e9f6dcfa9ef558997b446099c",
+      "date": "2026-12-18"
+    },
+    "docs/web-mode-internals.md": {
+      "sha": "ecff5c32802df5f9a4e0ad21362520a3d3ed02c2",
+      "date": "2026-12-18"
     },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
@@ -161,6 +225,10 @@
       "sha": "7b28efecc2ff149044b41afa480331c15ef297f1",
       "date": "2026-12-11"
     },
+    "ryll/Cargo.toml": {
+      "sha": "b86254de8ced866d3de7ed5f31654b214b26bb9c",
+      "date": "2026-12-18"
+    },
     "ryll/build.rs": {
       "sha": "b0803d125978073b943df8c6a6207879c41f5157",
       "date": "2026-07-26"
@@ -172,6 +240,26 @@
     "ryll/src/app/agent_state.rs": {
       "sha": "fc4c47f87b07819e755aa39168ec5882e1ff93d6",
       "date": "2026-10-17"
+    },
+    "ryll/src/app/bug_report.rs": {
+      "sha": "13e307cb6b930afb03fa8155c4428887f5ef0d7e",
+      "date": "2026-12-18"
+    },
+    "ryll/src/app/connection.rs": {
+      "sha": "7c45c4b49f9eb0abfad7dc3a730886c8d6ca49b2",
+      "date": "2026-12-18"
+    },
+    "ryll/src/app/events.rs": {
+      "sha": "3a21862874798245eed6b095ae0a7fcf809a3817",
+      "date": "2026-12-18"
+    },
+    "ryll/src/app/mod.rs": {
+      "sha": "fd3e71517a37e3fded995330818bc279f5cb2fe1",
+      "date": "2026-12-18"
+    },
+    "ryll/src/app/notification_snapshots.rs": {
+      "sha": "d30b6f2d8de78f45844dac544be7ed532e53fefb",
+      "date": "2026-12-18"
     },
     "ryll/src/app/reconnect.rs": {
       "sha": "0bbc17516f0e7954b00487582a6ffa4ff583d9ac",
@@ -233,9 +321,17 @@
       "sha": "64cc3cece0b360ea24b10f2e5b53dcd555ec2d01",
       "date": "2026-11-22"
     },
+    "ryll/src/app/ui/stats_bar.rs": {
+      "sha": "d7ff60fbf57aad85f18d9af9aac836df8a39b791",
+      "date": "2026-12-18"
+    },
     "ryll/src/app/ui/surface.rs": {
       "sha": "567399d307c816ae8f07de8584c90f86398bd499",
       "date": "2026-12-12"
+    },
+    "ryll/src/app/ui/traffic_panel.rs": {
+      "sha": "b610bbba374e5633abc57f668097b851df4ca244",
+      "date": "2026-12-18"
     },
     "ryll/src/app/ui/usb_panel.rs": {
       "sha": "111e6384d94e0e69a4fd3bfc018ed4193abd6051",
@@ -244,6 +340,34 @@
     "ryll/src/app/ui/webdav_panel.rs": {
       "sha": "342f7aaf8da0d51f5ce46d8720a8793e58cc75c6",
       "date": "2026-12-11"
+    },
+    "ryll/src/app/ui_state.rs": {
+      "sha": "00ecb48afcfc6d860979ebd8c61c08ecf8817c0c",
+      "date": "2026-12-18"
+    },
+    "ryll/src/bugreport/assemble.rs": {
+      "sha": "f8526d0506f9494acc64fd39014c20c908e656b5",
+      "date": "2026-12-18"
+    },
+    "ryll/src/bugreport/disconnect.rs": {
+      "sha": "1b42472faf51546e09731b76cd00118ea5d9ce6d",
+      "date": "2026-12-18"
+    },
+    "ryll/src/bugreport/metadata.rs": {
+      "sha": "51c054db209ea81c062dde89260cc7095294fc1a",
+      "date": "2026-12-18"
+    },
+    "ryll/src/bugreport/mod.rs": {
+      "sha": "6676ec848a6a588dbf3640d2a9dc41017702c490",
+      "date": "2026-12-18"
+    },
+    "ryll/src/bugreport/pedantic.rs": {
+      "sha": "bcdc3c1397f9b8a9a8f25340b7a54feef90d2a88",
+      "date": "2026-12-18"
+    },
+    "ryll/src/bugreport/zip.rs": {
+      "sha": "cea4bcd73f87a4c4cd6e8940635e7a8ef823d465",
+      "date": "2026-12-18"
     },
     "ryll/src/capture.rs": {
       "sha": "b7903caf894bc2efbb869b0e13c2d02107071ad2",
@@ -256,6 +380,10 @@
     "ryll/src/display_gui.rs": {
       "sha": "2f9b12b80f25168000538e48b7b1f826149f404e",
       "date": "2026-12-11"
+    },
+    "ryll/src/lock_keys.rs": {
+      "sha": "df1aab9c6f04c8e2612100acc3b49f191586c725",
+      "date": "2026-12-18"
     },
     "ryll/src/reconnect_policy.rs": {
       "sha": "ea6dece117a787eda8c7eb2a8f01fbc41455f4a2",
@@ -597,6 +725,10 @@
       "sha": "5cb82dad4bce3e12072b1ffc7b189b019ca53844",
       "date": "2026-12-13"
     },
+    "shakenfist-spice-renderer/src/channels/usbredir.rs": {
+      "sha": "d7bf0ffc12b48277cefbb78c2746b507d647b415",
+      "date": "2026-12-18"
+    },
     "shakenfist-spice-renderer/src/channels/volume.rs": {
       "sha": "c4d93576f940ad4089e4791164bbd114e3f1ffb4",
       "date": "2026-11-07"
@@ -604,6 +736,10 @@
     "shakenfist-spice-renderer/src/channels/watchdog.rs": {
       "sha": "f5a71924c175312fc6ee96cd5e23f99703596048",
       "date": "2026-09-19"
+    },
+    "shakenfist-spice-renderer/src/channels/webdav.rs": {
+      "sha": "36e4e9d7d84a9d9c83c59066185deae5abc5708e",
+      "date": "2026-12-18"
     },
     "shakenfist-spice-renderer/src/clipboard.rs": {
       "sha": "37372e892f28cf050b8835f8259b483fa6793ddf",
@@ -768,6 +904,10 @@
     "shakenfist-spice-renderer/tests/encoder_smoke.rs": {
       "sha": "ddf75a7edc8fef716eaf555e4577a64a65ed4375",
       "date": "2026-08-18"
+    },
+    "shakenfist-spice-renderer/tests/handler_allocation.rs": {
+      "sha": "9e007861da1bc4c7b7cc33d8d4ce5171884da74f",
+      "date": "2026-12-18"
     },
     "shakenfist-spice-renderer/tests/headless_connect_failure.rs": {
       "sha": "61dfb37eb973efec10fa13ff8cf9e4ea4ffde886",
@@ -1064,6 +1204,10 @@
     "tools/test-publish-crates.sh": {
       "sha": "dda29bb76b53042fa0e0bd8a6a5491e728548653",
       "date": "2026-12-11"
+    },
+    "tools/test-rdp-smoke.py": {
+      "sha": "89bf2f70442732e6b579722e2224985f7168966d",
+      "date": "2026-12-18"
     },
     "tools/test-report-fuzz-failure.sh": {
       "sha": "edd00b0e12aa875fee9baf1cb1355b0f15988564",
