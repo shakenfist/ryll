@@ -1113,7 +1113,7 @@ impl WebdavChannel {
     // decompresses from byte 5 -- could not read ryll's own output.
     // Removed rather than fixed: it only pays on large GET responses, and
     // only if the server handles `COMPRESSED_DATA` from a client at all,
-    // neither of which has been measured. See design decision 11.
+    // neither of which has been measured.
 
     async fn send_ack(&mut self) -> Result<()> {
         let msg = make_message(spicevmc_client::ACK, &[]);
