@@ -329,10 +329,6 @@
       "sha": "ed18e13bae620b5e684caf735f361982d52b32fb",
       "date": "2026-08-02"
     },
-    "shakenfist-spice-compression/Cargo.toml": {
-      "sha": "a3905835a4c683595547ea519746916abb51250a",
-      "date": "2026-12-10"
-    },
     "shakenfist-spice-compression/README.md": {
       "sha": "e8da214c85ed5a5ed823fefb9ff73a194c361c13",
       "date": "2026-12-13"
@@ -400,10 +396,6 @@
     "shakenfist-spice-compression/tests/glz_shared_source.rs": {
       "sha": "f2d1e4f85a1f732f6c768cc2c12c4b1b9d3800ff",
       "date": "2026-12-10"
-    },
-    "shakenfist-spice-protocol/Cargo.toml": {
-      "sha": "8f4f4b90fbc444c2041daa3cd34b897d63d6abdd",
-      "date": "2026-12-13"
     },
     "shakenfist-spice-protocol/README.md": {
       "sha": "d351949829c6c7df10fc029cfaa039c0e0fdc5a5",
@@ -788,10 +780,6 @@
     "shakenfist-spice-renderer/tests/webrtc_h264_smoke.rs": {
       "sha": "63fc6170862401d8fca9313824a2cfea785719a6",
       "date": "2026-12-11"
-    },
-    "shakenfist-spice-usbredir/Cargo.toml": {
-      "sha": "8339c8126af209dd7c2e165e8defd2087c88cad6",
-      "date": "2026-09-19"
     },
     "shakenfist-spice-usbredir/README.md": {
       "sha": "0187a350db60c8203eb81818b207d89bc35ea77d",

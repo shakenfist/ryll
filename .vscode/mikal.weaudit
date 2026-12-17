@@ -212,10 +212,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-usbredir/Cargo.toml",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-webrtc/tests/lifecycle.rs",
       "author": "mikal"
     },
@@ -636,10 +632,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-usbredir",
-      "author": "mikal"
-    },
-    {
       "path": "tools/check-bidi.sh",
       "author": "mikal"
     },
@@ -737,10 +729,6 @@
     },
     {
       "path": "docs/index.md",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-compression/Cargo.toml",
       "author": "mikal"
     },
     {
@@ -1169,10 +1157,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/channels/display",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-protocol/Cargo.toml",
       "author": "mikal"
     },
     {
