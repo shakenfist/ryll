@@ -233,10 +233,6 @@
       "sha": "b0803d125978073b943df8c6a6207879c41f5157",
       "date": "2026-07-26"
     },
-    "ryll/pyproject.toml": {
-      "sha": "0756b44f85a528b982c09d93a507ce33cea2545b",
-      "date": "2026-10-17"
-    },
     "ryll/src/app/agent_state.rs": {
       "sha": "fc4c47f87b07819e755aa39168ec5882e1ff93d6",
       "date": "2026-10-17"
