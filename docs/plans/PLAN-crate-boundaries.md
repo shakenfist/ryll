@@ -378,9 +378,10 @@ feature is small — is false until the web crate exists.
 file; the work is placing it where it will be found and keeping
 it short.
 
-Add a new decision (next free number; the title below is the stable handle) to `docs/design-decisions.md`: *a single-session
-frontend and a multi-tenant gateway are different products, and
-the transcodes in ryll are the former*. It states the distinction,
+Add a decision titled
+"A single-session frontend and a multi-tenant gateway are different products"
+(next free number) to `docs/design-decisions.md`. It argues that the transcodes in ryll
+are the former. It states the distinction,
 why `--web` and `--rdp` stay in ryll even once Kerbside has its
 own, and that the crate split is what lets both exist without a
 second implementation. It is prose, not a survey: the
@@ -564,7 +565,9 @@ an opt-in Kerbside feature. It must:
   why: they cost ryll little once the crates are right, they are
   how the transcodes are developed and debugged, they serve users
   with no Kerbside in the path, and `--web` is how ryll is
-  dogfooded against Kasm. Point at the single-session-frontend decision added in phase 1.
+  dogfooded against Kasm. Point at the decision
+  "A single-session frontend and a multi-tenant gateway are different products"
+  added in phase 1.
 - Carry open question 5 forward as the first thing its own phase 1
   must decide.
 
@@ -1025,8 +1028,8 @@ Makefile wraps cargo in the devcontainer.
 We will know when this plan has been successfully implemented
 because the following statements will be true:
 
-* `docs/design-decisions.md` records why a single-session
-  frontend and a multi-tenant gateway are different products, and
+* `docs/design-decisions.md` has the decision
+  "A single-session frontend and a multi-tenant gateway are different products", and
   the decision "The crates are workspace members, not separate repositories" records the trigger for extracting a crate to its
   own repository, with the 2026-11-21 baseline.
 * No published `shakenfist-spice-*` crate declares an MSRV it
