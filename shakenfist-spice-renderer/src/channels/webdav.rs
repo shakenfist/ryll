@@ -1105,8 +1105,8 @@ impl WebdavChannel {
     }
 
     // Everything this channel sends goes out through `send_data`
-    // uncompressed. The dead `send_compressed_data` framed `[1][u32
-    // uncompressed_len][compress_prepend_size(data)]`, and
+    // uncompressed. The dead `send_compressed_data` framed
+    // `[1][u32 uncompressed_len][compress_prepend_size(data)]`, and
     // `compress_prepend_size` writes a length of its own, so the length
     // went out twice and `handle_vmc_compressed_data`, which decompresses
     // from byte 5, could not read ryll's own output. Removed rather than

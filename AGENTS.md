@@ -63,10 +63,12 @@ indented code block) is knowingly accepted. Do not "fix" them back
 to blockquotes or ASCII art.
 
 Cite `docs/design-decisions.md` entries by quoting the decision's title
-verbatim on one source line, never by number: numbers drift when
-decisions are inserted. Renaming a decision means grepping for the old
-title. Keep the quoted title unbroken on one line; where a title is too
-long for that, quote its unique leading clause. Completed plans in
+verbatim on one source line, never by number or line range: both drift
+when decisions are inserted or edited above them. Renaming a decision
+means grepping for the old title. Keep the quoted title unbroken on one
+line; where a title is wrapped across source lines in
+`docs/design-decisions.md` or too long to quote whole, quote its unique
+leading clause, and grep for that clause when renaming. Completed plans in
 `docs/plans/` keep the numbers they were written with; live documents
 such as `docs/plans/OPEN-QUESTIONS.md` follow the title rule.
 

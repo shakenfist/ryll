@@ -380,11 +380,10 @@ it short.
 
 Add a decision titled
 "A single-session frontend and a multi-tenant gateway are different products"
-(next free number) to `docs/design-decisions.md`. It argues that the transcodes in ryll
-are the former. It states the distinction,
-why `--web` and `--rdp` stay in ryll even once Kerbside has its
-own, and that the crate split is what lets both exist without a
-second implementation. It is prose, not a survey: the
+(next free number) to `docs/design-decisions.md`. It states that the
+transcodes in ryll are the single-session kind, why `--web` and `--rdp`
+stay in ryll even once Kerbside has its own, and that the crate split is
+what lets both exist without a second implementation. It is prose, not a survey: the
 length of "The crates are workspace members, not separate repositories" is the model.
 
 Extend the *Crate boundaries* section of `ARCHITECTURE.md` by one
@@ -1029,7 +1028,8 @@ We will know when this plan has been successfully implemented
 because the following statements will be true:
 
 * `docs/design-decisions.md` has the decision
-  "A single-session frontend and a multi-tenant gateway are different products", and
+  "A single-session frontend and a multi-tenant gateway are different products"
+  and records why they are, and
   the decision "The crates are workspace members, not separate repositories" records the trigger for extracting a crate to its
   own repository, with the 2026-11-21 baseline.
 * No published `shakenfist-spice-*` crate declares an MSRV it
