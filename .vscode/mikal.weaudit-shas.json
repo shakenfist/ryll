@@ -129,14 +129,6 @@
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
     },
-    "docs/development.md": {
-      "sha": "7dc0f355f58dd4716d0f7209e278a4d5f1d62c56",
-      "date": "2026-12-18"
-    },
-    "docs/device-redirection.md": {
-      "sha": "4b9be93f69f5242e100bca2c41c20cfc7d5169ed",
-      "date": "2026-12-11"
-    },
     "docs/diagnostics.md": {
       "sha": "def061f600b4ca6ff7ac6589512571f807dd5116",
       "date": "2026-12-18"
@@ -180,10 +172,6 @@
     "docs/rdp-frontend.md": {
       "sha": "ce52176683b91ee1098582fd24f33d1e0b0b14d5",
       "date": "2026-12-18"
-    },
-    "docs/rdp-mode-internals.md": {
-      "sha": "daf310c25884324d69bd555f95755876aa258e9c",
-      "date": "2026-12-13"
     },
     "docs/releasing.md": {
       "sha": "fa608506e2ac4ecdcbaf8d4666afc15f82860ca9",
@@ -732,10 +720,6 @@
     "shakenfist-spice-renderer/src/channels/watchdog.rs": {
       "sha": "f5a71924c175312fc6ee96cd5e23f99703596048",
       "date": "2026-09-19"
-    },
-    "shakenfist-spice-renderer/src/channels/webdav.rs": {
-      "sha": "36e4e9d7d84a9d9c83c59066185deae5abc5708e",
-      "date": "2026-12-18"
     },
     "shakenfist-spice-renderer/src/clipboard.rs": {
       "sha": "37372e892f28cf050b8835f8259b483fa6793ddf",

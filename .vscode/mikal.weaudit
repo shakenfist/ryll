@@ -980,10 +980,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/device-redirection.md",
-      "author": "mikal"
-    },
-    {
       "path": "tools/proxmox-smoke.py",
       "author": "mikal"
     },
@@ -1085,10 +1081,6 @@
     },
     {
       "path": "shakenfist-spice-protocol/src/host_subject.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "docs/rdp-mode-internals.md",
       "author": "mikal"
     },
     {
@@ -1356,10 +1348,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/development.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/diagnostics.md",
       "author": "mikal"
     },
@@ -1401,10 +1389,6 @@
     },
     {
       "path": ".github/workflows",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/webdav.rs",
       "author": "mikal"
     }
   ],
