@@ -133,8 +133,9 @@ fn main() -> Result<()> {
 
     // The libraries read the process-wide rustls provider (SPICE/RDP TLS,
     // axum-server); the binary installs it. aws-lc-rs, not ring, for
-    // post-quantum key exchange: see "The embedder chooses the rustls
-    // crypto provider" in docs/design-decisions.md. Idempotent.
+    // post-quantum key exchange: see
+    // "The embedder chooses the rustls crypto provider" in
+    // docs/design-decisions.md. Idempotent.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     // Optional tokio-console initialisation for the K1 hang

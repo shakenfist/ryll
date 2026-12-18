@@ -1106,12 +1106,14 @@ impl WebdavChannel {
 
     // Everything this channel sends goes out through `send_data`
     // uncompressed. The dead `send_compressed_data` that used to be here
-    // wrote the length twice (`compress_prepend_size` adds its own), so
+    // framed `[1][u32 len][compress_prepend_size(data)]`, and
+    // `compress_prepend_size` writes a length of its own, so
     // `handle_vmc_compressed_data`, which decompresses from byte 5, could
     // not read ryll's own output. Removed rather than fixed: it only pays
     // on large GET responses, if the server accepts `COMPRESSED_DATA` from
-    // a client. Measure both first: "WebDAV shares local directory via
-    // embedded HTTP server" in docs/design-decisions.md.
+    // a client. Measure those two first:
+    // "WebDAV shares local directory via embedded HTTP server"
+    // in docs/design-decisions.md.
 
     async fn send_ack(&mut self) -> Result<()> {
         let msg = make_message(spicevmc_client::ACK, &[]);

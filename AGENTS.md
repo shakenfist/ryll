@@ -65,8 +65,10 @@ to blockquotes or ASCII art.
 Cite `docs/design-decisions.md` entries by quoting the decision's title
 verbatim on one source line, never by number: numbers drift when
 decisions are inserted. Renaming a decision means grepping for the old
-title. Completed plans in `docs/plans/` are historical records and keep
-the numbers they were written with.
+title. Keep the quoted title unbroken on one line; where a title is too
+long for that, quote its unique leading clause. Completed plans in
+`docs/plans/` keep the numbers they were written with; live documents
+such as `docs/plans/OPEN-QUESTIONS.md` follow the title rule.
 
 Do not quote dependency versions in `docs/`. A version copied out of
 a manifest goes stale at the next bump and then reads as a claim that
