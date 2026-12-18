@@ -229,8 +229,8 @@ a claim rather than a fact.
 
 ### Why the crates stay in ryll
 
-Decision 27 in `docs/design-decisions.md` already argues this and
-the argument holds: one commit and one `Cargo.lock` for a type
+The decision "The crates are workspace members, not separate repositories" in
+`docs/design-decisions.md` already argues this and the argument holds: one commit and one `Cargo.lock` for a type
 change and every call site, one CI and pre-commit configuration,
 and versioning as a set so the independent versioning a separate
 repository buys goes unused. ryll is overwhelmingly the heaviest

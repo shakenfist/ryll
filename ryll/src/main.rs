@@ -135,6 +135,7 @@ fn main() -> Result<()> {
     // process-wide default (SPICE/RDP TLS), as does axum-server in web
     // mode. aws-lc-rs, not ring, for post-quantum key exchange; see
     // "The embedder chooses the rustls crypto provider" in docs/design-decisions.md.
+    // An already-installed provider is not an error, hence the discarded Result.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     // Optional tokio-console initialisation for the K1 hang
