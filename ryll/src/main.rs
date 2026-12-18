@@ -132,9 +132,9 @@ fn main() -> Result<()> {
     .expect("failed to set Ctrl+C handler");
 
     // The library crates enable no rustls provider feature and read the
-    // process-wide default, so this is where the binary chooses
-    // aws-lc-rs for the SPICE TLS and axum-server paths; see design
-    // decision 29 in docs/design-decisions.md. Idempotent.
+    // process-wide default, so this picks aws-lc-rs for SPICE and RDP TLS and
+    // web-mode axum-server; see "The embedder chooses the rustls crypto provider"
+    // in docs/design-decisions.md. Already installed is fine.
     let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
 
     // Optional tokio-console initialisation for the K1 hang
