@@ -571,7 +571,8 @@ was written from the tree as it stood on adoption and is a starting
 point rather than an endorsement. `tools/comment-block-exclude` is the
 comment pass's own exclude file, in the format of
 `tools/source-size-exclude`, and holds the vendored sfui copy and the
-byte-identical copies of shakenfist/development templates, whose comments can only change in the template.
+byte-identical copies of shakenfist/development templates, whose
+comments can only change in the template.
 
 The script is vendored byte-for-byte from shakenfist/development's
 `templates/source-size-ratchet/`, so one review of the template covers
