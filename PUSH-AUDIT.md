@@ -415,13 +415,13 @@ copy lives in shakenfist/development at
 
 !!! note "In this project"
 
-    ryll does not baseline comment blocks, so the last bullet's hook
-    never fires here. `tools/source-size-ratchet.py` carries the
-    comment pass, but `tools/comment-block-baseline` does not exist,
-    so the script reports how many blocks over fifteen lines it found
-    and passes. Every judgement about comment length on this
-    repository is therefore the auditor's, with nothing mechanical
-    behind it.
+    The last bullet is enforced here. `tools/comment-block-baseline`
+    holds every file with a comment block over fifteen lines, so a
+    change that lengthens one, or adds one, fails the
+    `source-size-ratchet` hook and its CI job until the file's entry is
+    raised by hand. Check that the pull request description gives the
+    reason for each raised entry. See "Source file size" in
+    `docs/development.md`.
 
 <!-- shared-block: source-file-size v2 -->
 Source file size (shared block; do not edit -- the canonical
