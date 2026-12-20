@@ -33,10 +33,6 @@
       "sha": "55c965c127be1f6fb342d431401c90f799ae0ddc",
       "date": "2026-12-09"
     },
-    ".github/workflows/ci.yml": {
-      "sha": "a2d620c43be5c3b691a21760582a30b9030e4887",
-      "date": "2026-12-18"
-    },
     ".github/workflows/codeql-analysis.yml": {
       "sha": "d47d989db0b635f5c811da4f06f0607bcfdaf526",
       "date": "2026-12-18"
