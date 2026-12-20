@@ -1414,6 +1414,70 @@
     {
       "path": "docs/rdp-mode-internals.md",
       "author": "mikal"
+    },
+    {
+      "path": "ryll/src/traffic/budget.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/traffic/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/traffic/ring.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/traffic",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/snapshot/keyboard.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/snapshot/mod.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/snapshot",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/auto_snapshot.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/config.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/input_egui.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/main.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/notifications.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/rdp.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/testsupport.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/pyproject.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "ryll/src/web/server.rs",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],

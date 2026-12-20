@@ -245,6 +245,10 @@
       "sha": "b0803d125978073b943df8c6a6207879c41f5157",
       "date": "2026-07-26"
     },
+    "ryll/pyproject.toml": {
+      "sha": "9edd00169a90bc5ffa8738382d17a1156b978bab",
+      "date": "2026-12-21"
+    },
     "ryll/src/app/agent_state.rs": {
       "sha": "fc4c47f87b07819e755aa39168ec5882e1ff93d6",
       "date": "2026-10-17"
@@ -353,6 +357,10 @@
       "sha": "00ecb48afcfc6d860979ebd8c61c08ecf8817c0c",
       "date": "2026-12-18"
     },
+    "ryll/src/auto_snapshot.rs": {
+      "sha": "3c232ae9214c9bed311eb703538611e592a1b834",
+      "date": "2026-12-21"
+    },
     "ryll/src/bugreport/assemble.rs": {
       "sha": "f8526d0506f9494acc64fd39014c20c908e656b5",
       "date": "2026-12-18"
@@ -385,13 +393,33 @@
       "sha": "058ef513df12824921acda54af01c9b1893f4197",
       "date": "2026-10-17"
     },
+    "ryll/src/config.rs": {
+      "sha": "1475556e50ac8ab188448fd100771911bf5842b2",
+      "date": "2026-12-21"
+    },
     "ryll/src/display_gui.rs": {
       "sha": "2f9b12b80f25168000538e48b7b1f826149f404e",
       "date": "2026-12-11"
     },
+    "ryll/src/input_egui.rs": {
+      "sha": "d33c654c20667dc73e89fa1c65c7462eed8247de",
+      "date": "2026-12-21"
+    },
     "ryll/src/lock_keys.rs": {
       "sha": "df1aab9c6f04c8e2612100acc3b49f191586c725",
       "date": "2026-12-18"
+    },
+    "ryll/src/main.rs": {
+      "sha": "b9217541f5d9acbfd689c0ab5b2e999174ae4042",
+      "date": "2026-12-21"
+    },
+    "ryll/src/notifications.rs": {
+      "sha": "c2001410d7962f64f8693eaddab79c3241db1e2e",
+      "date": "2026-12-21"
+    },
+    "ryll/src/rdp.rs": {
+      "sha": "0d8c56a556c754776a505fe8cbdcc8bd25bca618",
+      "date": "2026-12-21"
     },
     "ryll/src/reconnect_policy.rs": {
       "sha": "ea6dece117a787eda8c7eb2a8f01fbc41455f4a2",
@@ -401,9 +429,33 @@
       "sha": "49e01fb6f74b107664fad7fa1de33dbb787a17c5",
       "date": "2026-10-17"
     },
+    "ryll/src/snapshot/keyboard.rs": {
+      "sha": "ce0b3f4fb93cc78c659f0ae38966b50defb027b4",
+      "date": "2026-12-21"
+    },
+    "ryll/src/snapshot/mod.rs": {
+      "sha": "a71e24501a86e4aab9723bfa36b6c730aa18d7d4",
+      "date": "2026-12-21"
+    },
     "ryll/src/streaming_state.rs": {
       "sha": "870a8185150d6e98e73ba93e2f4c0129f4e90aaf",
       "date": "2026-11-22"
+    },
+    "ryll/src/testsupport.rs": {
+      "sha": "83070d31987aa021b6d831f62a54d6f247628b15",
+      "date": "2026-12-21"
+    },
+    "ryll/src/traffic/budget.rs": {
+      "sha": "04e3dedaf838906f1e038970046cf42c024ee5af",
+      "date": "2026-12-21"
+    },
+    "ryll/src/traffic/mod.rs": {
+      "sha": "06b91a09d1c2dfbe69c95371e5d33c2b3f83d6a2",
+      "date": "2026-12-21"
+    },
+    "ryll/src/traffic/ring.rs": {
+      "sha": "5b3931413a5aab361b2568612a160b809e5babee",
+      "date": "2026-12-21"
     },
     "ryll/src/web/assets.rs": {
       "sha": "14bf58b6af695a60888196dc18be4d8f69c2ed8c",
@@ -452,6 +504,10 @@
     "ryll/src/web/scancode_parity.rs": {
       "sha": "2f9c17f4e84473a599b3a44d66ae38505dde98fd",
       "date": "2026-12-11"
+    },
+    "ryll/src/web/server.rs": {
+      "sha": "3f722bf71f6f5c16ba87baea7371820d1d1b49b6",
+      "date": "2026-12-21"
     },
     "ryll/src/web/signalling.rs": {
       "sha": "4e915c119714feae55f3ad02f9692de2b67080d2",
