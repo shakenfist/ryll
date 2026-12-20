@@ -1,8 +1,9 @@
 # Vendored verbatim from shakenfist/sfui by that repository's
 # tools/vendor.sh, and reviewed there rather than here: a finding in
 # this copy has to be fixed upstream and re-vendored, or the next sync
-# discards it. The comment pass reads morphdom-umd.js in it, which
-# holds a 26-line block of third-party licence and header text.
+# discards it. The comment pass reads morphdom-umd.js in it, whose
+# 26-line run of commented-out alternative implementations is one
+# block: the blank line inside it does not split one.
 ryll/src/web/assets/sfui/
 
 # Byte-identical copies of shakenfist/development templates. Their
@@ -11,7 +12,6 @@ ryll/src/web/assets/sfui/
 # re-sync that lengthens one. A copy edited away from its template
 # is this repository's own again and belongs in the baseline.
 .github/workflows/codeql-analysis.yml
-.github/workflows/export-repo-config.yml
 .github/workflows/mermaid-lint.yml
 .github/workflows/prune-reviews.yml
 tools/ci-prune-reviews.sh

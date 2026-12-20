@@ -420,7 +420,7 @@ copy lives in shakenfist/development at
     change that lengthens one, or adds one, fails the
     `source-size-ratchet` hook and its CI job until the file's entry is
     raised by hand. Check that the pull request description gives the
-    reason for each raised entry. See "Source file size" in
+    reason for each raised entry. See "The source size ratchet" in
     `docs/development.md`.
 
 <!-- shared-block: source-file-size v2 -->

@@ -453,7 +453,7 @@ The pre-commit hooks run, as `.pre-commit-config.yaml` defines them:
 - **docs-line-references** - documentation naming source by line number
 - **parity-matrix** - the shape and verdicts of
   `docs/multi-mode-parity.md`
-- **source-size-ratchet** - file-length ratchet, described below
+- **source-size-ratchet** - file-length and comment-block ratchet, described below
 - **check-fork-guards** - that every self-hosted job reachable from a
   fork pull request keeps its guard, described with the threat model
   in [docs/ci.md](ci.md)
