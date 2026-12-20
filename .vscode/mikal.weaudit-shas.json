@@ -117,6 +117,18 @@
       "sha": "aae995e6645b33813fb2570d0e0819a5be05c9e3",
       "date": "2026-11-23"
     },
+    "docs/channel-diagnostics-audit.md": {
+      "sha": "75e78054a639c07f2a1a79069817295b809fef37",
+      "date": "2026-12-21"
+    },
+    "docs/ci.md": {
+      "sha": "75c72c2b181b161db2230ab7f7193074ef6fdd1b",
+      "date": "2026-12-21"
+    },
+    "docs/configuration.md": {
+      "sha": "a0830c7cc03c3825271600c48f395353f60f245b",
+      "date": "2026-12-21"
+    },
     "docs/control-socket-protocol.md": {
       "sha": "89aee762166c425289225917a301e978142723bb",
       "date": "2026-12-13"
@@ -128,6 +140,14 @@
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
+    },
+    "docs/development.md": {
+      "sha": "b53f0de76030fb71cdafa1f8c8da855aec8b8fb7",
+      "date": "2026-12-21"
+    },
+    "docs/device-redirection.md": {
+      "sha": "afde9f71912318dee6cc6adaac5f4dd7812182d3",
+      "date": "2026-12-21"
     },
     "docs/diagnostics.md": {
       "sha": "def061f600b4ca6ff7ac6589512571f807dd5116",
@@ -172,6 +192,10 @@
     "docs/rdp-frontend.md": {
       "sha": "ce52176683b91ee1098582fd24f33d1e0b0b14d5",
       "date": "2026-12-18"
+    },
+    "docs/rdp-mode-internals.md": {
+      "sha": "c1d8fdf696d76a30aae4ddbea130fa7654d74b97",
+      "date": "2026-12-21"
     },
     "docs/releasing.md": {
       "sha": "fa608506e2ac4ecdcbaf8d4666afc15f82860ca9",
