@@ -521,6 +521,10 @@
       "sha": "ed18e13bae620b5e684caf735f361982d52b32fb",
       "date": "2026-08-02"
     },
+    "shakenfist-spice-compression/Cargo.toml": {
+      "sha": "4a73ffa06f401e4f7a7a1b88e11d3370ef096bad",
+      "date": "2026-12-21"
+    },
     "shakenfist-spice-compression/README.md": {
       "sha": "e8da214c85ed5a5ed823fefb9ff73a194c361c13",
       "date": "2026-12-13"
