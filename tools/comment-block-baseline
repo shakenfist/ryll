@@ -13,7 +13,7 @@
 
 19 19 .cargo/audit.toml
 16 16 .github/actions/cargo-cache/action.yml
-197 47 .github/workflows/ci.yml
+198 47 .github/workflows/ci.yml
 146 38 .github/workflows/fuzz.yml
 110 54 .github/workflows/pr-re-review.yml
 18 18 .github/workflows/pr-retest.yml
@@ -21,7 +21,7 @@
 23 23 .github/workflows/rdp-smoke.yml
 47 31 .github/workflows/release.yml
 21 21 .github/workflows/supply-chain.yml
-138 138 .vscode/review-scope.toml
+134 134 .vscode/review-scope.toml
 35 19 deny.toml
 18 18 ryll/pyproject.toml
 18 18 ryll/src/app/mod.rs

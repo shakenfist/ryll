@@ -209,7 +209,7 @@ Items in `ryll/src/app/ui/` are `pub(in crate::app)`, not
 `pub(super)`: `pub(super)` from a grandchild of `app` reaches only
 `app::ui`, and the callers are in `app` itself.
 
-## Long functions and long files
+## Long functions, long files and long comments
 
 A function over the `clippy::too_many_lines` threshold carries
 `#[expect(clippy::too_many_lines, reason = "...")]`, **never** an
@@ -223,7 +223,7 @@ its entry in `tools/comment-block-baseline`, nor a new one cross the
 line, unless the PR raises the entry by hand and says why; rewrite the
 block to the comment-proportion rule rather than deleting reasons to
 shrink it. `tools/source-size-ratchet.py` is vendored from
-shakenfist/development: change it there, never in place. Both are
+shakenfist/development: change it there, never in place. These are
 described in `docs/development.md`.
 
 ## Process documents

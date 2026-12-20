@@ -683,8 +683,9 @@ jobs:
         run: ./tools/check-bidi.sh
 
   # Fails when a source file already over 1,500 lines grows past its
-  # entry in tools/source-size-baseline, or when a new file crosses that
-  # line with no entry. The pre-commit hook runs the same script, but
+  # entry in tools/source-size-baseline, when a new file crosses that
+  # line with no entry, or when a comment block over 15 lines grows past
+  # its entry in tools/comment-block-baseline. The pre-commit hook runs the same script, but
   # this repository's CI runs each hook as a job rather than
   # `pre-commit run --all-files`, so without this job the check would
   # gate only commits made with hooks installed.
@@ -739,7 +740,7 @@ jobs:
       # -I (isolated mode) keeps tools/ off sys.path, so a module a pull
       # request plants beside the script cannot shadow the standard
       # library and run inside the check.
-      - name: Check source files against the baseline
+      - name: Check source files against the baselines
         run: python3 -I tools/source-size-ratchet.py
 
   # Enforces the bound-runner label contract: a runs-on carrying a

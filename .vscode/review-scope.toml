@@ -79,10 +79,11 @@
 #   a hand-added file there would be exempt from review and invisible
 #   to the drift check, which is why both AGENTS.md and
 #   docs/web-mode-internals.md say never to edit the copy in place.
-# - tools/source-size-baseline is the source-size ratchet's list of
-#   line counts, and the tool owns it: `--update` rewrites the whole
-#   file, header included, so a mark on it would be invalidated by
-#   edits nobody made by hand. The hand edits it takes -- raising an
+# - tools/source-size-baseline and tools/comment-block-baseline are the
+#   ratchet's lists of line counts and comment-block lengths, and the
+#   tool owns them: `--update` rewrites the whole file, header
+#   included, so a mark on it would be invalidated by edits nobody
+#   made by hand. The hand edits it takes -- raising an
 #   entry, or adding a line for a file that has just crossed the
 #   threshold -- are one-line diffs reviewed in the pull request that
 #   grows the file, with the reason in that pull request's
@@ -113,11 +114,6 @@
 # They have no extension, so nothing above would match them and the
 # review-scope-completeness audit would report them as orphans; they
 # are included by name.
-#
-# tools/comment-block-baseline is excluded for the same reason as
-# tools/source-size-baseline above: the tool owns it and rewrites the
-# whole file, and the hand edits it takes are one-line diffs reviewed
-# in the pull request that grows the block.
 #
 # tools/source-size-ratchet.py stays in scope through *.py even though
 # it is vendored byte-for-byte from shakenfist/development's
