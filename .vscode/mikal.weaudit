@@ -1506,6 +1506,14 @@
     {
       "path": "shakenfist-spice-protocol/fuzz/fuzz_targets",
       "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp/Cargo.toml",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-rdp",
+      "author": "mikal"
     }
   ],
   "partiallyAuditedFiles": [],
