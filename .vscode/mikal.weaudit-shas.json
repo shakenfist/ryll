@@ -593,6 +593,10 @@
       "sha": "f2d1e4f85a1f732f6c768cc2c12c4b1b9d3800ff",
       "date": "2026-12-10"
     },
+    "shakenfist-spice-protocol/Cargo.toml": {
+      "sha": "c1cdd5aa5cbfbbc96f840aaabc317652aa5340c3",
+      "date": "2026-12-21"
+    },
     "shakenfist-spice-protocol/README.md": {
       "sha": "d351949829c6c7df10fc029cfaa039c0e0fdc5a5",
       "date": "2026-12-13"
@@ -600,6 +604,10 @@
     "shakenfist-spice-protocol/fuzz/.gitignore": {
       "sha": "fe68c971b7971971a920ec01e21f0154c6041be4",
       "date": "2026-07-10"
+    },
+    "shakenfist-spice-protocol/fuzz/Cargo.toml": {
+      "sha": "bfdad001735cdea01383c4360bf6943c8d1e7de7",
+      "date": "2026-12-21"
     },
     "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_agent_reassembly.rs": {
       "sha": "1264d8b105bd3544b672c2385416ca44b6c42dd2",
@@ -612,6 +620,10 @@
     "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_decrypt_password.rs": {
       "sha": "efceaf469aa9a2032b534aa404334275ac657cab",
       "date": "2026-07-10"
+    },
+    "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_handler_dispatch.rs": {
+      "sha": "6442f838bdcc65099b54b035c9ec287f95e99370",
+      "date": "2026-12-21"
     },
     "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_link_mess_parse.rs": {
       "sha": "4729ed8a3294d89479be471700631ae44de01e33",
@@ -656,6 +668,10 @@
     "shakenfist-spice-protocol/src/host_subject.rs": {
       "sha": "032dc63e215d8595e018d86de321a98fab326b15",
       "date": "2026-12-13"
+    },
+    "shakenfist-spice-protocol/src/lib.rs": {
+      "sha": "c5ba3d6aef1203d768a02df4d06b42d374345fc8",
+      "date": "2026-12-21"
     },
     "shakenfist-spice-protocol/src/link.rs": {
       "sha": "e1acf1ad00d9a1eef6d415946279fbb0c7d75412",
