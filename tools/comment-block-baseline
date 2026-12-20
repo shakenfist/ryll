@@ -1,0 +1,85 @@
+# Source files with a comment block over 15 lines, one
+# "<total> <longest> <path>" per line, sorted by path: the total length of
+# the file's oversize blocks and the length of its longest. Written by
+# tools/source-size-ratchet.py, which fails when such a file is missing from
+# this list or either of its numbers is above its entry here.
+#
+# Shrinking needs no edit by hand: `tools/source-size-ratchet.py --update`
+# lowers numbers and drops files with no oversize block left, and never
+# raises one. Raising a number or adding a file is a deliberate hand edit:
+# make it in the pull request that grows the block, and say in the pull
+# request description why it should stay that long.
+# Comments here are not preserved when the tool rewrites this file.
+
+19 19 .cargo/audit.toml
+16 16 .github/actions/cargo-cache/action.yml
+198 47 .github/workflows/ci.yml
+146 38 .github/workflows/fuzz.yml
+110 54 .github/workflows/pr-re-review.yml
+18 18 .github/workflows/pr-retest.yml
+17 17 .github/workflows/proxmox-functional.yml
+23 23 .github/workflows/rdp-smoke.yml
+47 31 .github/workflows/release.yml
+21 21 .github/workflows/supply-chain.yml
+134 134 .vscode/review-scope.toml
+35 19 deny.toml
+18 18 ryll/pyproject.toml
+18 18 ryll/src/app/mod.rs
+17 17 ryll/src/app/ui/usb_panel.rs
+32 16 ryll/src/main.rs
+18 18 ryll/src/traffic/mod.rs
+95 46 ryll/src/web/assets/app.js
+20 20 ryll/src/web/lifecycle.rs
+28 28 ryll/src/web/server.rs
+16 16 ryll/src/web/signalling.rs
+32 16 shakenfist-spice-compression/Cargo.toml
+22 22 shakenfist-spice-compression/src/glz.rs
+41 24 shakenfist-spice-compression/src/jpeg.rs
+26 26 shakenfist-spice-compression/src/video.rs
+67 67 shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_handler_dispatch.rs
+17 17 shakenfist-spice-protocol/src/constants.rs
+22 22 shakenfist-spice-rdp/Cargo.toml
+17 17 shakenfist-spice-rdp/src/display.rs
+19 19 shakenfist-spice-renderer/Cargo.toml
+16 16 shakenfist-spice-renderer/src/channels/inputs.rs
+21 21 shakenfist-spice-renderer/src/channels/main_channel.rs
+38 22 shakenfist-spice-renderer/src/channels/playback.rs
+19 19 shakenfist-spice-renderer/src/control/server.rs
+18 18 shakenfist-spice-renderer/src/encoder/task.rs
+17 17 shakenfist-spice-renderer/src/event_bus.rs
+17 17 shakenfist-spice-webrtc/Cargo.toml
+84 43 shakenfist-spice-webrtc/src/bridge.rs
+18 18 shakenfist-spice-webrtc/src/test_client.rs
+85 24 shakenfist-spice-webrtc/tests/loopback.rs
+36 36 tools/audit/audit-range.sh
+20 20 tools/audit/test-wave1-style.sh
+24 24 tools/audit/wave1-checks.sh
+75 38 tools/audit/wave1.sh
+20 20 tools/audit/wave2-mechanical.sh
+18 18 tools/build-ryll-wheel-in-container.sh
+20 20 tools/build-ryll-wheel.sh
+19 19 tools/check-fork-guards.py
+40 40 tools/check-offline-mount.sh
+25 25 tools/check-slim-renderer.sh
+56 56 tools/docker-pull-retry.sh
+49 25 tools/fuzz-targets.sh
+23 23 tools/kasm/custom_startup.sh
+34 34 tools/measure-idle-cpu.sh
+65 26 tools/propose-release.sh
+26 26 tools/publish-crates.sh
+31 31 tools/rdp-measure.sh
+25 25 tools/release-version.sh
+88 69 tools/report-fuzz-failure.sh
+114 97 tools/report-fuzz-run.sh
+30 30 tools/start-desktop-qemu.sh
+19 19 tools/test-check-fork-guards.sh
+40 40 tools/test-crates-standalone.sh
+16 16 tools/test-docker-pull-retry.sh
+18 18 tools/test-fuzz-targets.sh
+27 27 tools/test-k1-idle.sh
+24 24 tools/test-proxmox-smoke.sh
+22 22 tools/test-report-fuzz-run.sh
+16 16 tools/test-wave0-scan.sh
+40 40 tools/wave0-scan.sh
+22 22 tools/web-smoke.sh
+42 42 tools/web-soak.sh

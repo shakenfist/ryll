@@ -79,10 +79,11 @@
 #   a hand-added file there would be exempt from review and invisible
 #   to the drift check, which is why both AGENTS.md and
 #   docs/web-mode-internals.md say never to edit the copy in place.
-# - tools/source-size-baseline is the source-size ratchet's list of
-#   line counts, and the tool owns it: `--update` rewrites the whole
-#   file, header included, so a mark on it would be invalidated by
-#   edits nobody made by hand. The hand edits it takes -- raising an
+# - tools/source-size-baseline and tools/comment-block-baseline are the
+#   ratchet's lists of line counts and comment-block lengths, and the
+#   tool owns them: `--update` rewrites the whole file, header
+#   included, so a mark on it would be invalidated by edits nobody
+#   made by hand. The hand edits it takes -- raising an
 #   entry, or adding a line for a file that has just crossed the
 #   threshold -- are one-line diffs reviewed in the pull request that
 #   grows the file, with the reason in that pull request's
@@ -108,10 +109,11 @@
 #   property this repository wants, since no reviewable file in this
 #   repository is a .bin, an .lz4 or a .jpg.
 #
-# tools/source-size-exclude is the opposite case: hand-written, one
-# reason per line, and so reviewed. It has no extension, so nothing
-# above would match it and the review-scope-completeness audit would
-# report it as an orphan; it is included by name.
+# tools/source-size-exclude and tools/comment-block-exclude are the
+# opposite case: hand-written, one reason per line, and so reviewed.
+# They have no extension, so nothing above would match them and the
+# review-scope-completeness audit would report them as orphans; they
+# are included by name.
 #
 # tools/source-size-ratchet.py stays in scope through *.py even though
 # it is vendored byte-for-byte from shakenfist/development's
@@ -138,6 +140,7 @@ include = [
     '*Makefile', '*Dockerfile',
     '.devcontainer/*',
     'tools/source-size-exclude',
+    'tools/comment-block-exclude',
 ]
 exclude = [
     'docs/plans/*',
@@ -153,4 +156,5 @@ exclude = [
     '*.lz4',
     '*.jpg',
     'tools/source-size-baseline',
+    'tools/comment-block-baseline',
 ]
