@@ -805,9 +805,33 @@
       "sha": "a950f922ebef76486b9317f7169bf0fd9248e52b",
       "date": "2026-11-23"
     },
+    "shakenfist-spice-renderer/src/channels/cursor.rs": {
+      "sha": "85f9e9690e925efb453846f2d08cbbb2a326e290",
+      "date": "2026-12-22"
+    },
+    "shakenfist-spice-renderer/src/channels/display.rs": {
+      "sha": "01811d219e8118000043e09821208f38e6e6cc2e",
+      "date": "2026-12-22"
+    },
     "shakenfist-spice-renderer/src/channels/display/tests/stream_compositing.rs": {
       "sha": "046ac6a913df8b5f1f189471bd7bfe8fd1a18ed7",
       "date": "2026-12-13"
+    },
+    "shakenfist-spice-renderer/src/channels/inputs.rs": {
+      "sha": "fd53454ca385a0bdb677014f66f540f0db6b1723",
+      "date": "2026-12-22"
+    },
+    "shakenfist-spice-renderer/src/channels/main_channel.rs": {
+      "sha": "f4263dc6286bf3b672b54a9757d53d78afcafd37",
+      "date": "2026-12-22"
+    },
+    "shakenfist-spice-renderer/src/channels/mod.rs": {
+      "sha": "7b3bc78f023f777ea16d1f58ef96d675043058e3",
+      "date": "2026-12-22"
+    },
+    "shakenfist-spice-renderer/src/channels/playback.rs": {
+      "sha": "801f2033bf988c74a789a8c5b9f31e1ae6d9112f",
+      "date": "2026-12-22"
     },
     "shakenfist-spice-renderer/src/channels/stream_compose.rs": {
       "sha": "5cb82dad4bce3e12072b1ffc7b189b019ca53844",
