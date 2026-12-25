@@ -9,8 +9,7 @@
 //!
 //! It is deliberately not a second opinion on anything
 //! `set_remote_description` decides. An offer this accepts can still be
-//! refused later -- no media section this bridge can answer, no codec
-//! in common -- because those answers need a peer connection, and
+//! refused later -- missing ICE credentials, say -- because those answers need a peer connection, and
 //! building one needs the encoder that step 3 restarts.
 
 use anyhow::{Context, Result};
@@ -55,9 +54,9 @@ mod tests {
 
     /// The mandatory lines of RFC 8866 §5 and nothing else: no media
     /// sections, so nothing here can carry a video stream. It parses,
-    /// and this function's whole contract is that it says so — the
-    /// judgement that an offer is unusable belongs to
-    /// `set_remote_description`, which needs a peer connection.
+    /// and this function's whole contract is that it says so — whether
+    /// an offer is usable is `set_remote_description`'s to decide,
+    /// which needs a peer connection.
     #[test]
     fn a_media_less_session_description_parses() {
         let sdp = "v=0\r\n\

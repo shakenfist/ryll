@@ -387,7 +387,7 @@ impl Drop for OfferInFlight<'_> {
 /// document this handler would otherwise unmarshal anyway.
 ///
 /// It is the parse alone. An offer that parses can still be refused at
-/// step 6 for having no media section this bridge can answer, and that
+/// step 6, for a media section with no ICE credentials say, and that
 /// still costs the previous viewer its session, because deciding it
 /// needs a peer connection and building one needs the encoder that
 /// step 3 restarts. Validating it fully would mean building the new
@@ -697,12 +697,14 @@ mod tests {
     use shakenfist_spice_webrtc::test_client::TestPeer;
     use tower::ServiceExt;
 
-    /// A complete session description (RFC 8866 §5's mandatory lines)
-    /// with no media sections. It parses, so it gets past the handler's
-    /// up-front check and fails in `accept_offer`, which is the path
-    /// the failure tests need. `"v=0\r\n"` no longer reaches that far:
+    /// A session description whose one media section carries no ICE
+    /// credentials. It parses, so it gets past the handler's up-front
+    /// check and fails in `accept_offer`, which is the path the failure
+    /// tests need. It has to have a media section: `rtc` accepts an
+    /// offer with none. `"v=0\r\n"` does not reach that far either:
     /// the handler refuses it before retiring anything (#811).
-    const MEDIA_LESS_OFFER: &str = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+    const UNANSWERABLE_OFFER: &str = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
+        m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=rtpmap:111 opus/48000/2\r\n";
 
     /// Helper struct that mirrors [`OfferRes`] for
     /// deserialisation in tests. [`OfferRes`] only derives
@@ -1054,14 +1056,13 @@ mod tests {
         seed_primary_surface(&state).await;
         let _opus_rx = install_opus_sender(&state);
 
-        // A session description with no media sections gets past JSON
-        // decoding and the up-front parse, and fails in `accept_offer`,
-        // which is the path under test.
+        // Gets past JSON decoding and the up-front parse, and fails in
+        // `accept_offer`, which is the path under test.
         let res = post_offer(
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         )
         .await;
@@ -1249,7 +1250,7 @@ mod tests {
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         )
         .await;
@@ -1403,7 +1404,7 @@ mod tests {
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         ));
 
@@ -1428,7 +1429,7 @@ mod tests {
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         )
         .await;
@@ -1471,7 +1472,7 @@ mod tests {
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         )
         .await;
@@ -1513,10 +1514,9 @@ mod tests {
     ///
     /// We call `post_offer` directly (bypassing the axum router)
     /// to avoid building a real WebRTC offer, which would be too
-    /// slow for an in-series burst test. A session description with
-    /// no media sections stands in: it gets past the parse gate and
-    /// so stamps the window, and then fails in `accept_offer` without
-    /// gathering. An SDP that does *not* parse would be refused at the
+    /// slow for an in-series burst test. [`UNANSWERABLE_OFFER`] stands
+    /// in: it gets past the parse gate and so stamps the window, and
+    /// then fails in `accept_offer` without gathering. An SDP that does *not* parse would be refused at the
     /// gate above the cooldown and would leave the window untouched,
     /// which is the whole point of that ordering — so it cannot be
     /// used to set the window up.
@@ -1545,7 +1545,7 @@ mod tests {
         // by the cooldown before it looks at the SDP at all.
         let offer_body = serde_json::json!({
             "type": "offer",
-            "sdp": MEDIA_LESS_OFFER,
+            "sdp": UNANSWERABLE_OFFER,
         })
         .to_string();
 
