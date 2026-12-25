@@ -248,8 +248,8 @@ impl Default for EncoderInfra {
 /// HTTP status for an `accept_offer` failure.
 ///
 /// Everything `accept_offer` rejects is the browser's offer being
-/// unusable — malformed SDP, no codec in common — except a gathering
-/// timeout, which happened entirely on this side. `400 Bad Request`
+/// unusable — malformed SDP, missing ICE credentials — except a
+/// gathering timeout, which happened entirely on this side. `400 Bad Request`
 /// would have the operator looking at the browser for a fault in this
 /// host's networking; `504 Gateway Timeout` names the right side, in
 /// the log and in the status line the page shows. The page itself
@@ -387,7 +387,7 @@ impl Drop for OfferInFlight<'_> {
 /// document this handler would otherwise unmarshal anyway.
 ///
 /// It is the parse alone. An offer that parses can still be refused at
-/// step 6 for having no media section this bridge can answer, and that
+/// step 6 for, say, a media section with no ICE credentials, and that
 /// still costs the previous viewer its session, because deciding it
 /// needs a peer connection and building one needs the encoder that
 /// step 3 restarts. Validating it fully would mean building the new
@@ -697,12 +697,14 @@ mod tests {
     use shakenfist_spice_webrtc::test_client::TestPeer;
     use tower::ServiceExt;
 
-    /// A complete session description (RFC 8866 §5's mandatory lines)
-    /// with no media sections. It parses, so it gets past the handler's
-    /// up-front check and fails in `accept_offer`, which is the path
-    /// the failure tests need. `"v=0\r\n"` no longer reaches that far:
-    /// the handler refuses it before retiring anything (#811).
-    const MEDIA_LESS_OFFER: &str = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
+    /// An offer whose one media section carries no ICE credentials. It
+    /// parses, so it passes the handler's up-front check and fails in
+    /// `accept_offer`, the path the failure tests need. It needs a
+    /// media section (`rtc` accepts an offer with none since 0.21.5);
+    /// `"v=0\r\n"` is refused before anything is retired (#811).
+    const UNANSWERABLE_OFFER: &str = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
+        m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\n\
+        a=mid:0\r\na=rtpmap:111 opus/48000/2\r\n";
 
     /// Helper struct that mirrors [`OfferRes`] for
     /// deserialisation in tests. [`OfferRes`] only derives
@@ -1054,14 +1056,13 @@ mod tests {
         seed_primary_surface(&state).await;
         let _opus_rx = install_opus_sender(&state);
 
-        // A session description with no media sections gets past JSON
-        // decoding and the up-front parse, and fails in `accept_offer`,
-        // which is the path under test.
+        // Gets past JSON decoding and the up-front parse, and fails in
+        // `accept_offer`, which is the path under test.
         let res = post_offer(
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         )
         .await;
@@ -1249,7 +1250,7 @@ mod tests {
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         )
         .await;
@@ -1403,7 +1404,7 @@ mod tests {
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         ));
 
@@ -1428,7 +1429,7 @@ mod tests {
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         )
         .await;
@@ -1471,7 +1472,7 @@ mod tests {
             State(Arc::clone(&state)),
             Json(OfferReq {
                 req_type: "offer".to_string(),
-                sdp: MEDIA_LESS_OFFER.to_string(),
+                sdp: UNANSWERABLE_OFFER.to_string(),
             }),
         )
         .await;
@@ -1513,13 +1514,11 @@ mod tests {
     ///
     /// We call `post_offer` directly (bypassing the axum router)
     /// to avoid building a real WebRTC offer, which would be too
-    /// slow for an in-series burst test. A session description with
-    /// no media sections stands in: it gets past the parse gate and
-    /// so stamps the window, and then fails in `accept_offer` without
-    /// gathering. An SDP that does *not* parse would be refused at the
-    /// gate above the cooldown and would leave the window untouched,
-    /// which is the whole point of that ordering — so it cannot be
-    /// used to set the window up.
+    /// slow for an in-series burst test. [`UNANSWERABLE_OFFER`] stands
+    /// in: it gets past the parse gate and so stamps the window, and
+    /// then fails in `accept_offer` without gathering. An SDP that
+    /// does *not* parse is refused above the cooldown and leaves the
+    /// window untouched, so it cannot be used to set the window up.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn second_offer_within_cooldown_returns_429() {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
@@ -1545,13 +1544,12 @@ mod tests {
         // by the cooldown before it looks at the SDP at all.
         let offer_body = serde_json::json!({
             "type": "offer",
-            "sdp": MEDIA_LESS_OFFER,
+            "sdp": UNANSWERABLE_OFFER,
         })
         .to_string();
 
         // First request — should NOT be rate-limited (not 429).
-        // It may return any other status (200 if accept_offer
-        // somehow succeeds, or 400 on bad SDP — both are fine).
+        // It must be the 400 the unanswerable fixture earns.
         let req1 = HttpRequest::builder()
             .method(Method::POST)
             .uri(format!("/offer?token={}", token))
@@ -1574,10 +1572,10 @@ mod tests {
         let resp1 = router.oneshot(req1).await.expect("router req1");
         let resp2 = router2.oneshot(req2).await.expect("router req2");
 
-        assert_ne!(
+        assert_eq!(
             resp1.status(),
-            StatusCode::TOO_MANY_REQUESTS,
-            "first offer should not be rate-limited"
+            StatusCode::BAD_REQUEST,
+            "first offer should be refused, not rate-limited"
         );
         assert_eq!(
             resp2.status(),
