@@ -253,10 +253,6 @@
       "sha": "679d6399bb650f3e9f6dcfa9ef558997b446099c",
       "date": "2026-12-18"
     },
-    "docs/web-mode-internals.md": {
-      "sha": "ecff5c32802df5f9a4e0ad21362520a3d3ed02c2",
-      "date": "2026-12-18"
-    },
     "examples/control-socket-demo.py": {
       "sha": "1e39ea70aaa51526508b15997706449a378ce09a",
       "date": "2026-09-17"
@@ -540,10 +536,6 @@
     "ryll/src/web/server.rs": {
       "sha": "3f722bf71f6f5c16ba87baea7371820d1d1b49b6",
       "date": "2026-12-21"
-    },
-    "ryll/src/web/signalling.rs": {
-      "sha": "4e915c119714feae55f3ad02f9692de2b67080d2",
-      "date": "2026-12-12"
     },
     "scripts/check-rust.sh": {
       "sha": "6b134226743b654c751c04352cc9072f20476bb9",
@@ -1128,10 +1120,6 @@
     "shakenfist-spice-webrtc/src/lib.rs": {
       "sha": "80cff3064da9be52babe5a6bf224d2680191eba2",
       "date": "2026-12-22"
-    },
-    "shakenfist-spice-webrtc/src/offer.rs": {
-      "sha": "79c7eb9929eb86268eec5b5b68b1be5787d0ff25",
-      "date": "2026-12-11"
     },
     "shakenfist-spice-webrtc/src/pcm_opus.rs": {
       "sha": "d69b7b26eb024ba7986802d739b3968ef150e9f4",
