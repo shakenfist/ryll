@@ -697,14 +697,14 @@ mod tests {
     use shakenfist_spice_webrtc::test_client::TestPeer;
     use tower::ServiceExt;
 
-    /// A session description whose one media section carries no ICE
-    /// credentials. It parses, so it gets past the handler's up-front
-    /// check and fails in `accept_offer`, which is the path the failure
-    /// tests need. It has to have a media section: `rtc` accepts an
-    /// offer with none. `"v=0\r\n"` does not reach that far either:
-    /// the handler refuses it before retiring anything (#811).
+    /// An offer whose one media section carries no ICE credentials. It
+    /// parses, so it passes the handler's up-front check and fails in
+    /// `accept_offer`, the path the failure tests need. It needs a
+    /// media section (`rtc` accepts an offer with none since 0.21.5);
+    /// `"v=0\r\n"` is refused before anything is retired (#811).
     const UNANSWERABLE_OFFER: &str = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
-        m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\na=mid:0\r\na=rtpmap:111 opus/48000/2\r\n";
+        m=audio 9 UDP/TLS/RTP/SAVPF 111\r\nc=IN IP4 0.0.0.0\r\n\
+        a=mid:0\r\na=rtpmap:111 opus/48000/2\r\n";
 
     /// Helper struct that mirrors [`OfferRes`] for
     /// deserialisation in tests. [`OfferRes`] only derives
@@ -1516,10 +1516,9 @@ mod tests {
     /// to avoid building a real WebRTC offer, which would be too
     /// slow for an in-series burst test. [`UNANSWERABLE_OFFER`] stands
     /// in: it gets past the parse gate and so stamps the window, and
-    /// then fails in `accept_offer` without gathering. An SDP that does *not* parse would be refused at the
-    /// gate above the cooldown and would leave the window untouched,
-    /// which is the whole point of that ordering — so it cannot be
-    /// used to set the window up.
+    /// then fails in `accept_offer` without gathering. An SDP that
+    /// does *not* parse is refused above the cooldown and leaves the
+    /// window untouched, so it cannot be used to set the window up.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn second_offer_within_cooldown_returns_429() {
         let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();

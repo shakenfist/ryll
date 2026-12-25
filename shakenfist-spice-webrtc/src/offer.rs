@@ -9,8 +9,9 @@
 //!
 //! It is deliberately not a second opinion on anything
 //! `set_remote_description` decides. An offer this accepts can still be
-//! refused later -- missing ICE credentials, say -- because those answers need a peer connection, and
-//! building one needs the encoder that step 3 restarts.
+//! refused later -- missing ICE credentials, say -- because those
+//! answers need a peer connection, and building one needs the encoder
+//! that step 3 restarts.
 
 use anyhow::{Context, Result};
 use webrtc::peer_connection::RTCSessionDescription;
