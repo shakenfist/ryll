@@ -248,8 +248,8 @@ impl Default for EncoderInfra {
 /// HTTP status for an `accept_offer` failure.
 ///
 /// Everything `accept_offer` rejects is the browser's offer being
-/// unusable — malformed SDP, no codec in common — except a gathering
-/// timeout, which happened entirely on this side. `400 Bad Request`
+/// unusable — malformed SDP, missing ICE credentials — except a
+/// gathering timeout, which happened entirely on this side. `400 Bad Request`
 /// would have the operator looking at the browser for a fault in this
 /// host's networking; `504 Gateway Timeout` names the right side, in
 /// the log and in the status line the page shows. The page itself
@@ -387,7 +387,7 @@ impl Drop for OfferInFlight<'_> {
 /// document this handler would otherwise unmarshal anyway.
 ///
 /// It is the parse alone. An offer that parses can still be refused at
-/// step 6, for a media section with no ICE credentials say, and that
+/// step 6 for, say, a media section with no ICE credentials, and that
 /// still costs the previous viewer its session, because deciding it
 /// needs a peer connection and building one needs the encoder that
 /// step 3 restarts. Validating it fully would mean building the new
@@ -1549,8 +1549,7 @@ mod tests {
         .to_string();
 
         // First request — should NOT be rate-limited (not 429).
-        // It may return any other status (200 if accept_offer
-        // somehow succeeds, or 400 on bad SDP — both are fine).
+        // It must be the 400 the unanswerable fixture earns.
         let req1 = HttpRequest::builder()
             .method(Method::POST)
             .uri(format!("/offer?token={}", token))
@@ -1573,10 +1572,10 @@ mod tests {
         let resp1 = router.oneshot(req1).await.expect("router req1");
         let resp2 = router2.oneshot(req2).await.expect("router req2");
 
-        assert_ne!(
+        assert_eq!(
             resp1.status(),
-            StatusCode::TOO_MANY_REQUESTS,
-            "first offer should not be rate-limited"
+            StatusCode::BAD_REQUEST,
+            "first offer should be refused, not rate-limited"
         );
         assert_eq!(
             resp2.status(),
