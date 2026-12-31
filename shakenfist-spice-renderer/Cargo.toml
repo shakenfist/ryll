@@ -99,7 +99,7 @@ tracing = "0.1"
 # LZ4 lives in shakenfist-spice-compression below. Not optional: the
 # compression crate's `lz4` feature, always on here, pulls it in
 # anyway, so gating it would save nothing.
-lz4_flex = "0.14"
+lz4_flex = "1.0"
 
 # Extracted SPICE codecs. Path+version dual-spec: cargo uses the
 # path when building locally and the published crate when resolving

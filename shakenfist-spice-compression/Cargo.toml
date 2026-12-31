@@ -78,7 +78,7 @@ byteorder = { version = "1", optional = true }
 thiserror = { version = "2", optional = true }
 tracing = { version = "0.1", optional = true }
 tokio = { version = "1", features = ["sync", "time"], optional = true }
-lz4_flex = { version = "0.14", optional = true }
+lz4_flex = { version = "1.0", optional = true }
 # Pure-Rust JPEG encoder, for `encode_spice_jpeg`. Default features
 # are off; `simd` implies `std` and adds an AVX2 path chosen at run
 # time (`is_x86_feature_detected!`), with no build requirements.
