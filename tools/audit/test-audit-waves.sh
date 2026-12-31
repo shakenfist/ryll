@@ -506,7 +506,9 @@ case "\$*" in *log_message*) cat > /dev/null; exit 2 ;; esac
 exec "$(command -v "$tool")" "\$@"
 STUB
     chmod +x "$WORK/bin/$tool"
-    stops wave1.sh "the log_message scan, if $tool fails" "$RANGE" 'possibly-unguarded'
+    AUDIT_RANGE="$RANGE" run wave1.sh
+    expect "wave1.sh: the log_message scan, if $tool fails" 7 'FAIL: the log_message scan itself failed'
+    expect_not '  and it stops there' 'possibly-unguarded' 'wave 1 complete'
     rm "$WORK/bin/$tool"
 done
 run wave1.sh

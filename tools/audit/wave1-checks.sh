@@ -61,7 +61,9 @@ unguarded_log_messages() {
             }
             { buf[++n] = $0 }
         '
-    # grep exits 1 when nothing matches, which is a clean result.
+    # grep exits 1 when nothing matches, which is a clean result. This copy has
+    # to be the first command after the pipeline: anything in between resets
+    # PIPESTATUS, and the check would pass over nothing.
     local -a status=("${PIPESTATUS[@]}")
     ((status[0] <= 1 && status[1] == 0))
 }

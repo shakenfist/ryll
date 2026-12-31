@@ -153,9 +153,10 @@ four times the diff, with 181 files of unrelated work in it.
 (Figures as of that plan's close; they are cited here only
 for the ratio.)
 
-The judgment agents get a patch rather than a range, because
-the `git diff` in each brief takes only one range and fails
-if it is given several. Build it from the same merges in the
+Where a plan landed as several merges, the judgment agents
+get a patch rather than the ranges, because the `git diff` in
+each brief takes only one range and fails if it is given
+several. Build it from the same merges in the
 session's scratchpad directory -- a per-session working
 directory outside the repository, so the patch is neither
 committed by accident nor left in a world-readable `/tmp` --
@@ -221,7 +222,9 @@ hit is the audited work's before acting on it. The
 `log_message` check reads the whole channels directory,
 whatever the work touched. When it cannot find that directory
 at all, that is exit 7, which says the audit has gone stale
-rather than that the code is wrong.
+rather than that the code is wrong. So is a failure of the
+scan's own grep or awk: a scan that died prints exactly what
+a clean one prints.
 
 `tools/audit/test-audit-range.sh` pins how a range is chosen
 and read, and `tools/audit/test-audit-waves.sh` what the two
@@ -273,7 +276,7 @@ Exit codes:
 | 4    | raw `println!`/`eprintln!` found            |
 | 5    | could not `cd` to the repository root       |
 | 6    | the audit range is bad, could not be read, or holds no commits, or the script was given an argument |
-| 7    | a style check could not find what it scans  |
+| 7    | a style check could not find what it scans, or its scan failed |
 
 Code 7 is deliberately not 4.  Four means the code under
 audit is wrong; seven means the audit is — the workspace
