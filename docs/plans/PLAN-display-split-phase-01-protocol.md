@@ -158,6 +158,17 @@ so it runs after the last commit.
 - [ ] Pre-commit, `make test`, the fuzz builds and `make package-check`
       pass.
 
+## Execution notes
+
+* 2027-01-01 (AEDT): #995 merged as `01113b40`. `messages/display.rs`
+  is byte-identical to `bf36a3f1`, so the partition stands.
+* The operator confirmed decision 1 (globs), and approved pushing and
+  opening the pull request once the definition of done passes.
+* #995 left `develop` failing the size ratchet: the renderer's
+  `display.rs` is 7,043 lines against a ceiling of 6,865. #1006 raises
+  the entry, so this phase does not. The branch was built on top of
+  that commit, and its pull request waits for #1006 to merge.
+
 ## Back brief
 
 Before step 1a, confirm that #995 has merged, say whether the file
