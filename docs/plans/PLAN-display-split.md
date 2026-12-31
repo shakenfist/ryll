@@ -116,8 +116,9 @@ in `REVIEWS.md` now, so the split costs no existing review of them.
 ## Mission and problem statement
 
 1. **Pure moves first, restructuring second.** Phases 1 to 3 change
-   only `use`, `mod`, visibility and module docs, plus the relocation
-   of three misplaced tests. Phases 4 and 5 change function
+   only `use`, `mod`, visibility, module docs and the paths of doc
+   links, plus the relocation of three misplaced tests. Phase 1 also
+   turns on doc-link checking for the protocol crate. Phases 4 and 5 change function
    boundaries. A reviewer should always know which kind they hold.
 2. **Keep each `display.rs` as the parent module**, with children in
    `display/`. A child sees its ancestors' private items, so
@@ -137,17 +138,19 @@ should leave `tools/source-size-baseline` with none arriving.
 
 ### Target layout
 
-Line counts are estimates for review, not a specification.
+Line counts are estimates for review, not a specification. The
+protocol table was measured against #995 by phase 1's survey; the
+renderer table is from before it.
 
 `shakenfist-spice-protocol/src/messages/display/`, with each type's
 tests moving beside it:
 
 | File | Contents | Code | Tests |
 |---|---|---:|---:|
-| `geometry.rs` | `Rect`, `Clip`, `DrawBase`, `SpicePoint`, `SpiceQMask` | 210 | 140 |
-| `draw_ops.rs` | `SpiceBrush`, `SpiceFill`, `SpiceBlackness` and its aliases, `SpiceOpaque`, `SpiceTransparent`, `SpiceAlphaBlend` | 305 | 320 |
-| `image.rs` | `ImageDescriptor`, `Bitmap*`, `BinaryData`, `ImagePayload`, `SpiceImage` | 290 | 295 |
-| `draw_copy.rs` | `SpiceCopy`, `QMask`, `DrawCopy`, `DrawCopyBuilder`, the pointer helpers | 330 | 385 |
+| `geometry.rs` | `Rect`, `Clip`, `DrawBase`, `SpicePoint`, `SpiceQMask` | 190 | 125 |
+| `draw_ops.rs` | `SpiceBrush`, `SpiceFill`, `SpiceBlackness` and its aliases, `SpiceOpaque`, `SpiceTransparent`, `SpiceAlphaBlend` | 315 | 325 |
+| `image.rs` | `ImageDescriptor`, `Bitmap*`, `BinaryData`, `JpegAlphaHeader` (from #995), `ImagePayload`, `SpiceImage` | 345 | 265 |
+| `draw_copy.rs` | `SpiceCopy`, `QMask`, `DrawCopy`, `DrawCopyBuilder`, the pointer helpers | 335 | 405 |
 | `surface.rs` | `SurfaceCreate`, `SurfaceDestroy`, `DisplayHead`, `DisplayMonitorsConfig` | 140 | 80 |
 | `stream.rs` | `StreamCreate` to `StreamActivateReport` | 275 | 155 |
 | `client.rs` | `DisplayInit`, `StreamReport`, `PreferredCompression`, `PreferredVideoCodecType` | 125 | 70 |
@@ -181,7 +184,7 @@ The renderer's tests go to `display/tests/`, along the same lines:
    with `develop`. Moving the code first would make its author redo
    the work across files that no longer exist. The wait is recorded
    with `plan-blockers`. As it stands #995 adds a net 252 lines to the
-   renderer file, which would take it to about 7,040, past the size
+   renderer file, which takes it to 7,043, past the size
    ratchet's ceiling of 6,865. It will need its baseline entry raised,
    and this plan is the reason to give for that.
 2. **Answered by the operator (2026-12-31): the long functions are
@@ -195,7 +198,7 @@ The renderer's tests go to `display/tests/`, along the same lines:
 
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
-| 1. Protocol messages | PLAN-display-split-phase-01-protocol.md | Not started | |
+| 1. Protocol messages | [PLAN-display-split-phase-01-protocol.md](PLAN-display-split-phase-01-protocol.md) | Not started | |
 | 2. Renderer tests out | PLAN-display-split-phase-02-tests.md | Not started | |
 | 3. Renderer modules | PLAN-display-split-phase-03-modules.md | Not started | |
 | 4. Stream handlers | PLAN-display-split-phase-04-streams.md | Not started | |
