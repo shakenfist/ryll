@@ -1,6 +1,10 @@
 {
   "version": 1,
   "files": {
+    ".cargo/audit.toml": {
+      "sha": "1b18fcc757012c3ecd4bfced52fa4abafe01d8da",
+      "date": "2026-12-31"
+    },
     ".devcontainer/Dockerfile": {
       "sha": "6c9fd633d49a305acf0f3d108692db3484b46e2e",
       "date": "2026-11-08"
@@ -28,6 +32,22 @@
     ".github/actions/cargo-cache/action.yml": {
       "sha": "55c965c127be1f6fb342d431401c90f799ae0ddc",
       "date": "2026-12-09"
+    },
+    ".github/fork-exposure.json": {
+      "sha": "f0dc578293b8f780698394fc87281c355ef23129",
+      "date": "2026-12-31"
+    },
+    ".github/fork-posture.json": {
+      "sha": "9ba5ae4a501535c78ad3423586c6b47c6193fa3e",
+      "date": "2026-12-31"
+    },
+    ".github/workflows/ci.yml": {
+      "sha": "865f4d623cbfd5e7da224169fda964fba2aec4a9",
+      "date": "2026-12-31"
+    },
+    ".github/workflows/codeql-analysis.yml": {
+      "sha": "e2f770deac1a619f56c42f7465b887077b8dc486",
+      "date": "2026-12-31"
     },
     ".github/workflows/export-repo-config.yml": {
       "sha": "b9b3936053b8685ef0ae47f656b2f35aa62ba637",
@@ -65,21 +85,61 @@
       "sha": "d0a064b6d111dce34ae10bcaf637e2a855084d01",
       "date": "2026-12-09"
     },
+    ".github/workflows/release.yml": {
+      "sha": "4efe27a28cf59cf6e0c09628b1ddae0117e79b10",
+      "date": "2026-12-31"
+    },
     ".github/workflows/supply-chain.yml": {
       "sha": "938ce783e9fb88fa78c9f7f77d60258dbac0002e",
       "date": "2026-12-09"
+    },
+    ".gitignore": {
+      "sha": "f0682b5dbbfa8b955670324c52324155dec56513",
+      "date": "2026-12-31"
     },
     ".gitleaksignore": {
       "sha": "1f53f681ae0be57f075ddf35696097b2771a9b0e",
       "date": "2026-11-08"
     },
+    ".pre-commit-config.yaml": {
+      "sha": "268bd427c66b857d2d68a436fbd4f9f85c47d5b3",
+      "date": "2026-12-31"
+    },
+    "AGENTS.md": {
+      "sha": "288c3faab2ca5e38c9ac1f607d34db51b494e580",
+      "date": "2026-12-31"
+    },
+    "ARCHITECTURE.md": {
+      "sha": "70363a49c15b22dabc57494f4491cd202179f8a4",
+      "date": "2026-12-31"
+    },
     "Cargo.toml": {
       "sha": "4669b137c77fd6dc1770617898185852645f6d80",
       "date": "2026-12-22"
     },
+    "MERGE-TEMPLATE.md": {
+      "sha": "ea3cbaa88538cc275ec13a8d15e262a447bb57b1",
+      "date": "2026-12-31"
+    },
     "Makefile": {
       "sha": "2aaa93bcd03b2bdfff7b80f405667ab70067fce6",
       "date": "2026-12-22"
+    },
+    "PLAN-TEMPLATE.md": {
+      "sha": "2255238e75dd2d21a19c143724d21a72fd637df5",
+      "date": "2026-12-31"
+    },
+    "PUSH-AUDIT.md": {
+      "sha": "05698dd4c29dcd73912f81e49c4554a0bb1e9aa1",
+      "date": "2026-12-31"
+    },
+    "README.md": {
+      "sha": "79c2572a5948443bab15deaec0c9889f4148197c",
+      "date": "2026-12-31"
+    },
+    "REVIEW-STATE-TEMPLATE.md": {
+      "sha": "7bd1a786459bc39dade7f678cfc1752526f887c8",
+      "date": "2026-12-31"
     },
     "SECURITY.md": {
       "sha": "f5b7858877792de47955ff4e45c944199b05cb52",
@@ -89,9 +149,17 @@
       "sha": "aae995e6645b33813fb2570d0e0819a5be05c9e3",
       "date": "2026-11-23"
     },
+    "deny.toml": {
+      "sha": "182ab163ec402251c7b0066e858f4ba4f3d8b009",
+      "date": "2026-12-31"
+    },
     "docs/channel-diagnostics-audit.md": {
       "sha": "75e78054a639c07f2a1a79069817295b809fef37",
       "date": "2026-12-21"
+    },
+    "docs/ci.md": {
+      "sha": "3100f77f209213472621a9a158bd74cdc44a6114",
+      "date": "2026-12-31"
     },
     "docs/configuration.md": {
       "sha": "a0830c7cc03c3825271600c48f395353f60f245b",
@@ -105,6 +173,10 @@
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
       "date": "2026-11-29"
     },
+    "docs/development.md": {
+      "sha": "6b0c770b6b004e997a0088524193771a3d3ce7ba",
+      "date": "2026-12-31"
+    },
     "docs/device-redirection.md": {
       "sha": "afde9f71912318dee6cc6adaac5f4dd7812182d3",
       "date": "2026-12-21"
@@ -116,6 +188,10 @@
     "docs/extending.md": {
       "sha": "2849a4473e119cc48e987ae2f5a3133cdd3ecb27",
       "date": "2026-12-09"
+    },
+    "docs/index.md": {
+      "sha": "a8cafdd2041d6d7a0610466563c9eddd82aaca1c",
+      "date": "2026-12-31"
     },
     "docs/installation.md": {
       "sha": "7ffe87a5ee1d274c1e3dfe535dcdacbfcf2b0d37",
@@ -148,6 +224,10 @@
     "docs/rdp-mode-internals.md": {
       "sha": "c1d8fdf696d76a30aae4ddbea130fa7654d74b97",
       "date": "2026-12-21"
+    },
+    "docs/reading-guide.md": {
+      "sha": "e7f3affd45af63262b92fe00de13a856fa9cec54",
+      "date": "2026-12-31"
     },
     "docs/releasing.md": {
       "sha": "fa608506e2ac4ecdcbaf8d4666afc15f82860ca9",
@@ -1021,9 +1101,25 @@
       "sha": "902cb409d633398bdcab77a02ad575139e7b2e78",
       "date": "2026-09-23"
     },
+    "tools/audit/test-audit-waves.sh": {
+      "sha": "f3d89e4a835d5425c692de5b162953581a7187b4",
+      "date": "2026-12-31"
+    },
+    "tools/audit/test-wave1-style.sh": {
+      "sha": "7897c7ed7b180a97b7164ceee147a8ed17399d12",
+      "date": "2026-12-31"
+    },
     "tools/audit/wave1-checks.sh": {
       "sha": "dfa3aeb60c51dd096dca0eff78eb85eafc59f3e2",
       "date": "2026-09-23"
+    },
+    "tools/audit/wave1.sh": {
+      "sha": "d8c3647cdb106ddbba984bf38620013f2baa046e",
+      "date": "2026-12-31"
+    },
+    "tools/audit/wave2-mechanical.sh": {
+      "sha": "c57cc001039171a3acfa3700ba6abcc2973a31b4",
+      "date": "2026-12-31"
     },
     "tools/browser-offer-probe.py": {
       "sha": "7e3d345aa050de2ee9bde9c0a38cdab439d576f2",
@@ -1044,6 +1140,10 @@
     "tools/check-ci-gates.py": {
       "sha": "34cbd52c76a0f021a4ecb65069e0dc20d5475c1c",
       "date": "2026-12-11"
+    },
+    "tools/check-fork-guards.py": {
+      "sha": "d0f4608fd0cb94f732aeebd6d3a32a5ff3040af1",
+      "date": "2026-12-31"
     },
     "tools/check-lockfile-versions.py": {
       "sha": "2403fa1e66234a8a17fde87729aca5de3cdd26c1",
@@ -1068,6 +1168,10 @@
     "tools/ci-prune-reviews.sh": {
       "sha": "3c00a9489c0b571bfdd0d1f1170344cfc33b44ff",
       "date": "2026-11-03"
+    },
+    "tools/comment-block-exclude": {
+      "sha": "89b8d54afd574f227302097b8aa92945974bc1a4",
+      "date": "2026-12-31"
     },
     "tools/docker-pull-retry.sh": {
       "sha": "e37f3ab7b6bdb1a79fe4373b9817e56fe9a99776",
@@ -1257,9 +1361,17 @@
       "sha": "6291194d54fb64259540757263974c4afc7c89e0",
       "date": "2026-07-26"
     },
+    "tools/test-wave0-scan.sh": {
+      "sha": "43d06bd357b129d151ff343fe1c982409472bb6b",
+      "date": "2026-12-31"
+    },
     "tools/test_click.py": {
       "sha": "d7d0c9274bc1b9bc0d90a35c574bcd6960f904f0",
       "date": "2026-07-26"
+    },
+    "tools/wave0-scan.sh": {
+      "sha": "aa95ff213187dfa371f3ad7e0310e17b1d2cfecf",
+      "date": "2026-12-31"
     },
     "tools/web-smoke.sh": {
       "sha": "2c7ed8d71edd16d30c2311c7e275fab8f4763232",
