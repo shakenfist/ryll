@@ -1460,10 +1460,6 @@
       "author": "mikal"
     },
     {
-      "path": "ARCHITECTURE.md",
-      "author": "mikal"
-    },
-    {
       "path": "deny.toml",
       "author": "mikal"
     },
@@ -1557,6 +1553,34 @@
     },
     {
       "path": "tools/audit/wave1.sh",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-compression/tests/glz_encoder_sequence.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-compression/tests/glz_row_order.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-compression/src/glz.rs",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-compression/README.md",
+      "author": "mikal"
+    },
+    {
+      "path": "shakenfist-spice-compression/tests/fixtures/glz/README.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/design-decisions.md",
+      "author": "mikal"
+    },
+    {
+      "path": "docs/rendering-pipeline.md",
       "author": "mikal"
     }
   ],

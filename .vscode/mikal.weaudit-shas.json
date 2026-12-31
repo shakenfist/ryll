@@ -109,10 +109,6 @@
       "sha": "288c3faab2ca5e38c9ac1f607d34db51b494e580",
       "date": "2026-12-31"
     },
-    "ARCHITECTURE.md": {
-      "sha": "70363a49c15b22dabc57494f4491cd202179f8a4",
-      "date": "2026-12-31"
-    },
     "Cargo.toml": {
       "sha": "4669b137c77fd6dc1770617898185852645f6d80",
       "date": "2026-12-22"
@@ -168,6 +164,10 @@
     "docs/control-socket-protocol.md": {
       "sha": "89aee762166c425289225917a301e978142723bb",
       "date": "2026-12-13"
+    },
+    "docs/design-decisions.md": {
+      "sha": "2d976e76a0d73270cb0e24f1569b92561e5ac1d3",
+      "date": "2026-12-31"
     },
     "docs/development-macos.md": {
       "sha": "9c73a23c9efb5174a2045210cdd42f85905b315a",
@@ -232,6 +232,10 @@
     "docs/releasing.md": {
       "sha": "fa608506e2ac4ecdcbaf8d4666afc15f82860ca9",
       "date": "2026-12-18"
+    },
+    "docs/rendering-pipeline.md": {
+      "sha": "2119a3d45fdb457951b8432cba11a83a1ed68826",
+      "date": "2026-12-31"
     },
     "docs/session-lifecycle.md": {
       "sha": "60ebe90fb4c0c3a2a08067f08241eae294b0d706",
@@ -541,6 +545,10 @@
       "sha": "4a73ffa06f401e4f7a7a1b88e11d3370ef096bad",
       "date": "2026-12-21"
     },
+    "shakenfist-spice-compression/README.md": {
+      "sha": "def124348fee41e8864a9a20b90fb2bd0728aad2",
+      "date": "2026-12-31"
+    },
     "shakenfist-spice-compression/examples/glz_references.rs": {
       "sha": "1ab3cf0aab2be244054a90c20328004b2abfa84b",
       "date": "2026-11-22"
@@ -560,6 +568,10 @@
     "shakenfist-spice-compression/src/encode/mod.rs": {
       "sha": "47fc1b1ac662abb43059dce97cc7d8d22f16a3ad",
       "date": "2026-11-04"
+    },
+    "shakenfist-spice-compression/src/glz.rs": {
+      "sha": "030e359e30a396ba3b06e3b8c7bb77f3739ae60f",
+      "date": "2026-12-31"
     },
     "shakenfist-spice-compression/src/jpeg.rs": {
       "sha": "33b78a2078a84f3eb616f7934f61ffe1de41d5b0",
@@ -585,9 +597,21 @@
       "sha": "9f555281415357cb9a3171f9d669e6c038ba7fbf",
       "date": "2026-12-10"
     },
+    "shakenfist-spice-compression/tests/fixtures/glz/README.md": {
+      "sha": "13c39ed3fd6aa5e5a3aaabaabdc3707b8f3a983d",
+      "date": "2026-12-31"
+    },
     "shakenfist-spice-compression/tests/fixtures/lz4/README.md": {
       "sha": "a696aee867f1ceea7470b99c60e8a638df960279",
       "date": "2026-11-04"
+    },
+    "shakenfist-spice-compression/tests/glz_encoder_sequence.rs": {
+      "sha": "e96ce6addf1f4ac67c058603d675fc566a64f39d",
+      "date": "2026-12-31"
+    },
+    "shakenfist-spice-compression/tests/glz_row_order.rs": {
+      "sha": "5730d1532dd33fdb162e3c5dcd808f2cfded6ac2",
+      "date": "2026-12-31"
     },
     "shakenfist-spice-compression/tests/glz_shared_source.rs": {
       "sha": "f2d1e4f85a1f732f6c768cc2c12c4b1b9d3800ff",
