@@ -153,12 +153,14 @@ four times the diff, with 181 files of unrelated work in it.
 (Figures as of that plan's close; they are cited here only
 for the ratio.)
 
-The judgment agents get a patch rather than a range. Build it
-from the same merges in the session's scratchpad directory --
-a per-session working directory outside the repository, so the
-patch is neither committed by accident nor left in a
-world-readable `/tmp` -- and hand each agent its path, in
-place of the `git diff` in its brief:
+The judgment agents get a patch rather than a range, because
+the `git diff` in each brief takes only one range and fails
+if it is given several. Build it from the same merges in the
+session's scratchpad directory -- a per-session working
+directory outside the repository, so the patch is neither
+committed by accident nor left in a world-readable `/tmp` --
+and hand each agent its path, in place of the `git diff` in
+its brief:
 
 ```
 for m in <the phase merge commits>; do
@@ -316,7 +318,8 @@ The judgment questions:
 **Brief for sub-agent (only if wave 1 passes):**
 
 Check `git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`
-(the management session replaces this with the resolved range)
+(the management session replaces this with the resolved
+range, or with the patch file if there are several ranges)
 for adherence to project
 conventions in `AGENTS.md` and `docs/design-decisions.md`:
 
@@ -387,7 +390,7 @@ expect lists.  Take that report as input.
 Add the judgment-level review on the diff
 (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
 which the management session replaces with the resolved
-range):
+range, or with the patch file if there are several ranges):
 
 - **Duplicated code:** Are there significant blocks of
   duplicated logic that the mechanical scan can't see?
@@ -614,7 +617,8 @@ fix before push) or advisory (can address later).
 
 Review the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
 which the management session replaces with the resolved
-range) for test coverage:
+range, or with the patch file if there are several ranges)
+for test coverage:
 
 - Does every new public function or significant code
   path have test coverage?
@@ -730,7 +734,8 @@ Report findings as a bullet list grouped by file.
 Check that documentation matches the current code state.
 Read the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
 which the management session replaces with the resolved
-range) and verify:
+range, or with the patch file if there are several ranges)
+and verify:
 
 <!-- shared-block: readme-discipline v2 -->
 README discipline (shared block; do not edit -- the canonical
@@ -932,7 +937,7 @@ gaps found" is a valid answer.
 
 Security review of the diff (`git diff "${AUDIT_RANGE:-origin/develop...HEAD}"`,
 which the management session replaces with the resolved
-range).
+range, or with the patch file if there are several ranges).
 This requires careful judgment — read the actual code,
 not just the diff summary.
 

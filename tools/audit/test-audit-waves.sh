@@ -98,7 +98,7 @@ run() {
     local script="$1"
     shift
     : > "$CALLS"
-    PATH="$WORK/bin:$PATH" "$FIX/tools/audit/$script" "$@" > "$WORK/out" 2> "$WORK/err"
+    PATH="$WORK/bin:$PATH" "$FIX/tools/audit/$script" "$@" < /dev/null > "$WORK/out" 2> "$WORK/err"
     RC=$?
     OUT="$(< "$WORK/out")"
     ERR="$(< "$WORK/err")"
@@ -400,6 +400,14 @@ AUDIT_RANGE='HEAD^^..HEAD^' run wave1.sh
 expect 'which need not be what is checked out' 0 "$CHANNELS/deep/loud.rs:1:logging"
 
 fresh
+write "$CHANNELS/quiet.rs" 'fn quiet() {}'
+write "$CHANNELS/deep/loud.rs" 'fn loud() {}'
+commit silent
+run wave1.sh
+expect 'channels with no log_message call at all are clean' 0 'wave 1 complete'
+expect_not '  and nothing is reported' 'possibly-unguarded'
+
+fresh
 write ryll/src/main.rs 'fn main() {' '    println!("x");' '}'
 commit print
 run wave1.sh
@@ -488,6 +496,19 @@ stops wave2-mechanical.sh 'the names of the Rust files' "$RANGE" 'rust files cha
 FAIL_GIT="--name-only $RANGE --"
 stops wave2-mechanical.sh 'the names of all files' "$RANGE" 'no documentation'
 unset FAIL_GIT
+
+# The same for the two programs that do the log_message scan. The stub reads
+# its input first, or a failing awk would show only as grep's broken pipe.
+for tool in grep awk; do
+    cat > "$WORK/bin/$tool" <<STUB
+#!/bin/sh
+case "\$*" in *log_message*) cat > /dev/null; exit 2 ;; esac
+exec "$(command -v "$tool")" "\$@"
+STUB
+    chmod +x "$WORK/bin/$tool"
+    stops wave1.sh "the log_message scan, if $tool fails" "$RANGE" 'possibly-unguarded'
+    rm "$WORK/bin/$tool"
+done
 run wave1.sh
 expect 'with nothing failing, wave 1 completes' 0 'wave 1 complete'
 run wave2-mechanical.sh

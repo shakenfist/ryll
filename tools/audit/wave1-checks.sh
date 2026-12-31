@@ -31,7 +31,7 @@ workspace_member_src_dirs() {
 }
 
 # Print each logging::log_message call in $1 that has no verbosity guard
-# within the preceding five lines.
+# within the preceding five lines. Fails if the scan itself did.
 #
 # Advisory, and rough by construction.  A call is flagged when no line
 # in its 5-line -B context carries a guard.  grep merges groups whose
@@ -45,7 +45,7 @@ workspace_member_src_dirs() {
 # printed only whichever hit came last.
 unguarded_log_messages() {
     local dir="$1"
-    grep -rn -B5 'logging::log_message' "$dir" 2>/dev/null \
+    grep -rn -B5 'logging::log_message' "$dir" \
         | awk '
             /^--$/ { n = 0; next }
             /logging::log_message/ {
@@ -60,6 +60,8 @@ unguarded_log_messages() {
                 next
             }
             { buf[++n] = $0 }
-        ' \
-        || true
+        '
+    # grep exits 1 when nothing matches, which is a clean result.
+    local -a status=("${PIPESTATUS[@]}")
+    ((status[0] <= 1 && status[1] == 0))
 }
