@@ -10,7 +10,14 @@ GLZ dictionary are filled even though nothing is painted. It
 also carried the `SpiceAlphaBlend` `flags8` fix (`SIZE`
 23 -> 22), byte-identical to the one in #995.
 
-Nothing was changed on the contributor's branch before merge.
+The contributor revised the branch after the review and
+before it merged. Everything this plan asked of them was done
+and is marked below: the fifth touch condition is named in the
+docs and the docstring, a visible blend is now driven through
+the handler, `alpha_flags` became `u8`, and the one-variant
+enum became a struct. What remains here is ryll's own, chiefly
+the premultiplied-alpha question in `blit_alpha`.
+
 Wave 0 was clean, Wave 1 found no critical or high issue, and
 the wire fix was verified against `spice.proto:486` and the
 field order at `spice.proto:900-906`: 1 + 1 + 4 + 16 = 22.
@@ -37,14 +44,15 @@ None.
 
 ## Should fix
 
-- **Name the fifth touch condition in the docs.** This needs
-  stating carefully, because the first reading of this PR
-  got it backwards. `is_kept_for_later` is **not** narrower
-  than the reference in any way that matters.
-  `canvas_get_image_internal`'s very first statement
-  (`canvas_base.c:1267-1278`) gates on exactly
-  `CACHE_ME | CACHE_REPLACE_ME | image_has_palette_to_cache |
-  GLZ_RGB | ZLIB_GLZ_RGB`, and the PR reproduces four of
+- **RESOLVED on the contributor's branch, in both the docs
+  and the docstring. Name the fifth touch condition in the
+  docs.** This needs stating carefully, because the first
+  reading of this PR got it backwards. `is_kept_for_later`
+  is **not** narrower than the reference in any way that
+  matters. `canvas_get_image_internal`'s very first
+  statement (`canvas_base.c:1267-1278`) gates on exactly
+  `CACHE_ME | CACHE_REPLACE_ME | image_has_palette_to_cache
+  | GLZ_RGB | ZLIB_GLZ_RGB`, and the PR reproduces four of
   those five verbatim, with the constants checked
   (`IMAGE_FLAGS_CACHE_ME = 1<<0`, `CACHE_REPLACE_ME = 1<<2`
   against `spice.proto:395-399`). The one omission is
@@ -104,17 +112,21 @@ None.
   breaks only the inner loop, so a short buffer gives a
   silently partial blit with full damage. Neither is
   reachable today.
-- **`alpha_flags` should be `u8`** -- shared with #995, see
+- **RESOLVED on the contributor's branch. `alpha_flags`
+  should be `u8`** -- shared with #995, see
   [PLAN-pr995-followup.md](PLAN-pr995-followup.md).
-- **`AlphaBlendOutcome` is now a one-variant enum**
-  destructured by an irrefutable `let`. A plain struct would
-  read better and let the derive go.
-- **One over-long doc comment** on `AlphaBlendOutcome`, about
-  88 columns against neighbours at 50-70, reads as an
-  appended edit never rewrapped. Within the 120 limit, so CI
-  will not catch it; `comment-proportion`'s "rewrite rather
-  than append" is the closest rule. The same rewrite could
-  note that the warning now fires only when `alpha != 0`.
+- **RESOLVED on the contributor's branch; it is now an
+  `AlphaBlend` struct. `AlphaBlendOutcome` is now a
+  one-variant enum** destructured by an irrefutable `let`. A
+  plain struct would read better and let the derive go.
+- **RESOLVED on the contributor's branch; the docstring now
+  wraps at 73. One over-long doc comment** on
+  `AlphaBlendOutcome`, about 88 columns against neighbours
+  at 50-70, reads as an appended edit never rewrapped.
+  Within the 120 limit, so CI will not catch it;
+  `comment-proportion`'s "rewrite rather than append" is the
+  closest rule. The same rewrite could note that the warning
+  now fires only when `alpha != 0`.
 - **`docs/plans/PLAN-untrusted-value-sweep-phase-02-inventory.md`
   lines 638-639** are stale: "Zero is short-circuited to a
   skip" with line references this PR invalidates. That
@@ -145,15 +157,17 @@ cross-image reference) and for plain-uncached (through
 `decode_total_count == 0`). The gaps are all in the path the
 PR brings into real use.
 
-- **No visible blend ever goes through the handler.** The
-  only `handle_message(DRAW_ALPHA_BLEND, ..)` calls are the
-  new alpha-0 ones; the base tree had none besides a
-  random-body property test. Nothing checks that `alpha > 0`
-  emits `ImageReadyAlpha` with the right alpha, position,
-  size and pixels, and the `AlphaBlend` arm of
-  `build_image_event` plus source crop and clip under that
-  composite mode are unexercised. A handler passing the wrong
-  alpha, or emitting `ImageReady`, would pass the suite.
+- **RESOLVED on the contributor's branch by
+  `a_visible_blend_is_drawn_with_its_alpha`. No visible
+  blend ever goes through the handler.** The only
+  `handle_message(DRAW_ALPHA_BLEND, ..)` calls are the new
+  alpha-0 ones; the base tree had none besides a random-body
+  property test. Nothing checks that `alpha > 0` emits
+  `ImageReadyAlpha` with the right alpha, position, size and
+  pixels, and the `AlphaBlend` arm of `build_image_event`
+  plus source crop and clip under that composite mode are
+  unexercised. A handler passing the wrong alpha, or
+  emitting `ImageReady`, would pass the suite.
   `invisible_blend` only needs an alpha parameter to fix
   this. **Highest-value gap in this PR.**
 - **`blit_alpha` never blends over a non-black

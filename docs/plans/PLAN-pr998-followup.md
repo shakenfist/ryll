@@ -9,7 +9,16 @@ any, replacing the private `copy_subrect` with
 rectangles. It added a model-based unit test, a `proptest!`
 block and a gap test.
 
-Nothing was changed on the contributor's branch before merge.
+The contributor revised the branch after the review and
+before it merged. **The one Must fix in this plan was fixed on
+their branch** and is marked below: the scratch is now the
+packed sum of the rectangles copied rather than their bounding
+box. Verified here -- `union` cuts at every distinct top and
+bottom edge and merges spans per band, so `event_clip`'s
+rectangles are disjoint by construction, and `copy_bits`
+clamps them into the final dest, so the scratch is both
+exactly bytes-copied and still bounded by the surface.
+
 The fix is correct and load-bearing: in the base code each
 clip rect was snapshotted and written in turn, so rect B's
 *source* could be rect A's *destination*, and A's write was
@@ -34,25 +43,28 @@ the oracle in 147,740 of 147,740 differential cases.
 ## Must fix
 
 **Routed to the contributor as a teach item (light teachy),
-not fixed on their branch.**
+and fixed by them before the merge. Nothing here is
+outstanding; it is kept for the record of what was asked and
+why.**
 
-- **Size the scratch by the rectangles copied, not by their
-  bounding box.** `copy_subrects` reduces the rects to one
-  box and allocates `row_bytes * (b - t)`. The comment's
-  claim that this is "bounded by the surface however many
-  rects there are" is true, and that is the problem: the old
-  bound was the individual clip rect, a console line; the new
-  bound is the surface. The ratio of bytes allocated and read
-  to bytes copied is unbounded. Two far-apart 1x1 clip rects
-  on a 1920x1080 surface -- an ~80-byte message, fully
-  reachable through `clip_area`, which clamps each wire rect
-  to the dest bbox and bands them -- allocate and read
-  8.29 MB to copy 8 bytes, about 10^5x. At a modest 1000
-  msg/s that is ~16 GB/s of memory traffic. Worst case, an
-  8192x8192 surface gives a 256 MiB transient on top of the
-  surface's own 256 MiB, and a failed Rust allocation aborts
-  rather than unwinding, so on a memory-tight host it is a
-  crash rather than a degraded frame.
+- **RESOLVED on the contributor's branch. Size the scratch
+  by the rectangles copied, not by their bounding box.**
+  `copy_subrects` reduces the rects to one box and allocates
+  `row_bytes * (b - t)`. The comment's claim that this is
+  "bounded by the surface however many rects there are" is
+  true, and that is the problem: the old bound was the
+  individual clip rect, a console line; the new bound is the
+  surface. The ratio of bytes allocated and read to bytes
+  copied is unbounded. Two far-apart 1x1 clip rects on a
+  1920x1080 surface -- an ~80-byte message, fully reachable
+  through `clip_area`, which clamps each wire rect to the
+  dest bbox and bands them -- allocate and read 8.29 MB to
+  copy 8 bytes, about 10^5x. At a modest 1000 msg/s that is
+  ~16 GB/s of memory traffic. Worst case, an 8192x8192
+  surface gives a 256 MiB transient on top of the surface's
+  own 256 MiB, and a failed Rust allocation aborts rather
+  than unwinding, so on a memory-tight host it is a crash
+  rather than a degraded frame.
 
   The fix keeps the PR's design: snapshot *per rect*, reading
   all of them before writing any, into one backing `Vec` with
@@ -78,7 +90,8 @@ not fixed on their branch.**
 
 ## Should fix
 
-- **`docs/spice-protocol.md`'s scratch sentence.** "The
+- **RESOLVED on the contributor's branch.
+  `docs/spice-protocol.md`'s scratch sentence.** "The
   scratch is bounded by the wire rectangle, typically a
   console line" is still literally true but no longer means
   what a reader takes it to mean. If the bound is tightened
@@ -89,28 +102,30 @@ not fixed on their branch.**
 
 ## Should consider
 
-- **`else { return; }` on the `reduce` should be
+- **NO LONGER APPLIES -- the `reduce` is gone with the
+  bounding box. `else { return; }` on the `reduce` should be
   `expect(...)`.** It is unreachable -- `copy_bits` already
   returns on `rects.is_empty()` and the doc comment says the
   rects are not empty -- and STYLEGUIDE.md's unwrap policy
-  says a provably infallible case takes
-  `expect("why this cannot fail")` so the invariant is
-  documented. A silent `return` on an impossible branch is
-  the one shape that hides a future regression.
+  says a provably infallible case takes `expect("why this
+  cannot fail")` so the invariant is documented. A silent
+  `return` on an impossible branch is the one shape that
+  hides a future regression.
 - **`#[allow(clippy::too_many_arguments)]` on `copy_subrects`
   suppresses nothing.** It looks carried over from
   `copy_subrect`; the new signature has six inputs counting
   `&mut self` against clippy's default threshold of seven,
   which `clippy.toml` does not override. The one on
   `copy_bits` is still needed.
-- **`copy_subrects`'s contract is under-stated.** The comment
-  says only that the rects are not empty. Its slice indexing
-  is in range only because each rect is within the
-  bounds-clipped destination and the bbox's source is
-  on-surface -- invariants established some 250 lines away in
-  `copy_bits` steps 1 and 2. A future caller violating them
-  panics (safe, not UB), but the helper should say what it
-  requires.
+- **RESOLVED on the contributor's branch; the docstring now
+  states the disjointness precondition. `copy_subrects`'s
+  contract is under-stated.** The comment says only that the
+  rects are not empty. Its slice indexing is in range only
+  because each rect is within the bounds-clipped destination
+  and the bbox's source is on-surface -- invariants
+  established some 250 lines away in `copy_bits` steps 1 and
+  2. A future caller violating them panics (safe, not UB),
+  but the helper should say what it requires.
 - **Proptest import style.** The new block uses
   fully-qualified `proptest::proptest!`,
   `proptest::collection::vec` and `proptest::prop_assert*`,

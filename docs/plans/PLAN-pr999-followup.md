@@ -8,7 +8,17 @@ window is full. Deltas now accumulate in an
 `unsent_motion: (i32, i32)` field and are flushed when an ack
 arrives or with the next button press or release.
 
-Nothing was changed on the contributor's branch before merge.
+The contributor revised the branch after the review and
+before it merged. Three documentation items this plan raised
+were fixed on their branch and are marked below. One of them
+ran the other way: this plan recorded ryll's claim that
+spice-server "acknowledges only the pointer messages it
+consumes", and the contributor corrected it. They were right,
+and it is confirmed -- `inputs-channel.cpp` calls
+`on_mouse_motion()` for both `MOUSE_MOTION` and
+`MOUSE_POSITION` unconditionally, before the mouse-mode check,
+which only gates whether the movement reaches the guest.
+
 Wave 0 was clean, Wave 1 found no blocking security issue, and
 the design was checked against `channel-inputs.c`: upstream
 accumulates `c->dx += dx` unconditionally into a fixed `int`
@@ -52,11 +62,12 @@ These are comment and documentation accuracy items that this
 PR made wrong, so they are the contributor's, and they are
 cheap. The first is the one worth asking for.
 
-- **The `MouseUp` comment at `inputs.rs:874-879` now
-  contradicts the line below it.** It reads "Clear button
-  state first, then send position with cleared state before
-  the release -- matches spice-gtk ordering", and the PR
-  inserts `send_unsent_motion().await?` immediately above
+- **RESOLVED on the contributor's branch. The `MouseUp`
+  comment at `inputs.rs:874-879` now contradicts the line
+  below it.** It reads "Clear button state first, then send
+  position with cleared state before the release -- matches
+  spice-gtk ordering", and the PR inserts
+  `send_unsent_motion().await?` immediately above
   `self.button_state &= !button`. So "clear first" is now
   false, deliberately, and the comment cites the upstream
   ordering as justification for an ordering the code no
@@ -69,15 +80,17 @@ cheap. The first is the one worth asking for.
   (`spice_inputs_channel_button_release`, `mouse_motion`)
   rather than by line number -- the cited
   `channel-inputs.c:502`, `:509-510` and `:438-439` are
-  435-436, 505 and 506-507 in our reference checkout, and the
-  drift is not a uniform offset, so it is probably a
+  435-436, 505 and 506-507 in our reference checkout, and
+  the drift is not a uniform offset, so it is probably a
   different spice-gtk version.
-- **`docs/web-frontend.md` ~427 still says "drops
+- **RESOLVED on the contributor's branch.
+  `docs/web-frontend.md` ~427 still says "drops
   everything"**, in the very section the PR edits: "a client
   sending the form the server did not negotiate fills the
   window once and drops everything after it". In server mode
   motion is now held back, not dropped.
-- **`docs/web-frontend.md` ~419's new text says "ryll holds
+- **RESOLVED on the contributor's branch.
+  `docs/web-frontend.md` ~419's new text says "ryll holds
   back every move", which is wrong for client mode**, where
   positions are still dropped. It should distinguish the two
   modes.
@@ -159,12 +172,19 @@ cheap. The first is the one worth asking for.
   runs ~90 columns where the file wraps near 70. It does not
   fail `cargo fmt --check` -- there is no `rustfmt.toml`, so
   `wrap_comments` is off.
-- **`inputs.rs` has about 13 lines of ratchet headroom
-  left.** `tools/source-size-baseline:32` holds 3318; the
-  patch lands the file at ~3470 against a 5% allowance of
-  3483. The next change to that file will need the baseline
-  entry raised by hand with a reason -- which includes the
-  comment rewrite above, so do them together and check.
+- **`inputs.rs` has four lines of ratchet headroom left.**
+  Measured once merged, not estimated:
+  `tools/source-size-baseline:32` holds 3318 and the file is
+  3479 against a 5% allowance of 3483. The next change to it
+  needs the baseline entry raised by hand with a reason --
+  which includes the comment rewrite above, so do them
+  together and check. Note the ratchet did not run on this PR
+  and will not run in the merge queue: ci.yml's job is
+  excluded on `merge_group` and skipped for pull requests from
+  forks, so the first failure lands on the next internal pull
+  request. #1006 raises the `display.rs` entry for the same
+  reason but deliberately leaves this one alone, since the
+  tool asks for an edit only once the ceiling is crossed.
 
 A correction to the Wave 1 record, so the merge write-up does
 not repeat it: the PR **does** re-check the window on ack

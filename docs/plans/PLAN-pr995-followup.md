@@ -11,7 +11,16 @@ primary surface, and a `fuzz_jpeg_alpha` target. It also
 carried the `SpiceAlphaBlend` `flags8` fix (`SIZE` 23 -> 22),
 byte-identical to the one in #997.
 
-Nothing was changed on the contributor's branch before merge.
+After the review the contributor revised the branch, then
+rebased it onto develop once #997 had landed. Both things
+this plan suggested were done on their branch and are marked
+below: `alpha_flags` became `u8`, and the channel-level
+fixture became 8x32 instead of square. The rebase also
+rewrapped the over-long `docs/spice-protocol.md` line that
+#997 left behind, reused #997's merged `alpha_blend` test
+helper rather than keeping a duplicate, and turned the
+JPEG_ALPHA test into a #995 x #997 integration test.
+
 Wave 0 was clean on all six scanners, Wave 1 found no critical
 or high issue, and the LZ alpha control-byte decoding, the
 far-distance condition, the bottom-up flip and the 9-byte
@@ -49,12 +58,13 @@ PR introduces.
 
 ## Should consider
 
-- **`SpiceAlphaBlend::alpha_flags` should be `u8`.** The PR
+- **RESOLVED on the contributor's branch.
+  `SpiceAlphaBlend::alpha_flags` should be `u8`.** The PR
   establishes the field is `flags8` on the wire and reads it
   with `read_u8`, then widens it with `u16::from`. The
-  justification given is that the field is public, but
-  `grep -rn SpiceAlphaBlend --include=*.rs` finds consumers
-  only in this crate and the renderer, both inside this
+  justification given is that the field is public, but `grep
+  -rn SpiceAlphaBlend --include=*.rs` finds consumers only
+  in this crate and the renderer, both inside this
   workspace, and the type has a reader and no writer, so
   nothing can widen it back onto the wire. Taking `u8` would
   also delete the doc comment that currently exists to
@@ -129,10 +139,12 @@ row orders, literal and match overruns, the 8191/8192/8193
 distance boundary, and the JPEG dimension mismatch with its
 specific `warn_once` key. The gaps are narrow.
 
-- **Every channel-level JPEG_ALPHA image is 16x16.** Swapping
-  width and height in the call to `decompress_lz_alpha` would
-  go undetected. One non-square case closes it, and this is
-  the one gap worth asking the contributor for.
+- **RESOLVED on the contributor's branch; the fixture is now
+  8x32. Every channel-level JPEG_ALPHA image is 16x16.**
+  Swapping width and height in the call to
+  `decompress_lz_alpha` would go undetected. One non-square
+  case closes it, and this is the one gap worth asking the
+  contributor for.
 - **Alpha/pixel pairing is checked by row only.** Colour and
   alpha are constant within each row, so a horizontal mirror
   or a column offset would pass. The code is a plain `zip`,

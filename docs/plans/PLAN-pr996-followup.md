@@ -13,7 +13,15 @@ mention: it caches GLZ images flagged `CACHE_ME` or
 `INVALIDATE_LIST` and `INVAL_ALL_PIXMAPS` clearing the GLZ
 dictionary.
 
-Nothing was changed on the contributor's branch before merge.
+The contributor revised the branch after the review and
+before it merged. Two things this plan raised were settled on
+their branch and are marked below: RESET no longer clears the
+GLZ dictionary, and the unreproducible "368 of 400" figure was
+replaced by 94 images from spice-server's own GLZ encoder with
+a generator and a pinned recipe. The expected pixels in that
+fixture were checked here by reimplementing the generator
+independently and reproducing them byte for byte.
+
 The headline fix was verified against the reference end to
 end -- `canvas_utils.c:190-192` negates the stride for a
 bottom-up image, `decode-glz.c:62-63` walks the pointer back
@@ -88,7 +96,9 @@ tiny images, not typical RSS.
 
 ## Should consider
 
-- **The `RESET` divergence, which this PR newly blesses as
+- **RESOLVED on the contributor's branch, and confirmed
+  here: spice-server never sends `DISPLAY_RESET` at all. The
+  `RESET` divergence, which this PR newly blesses as
   deliberate.** ryll clears both stores on display `RESET`;
   spice-gtk's `display_handle_reset` clears the primary
   surface and the palette cache and nothing else, and clears
@@ -124,18 +134,20 @@ tiny images, not typical RSS.
   silently to the byte cap. The decoder already parses
   `win_head_dist`, so folding the eviction in would make the
   entry point whole.
-- **The "368 of 400 images" measurement is unverifiable from
-  the tree.** No fixture, corpus or `tools/` script produces
-  it, and `tests/fixtures` holds only `lz4` and
-  `swatches.jpg`. The number is not self-contradictory --
-  a bottom-up image with no inbound reference draws
-  identically before and after, so "368 wrong" must mean 368
-  resolved at least one reference into a bottom-up source,
-  and 368 > 284 is explained by top-down images referencing
-  bottom-up ones -- so it is plausible and unfalsified. But
-  it will sit in `git log` forever. Ask for either the rig or
-  a commit message that says where it was measured and that
-  it does not reproduce from the repository.
+- **RESOLVED on the contributor's branch by a real encoder
+  corpus. The "368 of 400 images" measurement is
+  unverifiable from the tree.** No fixture, corpus or
+  `tools/` script produces it, and `tests/fixtures` holds
+  only `lz4` and `swatches.jpg`. The number is not
+  self-contradictory -- a bottom-up image with no inbound
+  reference draws identically before and after, so "368
+  wrong" must mean 368 resolved at least one reference into
+  a bottom-up source, and 368 > 284 is explained by top-down
+  images referencing bottom-up ones -- so it is plausible
+  and unfalsified. But it will sit in `git log` forever. Ask
+  for either the rig or a commit message that says where it
+  was measured and that it does not reproduce from the
+  repository.
 - **`decompress_glz_and_insert` leaves a `pub` footgun.** The
   "never insert `decompress_glz`'s pixels" rule is documented
   in four places and the repetition is proportionate -- the
@@ -195,8 +207,10 @@ pinned.
   decoder, so deleting or off-by-one-ing that block would
   likely go unnoticed. Only `GlzDictionary::evict_older_than`
   itself is unit-tested. This is the gap worth closing first.
-- **`RESET` clearing both stores is unpinned**, though the
-  PR's docs now state it as a contract.
+- **NO LONGER APPLIES -- the contributor made `RESET` leave
+  the dictionary alone, and pinned that instead. `RESET`
+  clearing both stores is unpinned**, though the PR's docs
+  now state it as a contract.
 - **A truncated stream is still inserted.** The decode loop
   breaks when data runs out and returns `Ok` with zero-filled
   pixels, replacing any good entry under that id; the same
