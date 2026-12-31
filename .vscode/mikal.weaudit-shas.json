@@ -45,10 +45,6 @@
       "sha": "865f4d623cbfd5e7da224169fda964fba2aec4a9",
       "date": "2026-12-31"
     },
-    ".github/workflows/codeql-analysis.yml": {
-      "sha": "e2f770deac1a619f56c42f7465b887077b8dc486",
-      "date": "2026-12-31"
-    },
     ".github/workflows/export-repo-config.yml": {
       "sha": "b9b3936053b8685ef0ae47f656b2f35aa62ba637",
       "date": "2026-10-05"
@@ -152,10 +148,6 @@
     "docs/channel-diagnostics-audit.md": {
       "sha": "75e78054a639c07f2a1a79069817295b809fef37",
       "date": "2026-12-21"
-    },
-    "docs/ci.md": {
-      "sha": "3100f77f209213472621a9a158bd74cdc44a6114",
-      "date": "2026-12-31"
     },
     "docs/configuration.md": {
       "sha": "a0830c7cc03c3825271600c48f395353f60f245b",
