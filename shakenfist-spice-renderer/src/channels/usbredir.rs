@@ -427,7 +427,7 @@ impl UsbredirChannel {
 
         match compression_type {
             1 => {
-                let decompressed = lz4_flex::decompress(compressed, uncompressed_size)
+                let decompressed = lz4_flex::block::decompress(compressed, uncompressed_size)
                     .map_err(|e| anyhow::anyhow!("usbredir: LZ4 decompress failed: {}", e))?;
                 if decompressed.len() != uncompressed_size {
                     warn_once!(
