@@ -727,6 +727,64 @@ impl WireType for BinaryData {
     }
 }
 
+/// spice.proto `JPEGAlphaData` up to its data: the header of a
+/// `JPEG_ALPHA` image, which is a colour JPEG with a separate alpha plane.
+///
+/// `data_size` bytes follow it. The first `jpeg_size` are the JPEG, and
+/// the rest are an LZ stream of type `XXXA`, which holds the alpha alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct JpegAlphaHeader {
+    /// `jpeg_alpha_flags::*` bits.
+    pub flags: u8,
+    pub jpeg_size: u32,
+    /// The length of the JPEG and the alpha stream together.
+    pub data_size: u32,
+}
+
+impl JpegAlphaHeader {
+    /// The size on the wire, in bytes.
+    pub const SIZE: usize = 9;
+
+    /// Read the header, and return it with the JPEG and the alpha stream
+    /// it covers, without copying them.
+    ///
+    /// # Errors
+    ///
+    /// [`LinkError::Truncated`] if the header or the data runs past the
+    /// end of `r`, and [`LinkError::TooLarge`] if the JPEG is said to be
+    /// longer than the data that holds it.
+    pub fn read_data<'a>(
+        r: &mut BoundedReader<'a>,
+    ) -> Result<(Self, &'a [u8], &'a [u8]), LinkError> {
+        let header = JpegAlphaHeader::read(r)?;
+        let data = r.read_bytes(header.data_size as usize)?;
+        let (jpeg, alpha) =
+            data.split_at_checked(header.jpeg_size as usize)
+                .ok_or(LinkError::TooLarge {
+                    what: "JPEG_ALPHA jpeg_size",
+                    value: header.jpeg_size as usize,
+                    max: data.len(),
+                })?;
+        Ok((header, jpeg, alpha))
+    }
+}
+
+impl WireType for JpegAlphaHeader {
+    fn read(r: &mut BoundedReader<'_>) -> Result<Self, LinkError> {
+        Ok(JpegAlphaHeader {
+            flags: r.read_u8()?,
+            jpeg_size: r.read_u32()?,
+            data_size: r.read_u32()?,
+        })
+    }
+
+    fn write(&self, out: &mut Vec<u8>) {
+        out.push(self.flags);
+        out.extend_from_slice(&self.jpeg_size.to_le_bytes());
+        out.extend_from_slice(&self.data_size.to_le_bytes());
+    }
+}
+
 /// What follows an [`ImageDescriptor`], by its `image_type`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ImagePayload {
@@ -742,11 +800,12 @@ pub enum ImagePayload {
     /// spice.proto gives no data: the descriptor's `image_id` names an
     /// image the client cached earlier.
     FromCache,
-    /// Any other type, whose layout this crate does not model (QUIC,
-    /// LZ_RGB, GLZ_RGB, LZ_PLT, SURFACE, ZLIB_GLZ_RGB, JPEG_ALPHA and
-    /// unknown types): every byte from the end of the descriptor to the end
-    /// of the image's region. In a draw message the region ends at the
-    /// next image or the end of the body; see [`DrawCopy`].
+    /// Any other type, which has no variant of its own (QUIC, LZ_RGB,
+    /// GLZ_RGB, LZ_PLT, SURFACE, ZLIB_GLZ_RGB, JPEG_ALPHA and unknown
+    /// types): every byte from the end of the descriptor to the end of the
+    /// image's region. In a draw message the region ends at the next image
+    /// or the end of the body; see [`DrawCopy`]. For JPEG_ALPHA,
+    /// [`JpegAlphaHeader::read_data`] takes them apart.
     Other(Vec<u8>),
 }
 
@@ -1693,7 +1752,7 @@ impl WireType for PreferredVideoCodecType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::constants::{bitmap_fmt, mask_flags};
+    use crate::constants::{bitmap_fmt, jpeg_alpha_flags, mask_flags};
     use crate::messages::assert_round_trip;
 
     fn le32(values: &[u32]) -> Vec<u8> {
@@ -2353,6 +2412,58 @@ mod tests {
                 available: 7,
             })
         );
+    }
+
+    #[test]
+    fn jpeg_alpha_header_round_trips_and_decodes_spice_proto_layout() {
+        assert_round_trip(&JpegAlphaHeader {
+            flags: u8::MAX,
+            jpeg_size: u32::MAX,
+            data_size: u32::MAX,
+        });
+
+        // flags, jpeg_size, data_size, then the JPEG and the alpha. The
+        // last byte belongs to whatever follows the image.
+        let mut data = vec![jpeg_alpha_flags::TOP_DOWN];
+        data.extend_from_slice(&le32(&[3, 5]));
+        assert_eq!(data.len(), JpegAlphaHeader::SIZE);
+        data.extend_from_slice(&[1, 2, 3, 4, 5, 99]);
+        let mut r = BoundedReader::new(&data);
+        let (header, jpeg, alpha) = JpegAlphaHeader::read_data(&mut r).unwrap();
+        assert_eq!(
+            header,
+            JpegAlphaHeader {
+                flags: jpeg_alpha_flags::TOP_DOWN,
+                jpeg_size: 3,
+                data_size: 5,
+            }
+        );
+        assert_eq!((jpeg, alpha), (&[1u8, 2, 3][..], &[4u8, 5][..]));
+        assert_eq!(r.remaining(), 1);
+    }
+
+    #[test]
+    fn jpeg_alpha_sizes_that_do_not_fit_are_refused() {
+        let read = |jpeg_size, data_size, body: &[u8]| {
+            let mut data = vec![0];
+            data.extend_from_slice(&le32(&[jpeg_size, data_size]));
+            data.extend_from_slice(body);
+            JpegAlphaHeader::read_data(&mut BoundedReader::new(&data)).map(|_| ())
+        };
+        assert!(read(2, 2, &[1, 2]).is_ok(), "an empty alpha stream fits");
+        assert!(matches!(
+            read(3, 2, &[1, 2, 3]),
+            Err(LinkError::TooLarge { .. })
+        ));
+        assert!(matches!(
+            read(1, 3, &[1, 2]),
+            Err(LinkError::Truncated { .. })
+        ));
+        assert!(matches!(
+            read(u32::MAX, u32::MAX, &[1, 2]),
+            Err(LinkError::Truncated { .. })
+        ));
+        assert!(JpegAlphaHeader::read_data(&mut BoundedReader::new(&[0; 8])).is_err());
     }
 
     #[test]

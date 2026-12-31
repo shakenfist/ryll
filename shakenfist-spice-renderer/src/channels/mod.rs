@@ -2,6 +2,7 @@ mod agent_queue;
 pub mod cursor;
 pub mod display;
 pub mod inputs;
+mod jpeg_alpha;
 pub mod main_channel;
 pub mod playback;
 #[cfg(test)]

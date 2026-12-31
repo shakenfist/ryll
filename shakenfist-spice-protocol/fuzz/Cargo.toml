@@ -27,8 +27,8 @@ tokio = { version = "1", features = ["rt", "net", "time"] }
 [dependencies.shakenfist-spice-protocol]
 path = ".."
 
-# For the `fuzz_lz4_decode` target. Only the LZ4 decoder is needed, so the
-# default decoder set is left out: `mozjpeg` and `h264-decode` are the
+# For the `fuzz_lz4_decode` and `fuzz_jpeg_alpha` targets. Only the LZ4 and LZ
+# decoders are needed, so the default decoder set is left out: `mozjpeg` and `h264-decode` are the
 # features that would pull a C build (libjpeg-turbo and openh264
 # respectively), and neither is named here, so this tree compiles no C at
 # all. `cargo tree` over this workspace names neither `mozjpeg-sys` nor
@@ -36,7 +36,7 @@ path = ".."
 [dependencies.shakenfist-spice-compression]
 path = "../../shakenfist-spice-compression"
 default-features = false
-features = ["lz4"]
+features = ["lz", "lz4"]
 
 # For the `fuzz_handler_dispatch` target. `harness` exports the channel
 # constructors and the one dispatch entry point the target drives; `usbredir`
@@ -115,6 +115,13 @@ bench = false
 [[bin]]
 name = "fuzz_lz4_decode"
 path = "fuzz_targets/fuzz_lz4_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_jpeg_alpha"
+path = "fuzz_targets/fuzz_jpeg_alpha.rs"
 test = false
 doc = false
 bench = false

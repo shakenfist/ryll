@@ -44,7 +44,8 @@
 //! return a [`DecompressedImage`]. `quic_decode` returns
 //! `Option<Vec<u8>>`, and the `JpegDecoder` implementations return a
 //! `DecodedJpeg` of pixels and dimensions, leaving the wrapping to
-//! the caller. This is deliberate and will not be unified
+//! the caller. `decompress_lz_alpha` returns a single plane, one byte
+//! for each pixel. This is deliberate and will not be unified
 //! ([shakenfist/ryll#697](https://github.com/shakenfist/ryll/issues/697)).
 //!
 //! The reason is that [`DecompressedImage`] is GLZ's output shape
@@ -143,7 +144,7 @@ pub use jpeg::WicDecoder;
 pub use jpeg::VaapiDecoder;
 
 #[cfg(feature = "lz")]
-pub use lz::decompress_lz;
+pub use lz::{decompress_lz, decompress_lz_alpha};
 
 #[cfg(feature = "lz4")]
 pub use lz4::decompress_spice_lz4;

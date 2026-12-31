@@ -287,6 +287,7 @@ shakenfist-spice-renderer/src/
 │   ├── test_support.rs  # Shared scaffolding for channel-handler tests
 │   ├── volume.rs        # Volume state shared with audio playback
 │   ├── display.rs       # Display, GLZ dictionary, draw-op decode
+│   ├── jpeg_alpha.rs    # JPEG_ALPHA images: a JPEG and its alpha
 │   ├── stream_compose.rs # A decoded video-stream frame cropped,
 │   │                    #   flipped, scaled and clipped into what
 │   │                    #   may be painted on its surface

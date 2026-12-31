@@ -279,6 +279,9 @@ depends on the image type:
   `BinaryData`. Its data is a 1-byte top-down flag, a 1-byte
   `SPICE_BITMAP_FMT_*`, then dependent LZ4 blocks each with a 4-byte
   big-endian length prefix; pass the data to `decompress_spice_lz4`.
+- **JPEG_ALPHA (108)**: 9-byte header — `flags` (u8), `jpeg_size`
+  (u32 LE), `data_size` (u32 LE) — then a JPEG and an LZ alpha stream;
+  `JpegAlphaHeader::read_data` splits them.
 - **Pixmap (0)**: raw BGRX pixels, no header.
 - **FromCache (103)**: no pixel data, look up by `image_id`.
 
@@ -294,7 +297,9 @@ magic).
 - Wire format: BGRX (blue, green, red, padding) -- 4 bytes per pixel.
 - Internal format: RGBA (red, green, blue, alpha) -- 4 bytes per pixel.
 - All decompressors and the Pixmap handler must convert BGRX to RGBA.
-- Alpha is always set to 255 (fully opaque).
+- Alpha is 255 (fully opaque) unless the wire format carries some.
+  `decode_image_and_emit` makes images opaque on the primary surface,
+  except for `DRAW_ALPHA_BLEND`.
 
 ### Dimension safety
 

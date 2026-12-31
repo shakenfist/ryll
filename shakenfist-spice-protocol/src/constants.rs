@@ -725,6 +725,12 @@ pub mod bitmap_flags {
     pub const MASK: u8 = 0x7;
 }
 
+/// JPEG_ALPHA image flags (SPICE_JPEG_ALPHA_FLAGS_* in enums.h).
+pub mod jpeg_alpha_flags {
+    /// The alpha rows are top-down. The JPEG's rows always are.
+    pub const TOP_DOWN: u8 = 1 << 0;
+}
+
 /// Surface pixel format (SPICE_SURFACE_FMT_* in enums.h:292-301).
 pub mod surface_fmt {
     pub const INVALID: u32 = 0;
