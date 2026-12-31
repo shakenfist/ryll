@@ -85,10 +85,6 @@
       "sha": "f5b7858877792de47955ff4e45c944199b05cb52",
       "date": "2026-12-11"
     },
-    "STYLEGUIDE.md": {
-      "sha": "e2e0c947180b4d10e49d8337edb0ceda7d99b1a4",
-      "date": "2026-12-22"
-    },
     "clippy.toml": {
       "sha": "aae995e6645b33813fb2570d0e0819a5be05c9e3",
       "date": "2026-11-23"
@@ -120,10 +116,6 @@
     "docs/extending.md": {
       "sha": "2849a4473e119cc48e987ae2f5a3133cdd3ecb27",
       "date": "2026-12-09"
-    },
-    "docs/features.md": {
-      "sha": "57dea571b4431fad90d637e09928bf46389cdcd7",
-      "date": "2026-12-18"
     },
     "docs/installation.md": {
       "sha": "7ffe87a5ee1d274c1e3dfe535dcdacbfcf2b0d37",
@@ -501,10 +493,6 @@
       "sha": "62c7ef427f455ae4bed02ea7b93292d5e9269a75",
       "date": "2026-11-04"
     },
-    "shakenfist-spice-compression/src/lz.rs": {
-      "sha": "1f199a719f01aa556ec446a88650254de7b7bdc9",
-      "date": "2026-12-13"
-    },
     "shakenfist-spice-compression/src/lz4.rs": {
       "sha": "1b67ff979212ca3a390b7193e8fc48443cb78ad7",
       "date": "2026-12-13"
@@ -536,10 +524,6 @@
     "shakenfist-spice-protocol/fuzz/.gitignore": {
       "sha": "fe68c971b7971971a920ec01e21f0154c6041be4",
       "date": "2026-07-10"
-    },
-    "shakenfist-spice-protocol/fuzz/Cargo.toml": {
-      "sha": "bfdad001735cdea01383c4360bf6943c8d1e7de7",
-      "date": "2026-12-21"
     },
     "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_agent_reassembly.rs": {
       "sha": "1264d8b105bd3544b672c2385416ca44b6c42dd2",
@@ -591,10 +575,6 @@
     },
     "shakenfist-spice-protocol/src/client.rs": {
       "sha": "cacafb33199bfcad41cf31a0d4e396622aff9ba2",
-      "date": "2026-12-13"
-    },
-    "shakenfist-spice-protocol/src/constants.rs": {
-      "sha": "958262feabf9bc28a755ec6a7f0497ad1ec44466",
       "date": "2026-12-13"
     },
     "shakenfist-spice-protocol/src/host_subject.rs": {
@@ -747,10 +727,6 @@
     },
     "shakenfist-spice-renderer/src/channels/main_channel.rs": {
       "sha": "f4263dc6286bf3b672b54a9757d53d78afcafd37",
-      "date": "2026-12-22"
-    },
-    "shakenfist-spice-renderer/src/channels/mod.rs": {
-      "sha": "7b3bc78f023f777ea16d1f58ef96d675043058e3",
       "date": "2026-12-22"
     },
     "shakenfist-spice-renderer/src/channels/playback.rs": {

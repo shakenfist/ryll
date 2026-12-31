@@ -1064,19 +1064,11 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-protocol/src/constants.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/link.rs",
       "author": "mikal"
     },
     {
       "path": "shakenfist-spice-protocol/README.md",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-compression/src/lz.rs",
       "author": "mikal"
     },
     {
@@ -1228,10 +1220,6 @@
       "author": "mikal"
     },
     {
-      "path": "docs/features.md",
-      "author": "mikal"
-    },
-    {
       "path": "docs/multi-mode-parity.md",
       "author": "mikal"
     },
@@ -1332,19 +1320,11 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-protocol/fuzz/Cargo.toml",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/lib.rs",
       "author": "mikal"
     },
     {
       "path": "shakenfist-spice-protocol/fuzz/fuzz_targets/fuzz_handler_dispatch.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-protocol/fuzz/fuzz_targets",
       "author": "mikal"
     },
     {
@@ -1361,10 +1341,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/channels/main_channel.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/mod.rs",
       "author": "mikal"
     },
     {
@@ -1433,10 +1409,6 @@
     },
     {
       "path": "shakenfist-spice-usbredir",
-      "author": "mikal"
-    },
-    {
-      "path": "STYLEGUIDE.md",
       "author": "mikal"
     },
     {
