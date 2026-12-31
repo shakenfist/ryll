@@ -480,14 +480,11 @@ test-crates: fetch target-dir
 # month while app.rs was split up. --document-private-items is
 # load-bearing, since the links that broke were on private fields,
 # which rustdoc otherwise never collects. Only this lint is denied,
-# and for ryll and shakenfist-spice-renderer: the full warning set
-# trips on four pre-existing unclosed-HTML-tag comments here, and
-# widening to --workspace wants four `[32]`-shaped array links fixed
-# in shakenfist-spice-usbredir and one `capabilities::`-prefixed link
-# in shakenfist-spice-protocol first. The renderer crate was added
-# because #831 landed a broken link there that this lane did not see,
-# alongside six older ones; a crate whose links nothing checks
-# accumulates them. The
+# and for the three crates named: the full warning set trips on
+# pre-existing unclosed-HTML-tag comments, and widening to
+# --workspace wants four `[32]`-shaped array links fixed in
+# shakenfist-spice-usbredir first. A crate whose links nothing checks
+# accumulates broken ones, as the renderer did before #831. The
 # fourth clippy builds the encoders the way a server-role consumer
 # does, with no decoders. The final step
 # (tools/check-slim-renderer.sh) builds shakenfist-spice-renderer
@@ -496,7 +493,7 @@ test-crates: fetch target-dir
 lint: fetch target-dir
 	$(DOCKER_RUN_OFFLINE) \
 		$(RYLL_IMAGE) \
-		sh -c "cargo fmt --all --check && cargo clippy --frozen --workspace --all-targets --features shakenfist-spice-compression/encode,ryll/rdp -- -D warnings && cargo clippy --frozen -p ryll --features gui,digest-decode -- -D warnings && cargo clippy --frozen -p ryll --no-default-features --all-targets -- -D warnings && RUSTDOCFLAGS=\"-D rustdoc::broken_intra_doc_links\" cargo doc --frozen --no-deps --document-private-items -p ryll -p shakenfist-spice-renderer && cargo clippy --frozen -p shakenfist-spice-compression --no-default-features --features encode -- -D warnings && tools/check-slim-renderer.sh"
+		sh -c "cargo fmt --all --check && cargo clippy --frozen --workspace --all-targets --features shakenfist-spice-compression/encode,ryll/rdp -- -D warnings && cargo clippy --frozen -p ryll --features gui,digest-decode -- -D warnings && cargo clippy --frozen -p ryll --no-default-features --all-targets -- -D warnings && RUSTDOCFLAGS=\"-D rustdoc::broken_intra_doc_links\" cargo doc --frozen --no-deps --document-private-items -p shakenfist-spice-protocol -p ryll -p shakenfist-spice-renderer && cargo clippy --frozen -p shakenfist-spice-compression --no-default-features --features encode -- -D warnings && tools/check-slim-renderer.sh"
 
 # Run linting with auto-fix. The one offline target with a writable
 # checkout, because rustfmt and `clippy --fix` rewrite sources; see

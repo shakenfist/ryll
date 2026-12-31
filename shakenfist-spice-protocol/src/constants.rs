@@ -133,7 +133,7 @@ pub mod video_codec_type {
     pub const VP8: u8 = 2;
     /// H.264 (`SPICE_VIDEO_CODEC_TYPE_H264`). ryll decodes this when
     /// the compression crate's `h264-decode` feature is on, and
-    /// advertises [`capabilities::DISPLAY_CODEC_H264`] accordingly.
+    /// advertises [`super::capabilities::DISPLAY_CODEC_H264`] accordingly.
     pub const H264: u8 = 3;
     /// VP9 (`SPICE_VIDEO_CODEC_TYPE_VP9`). Not decoded, not
     /// advertised.
