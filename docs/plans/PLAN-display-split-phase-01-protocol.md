@@ -147,15 +147,15 @@ so it runs after the last commit.
 
 ## Definition of done
 
-- [ ] The line diff shows only the differences listed above.
-- [ ] The test name lists before and after are identical.
-- [ ] `messages/display.rs` is under 200 lines and no child is over 850.
-- [ ] `git diff <merge base> -- shakenfist-spice-renderer
+- [x] The line diff shows only the differences listed above.
+- [x] The test name lists before and after are identical.
+- [x] `messages/display.rs` is under 200 lines and no child is over 850.
+- [x] `git diff <merge base> -- shakenfist-spice-renderer
       shakenfist-spice-protocol/fuzz` is empty: no consumer changed.
-- [ ] `make lint` checks the protocol crate's doc links, and passes.
-- [ ] `messages/display.rs` is gone from `tools/source-size-baseline`,
+- [x] `make lint` checks the protocol crate's doc links, and passes.
+- [x] `messages/display.rs` is gone from `tools/source-size-baseline`,
       and no line was added.
-- [ ] Pre-commit, `make test`, the fuzz builds and `make package-check`
+- [x] Pre-commit, `make test`, the fuzz builds and `make package-check`
       pass.
 
 ## Execution notes
@@ -166,8 +166,14 @@ so it runs after the last commit.
   opening the pull request once the definition of done passes.
 * #995 left `develop` failing the size ratchet: the renderer's
   `display.rs` is 7,043 lines against a ceiling of 6,865. #1006 raises
-  the entry, so this phase does not. The branch was built on top of
-  that commit, and its pull request waits for #1006 to merge.
+  the entry, so this phase does not. The branch was rebased once #1006
+  had merged as `4e1db851`, and every check was run again.
+* Results: `display.rs` is 117 lines and the largest child,
+  `draw_copy.rs`, is 757. All 53 test names match. The moved lines were
+  also compared in order against the partition, which the sorted diff
+  above cannot do; only the four doc links differ.
+* Children import `WireType` from `crate::messages`, not through the
+  parent, which no longer uses it.
 
 ## Back brief
 
