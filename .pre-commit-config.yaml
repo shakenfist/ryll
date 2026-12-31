@@ -9,7 +9,7 @@ repos:
         files: \.rs$
 
   - repo: https://github.com/shellcheck-py/shellcheck-py
-    rev: v0.11.0.1
+    rev: v0.12.0.1
     hooks:
       - id: shellcheck
         files: ^(scripts|tools)/
@@ -43,7 +43,7 @@ repos:
   # given) for malformed structure, smuggled instructions and the like.
   # Renovate's pre-commit manager keeps the rev current.
   - repo: https://github.com/stbenjam/skillsaw
-    rev: v0.23.0
+    rev: v0.25.0
     hooks:
       - id: skillsaw
 
