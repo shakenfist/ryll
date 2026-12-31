@@ -647,7 +647,8 @@ mod tests {
     // extract_dht_segments tests (same coverage as the old display.rs tests)
     // ------------------------------------------------------------------
 
-    /// Build a minimal JPEG byte sequence:
+    /// Build a minimal JPEG byte sequence, framed by the start-of-image
+    /// (SOI) and end-of-image (EOI) marker bytes:
     ///   SOI (FF D8) + one segment (marker + 2-byte BE length + payload) + EOI (FF D9)
     fn make_jpeg_with_marker(marker: u8, payload: &[u8]) -> Vec<u8> {
         let seg_len = (payload.len() + 2) as u16;
