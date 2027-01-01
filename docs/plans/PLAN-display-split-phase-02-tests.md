@@ -55,15 +55,15 @@ touches the file.
 
 | File | Lines of `display.rs` | Size | Tests |
 |---|---|---:|---:|
-| `support.rs` | 4518-4574, 4643-4714, 5478-5591, 5754-5772, 6401-6418 | 303 | 0 |
+| `support.rs` | 4529-4574, 4643-4714, 5487-5591, 5754-5772, 6401-6418 | 283 | 0 |
 | `draw_decode.rs` | 3771-4283 | 516 | 17 |
 | `telemetry.rs` | 4284-4358 | 78 | 5 |
 | `stream_report.rs` | 4359-4517, 4760-4868 | 271 | 14 |
 | `dispatch.rs` | 4575-4642, 5010-5091 | 153 | 6 |
-| `streams.rs` | 4715-4759, 4869-5009, 5094-5356 | 450 | 10 |
+| `streams.rs` | 4518-4528, 4715-4759, 4869-5009, 5094-5356 | 461 | 10 |
 | `draw_ops.rs` | 5357-5383, 6067-6205, 6798-6838 | 208 | 9 |
 | `glz.rs` | 5384-5477, 5806-6066 | 358 | 12 |
-| `images.rs` | 5592-5753, 6352-6400, 6538-6797, 6839-6865 | 501 | 13 |
+| `images.rs` | 5478-5486, 5592-5753, 6352-6400, 6538-6797, 6839-6865 | 510 | 13 |
 | `image_cache.rs` | 5773-5805, 6206-6351, 6419-6537 | 301 | 10 |
 | `link_up.rs` | 6866-7042 | 181 | 6 |
 
@@ -121,15 +121,15 @@ move and caught one altered `assert!`.
 import re, subprocess, sys
 D = 'shakenfist-spice-renderer/src/channels/display'
 SPANS = {
-    'support': [(4518, 4574), (4643, 4714), (5478, 5591), (5754, 5772), (6401, 6418)],
+    'support': [(4529, 4574), (4643, 4714), (5487, 5591), (5754, 5772), (6401, 6418)],
     'draw_decode': [(3771, 4283)],
     'telemetry': [(4284, 4358)],
     'stream_report': [(4359, 4517), (4760, 4868)],
     'dispatch': [(4575, 4642), (5010, 5091)],
-    'streams': [(4715, 4759), (4869, 5009), (5094, 5356)],
+    'streams': [(4518, 4528), (4715, 4759), (4869, 5009), (5094, 5356)],
     'draw_ops': [(5357, 5383), (6067, 6205), (6798, 6838)],
     'glz': [(5384, 5477), (5806, 6066)],
-    'images': [(5592, 5753), (6352, 6400), (6538, 6797), (6839, 6865)],
+    'images': [(5478, 5486), (5592, 5753), (6352, 6400), (6538, 6797), (6839, 6865)],
     'image_cache': [(5773, 5805), (6206, 6351), (6419, 6537)],
     'link_up': [(6866, 7042)],
 }
@@ -204,6 +204,10 @@ clean tree, `make package-check`.
 * 2027-01-02 (AEDT): the operator confirmed decision 1, so both duplicate
   JPEG tests go and `image` is not added to the compression crate. The
   pull request may be opened once every check below passes.
+* The partition first sent two section banners, on `STREAM_CREATE` bounds
+  and `DRAW_COPY` decode, to `support.rs` with the helpers under them.
+  They describe tests, so they went to `streams.rs` and `images.rs`
+  instead. The table and the script above are corrected to match.
 
 ## Back brief
 
