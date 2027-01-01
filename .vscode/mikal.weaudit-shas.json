@@ -113,10 +113,6 @@
       "sha": "ea3cbaa88538cc275ec13a8d15e262a447bb57b1",
       "date": "2026-12-31"
     },
-    "Makefile": {
-      "sha": "2aaa93bcd03b2bdfff7b80f405667ab70067fce6",
-      "date": "2026-12-22"
-    },
     "PLAN-TEMPLATE.md": {
       "sha": "2255238e75dd2d21a19c143724d21a72fd637df5",
       "date": "2026-12-31"
@@ -176,10 +172,6 @@
     "docs/diagnostics.md": {
       "sha": "def061f600b4ca6ff7ac6589512571f807dd5116",
       "date": "2026-12-18"
-    },
-    "docs/extending.md": {
-      "sha": "2849a4473e119cc48e987ae2f5a3133cdd3ecb27",
-      "date": "2026-12-09"
     },
     "docs/index.md": {
       "sha": "a8cafdd2041d6d7a0610466563c9eddd82aaca1c",
