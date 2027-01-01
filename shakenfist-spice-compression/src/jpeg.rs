@@ -2316,4 +2316,12 @@ mod dimension_guard_tests {
         // decoder; every backend now refuses it up front.
         assert!(decoder.decode(b"II*\0\0\0\0\0").is_none());
     }
+
+    #[test]
+    fn jpeg_decoder_rs_truncated_input_returns_none() {
+        // A few bytes that look like a JPEG start but are truncated.
+        let decoder = JpegDecoderRsDecoder::new();
+        let result = decoder.decode(&[0xFF, 0xD8, 0xFF, 0xE0]);
+        assert!(result.is_none(), "expected None for truncated JPEG");
+    }
 }

@@ -201,7 +201,9 @@ clean tree, `make package-check`.
 
 ## Execution notes
 
-None yet.
+* 2027-01-02 (AEDT): the operator confirmed decision 1, so both duplicate
+  JPEG tests go and `image` is not added to the compression crate. The
+  pull request may be opened once every check below passes.
 
 ## Back brief
 

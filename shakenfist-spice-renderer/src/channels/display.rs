@@ -3713,62 +3713,6 @@ mod tests {
     };
 
     // -------------------------------------------------------------------------
-    // Note: extract_dht_segments / inject_dht tests have moved to
-    // shakenfist_spice_compression::video (video.rs) alongside the functions
-    // themselves.
-    // -------------------------------------------------------------------------
-
-    // -------------------------------------------------------------------------
-    // JpegDecoderRsDecoder tests (replaces old decode_mjpeg_frame tests;
-    // the function moved to shakenfist-spice-compression::jpeg).
-    // -------------------------------------------------------------------------
-
-    #[test]
-    fn jpeg_decoder_rs_valid_jpeg_returns_rgba() {
-        use image::{DynamicImage, RgbImage};
-        use shakenfist_spice_compression::{DecodedJpeg, JpegDecoder, JpegDecoderRsDecoder};
-        use std::io::Cursor;
-
-        // Create a tiny 2×2 solid-red image and encode it as JPEG.
-        let rgb = RgbImage::from_fn(2, 2, |_x, _y| image::Rgb([255u8, 0, 0]));
-        let img = DynamicImage::ImageRgb8(rgb);
-        let mut jpeg_data = Vec::new();
-        img.write_to(&mut Cursor::new(&mut jpeg_data), image::ImageFormat::Jpeg)
-            .expect("failed to encode test JPEG");
-
-        let decoder = JpegDecoderRsDecoder::new();
-        let result = decoder.decode(&jpeg_data);
-        assert!(result.is_some(), "expected Some for valid JPEG");
-
-        let DecodedJpeg {
-            rgba,
-            width,
-            height,
-        } = result.unwrap();
-        assert_eq!(width, 2, "width should be 2");
-        assert_eq!(height, 2, "height should be 2");
-        // RGBA: 4 bytes per pixel.
-        assert_eq!(rgba.len(), 2 * 2 * 4, "expected 16 bytes of RGBA data");
-    }
-
-    #[test]
-    fn jpeg_decoder_rs_empty_input_returns_none() {
-        use shakenfist_spice_compression::{JpegDecoder, JpegDecoderRsDecoder};
-        let decoder = JpegDecoderRsDecoder::new();
-        let result = decoder.decode(&[]);
-        assert!(result.is_none(), "expected None for empty input");
-    }
-
-    #[test]
-    fn jpeg_decoder_rs_truncated_input_returns_none() {
-        use shakenfist_spice_compression::{JpegDecoder, JpegDecoderRsDecoder};
-        // A few bytes that look like a JPEG start but are truncated.
-        let decoder = JpegDecoderRsDecoder::new();
-        let result = decoder.decode(&[0xFF, 0xD8, 0xFF, 0xE0]);
-        assert!(result.is_none(), "expected None for truncated JPEG");
-    }
-
-    // -------------------------------------------------------------------------
     // decode_draw_fill tests
     // -------------------------------------------------------------------------
 
