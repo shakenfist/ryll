@@ -188,15 +188,15 @@ clean tree, `make package-check`.
 
 ## Definition of done
 
-- [ ] The script exits 0 and reports only headers left over.
-- [ ] The test name lists differ only by the JPEG tests, as above.
-- [ ] `channels/display.rs` has no inline tests, and lines 1 to 3704 are
+- [x] The script exits 0 and reports only headers left over.
+- [x] The test name lists differ only by the JPEG tests, as above.
+- [x] `channels/display.rs` has no inline tests, and lines 1 to 3704 are
       unchanged from `BASE`.
-- [ ] No file under `display/tests/` is over 850 lines, and
+- [x] No file under `display/tests/` is over 850 lines, and
       `stream_compositing.rs` is unchanged.
-- [ ] The `channels/display.rs` baseline entry equals its length, and no
+- [x] The `channels/display.rs` baseline entry equals its length, and no
       other entry changed.
-- [ ] Pre-commit, `make lint`, `make test` and `make package-check`
+- [x] Pre-commit, `make lint`, `make test` and `make package-check`
       pass.
 
 ## Execution notes
@@ -208,6 +208,11 @@ clean tree, `make package-check`.
   and `DRAW_COPY` decode, to `support.rs` with the helpers under them.
   They describe tests, so they went to `streams.rs` and `images.rs`
   instead. The table and the script above are corrected to match.
+* Checked on 2027-01-02 on top of `a006167f`: `make test` passed 2,312
+  tests, two fewer than before, and the name lists differ by the two
+  deleted ones. Each move commit passed the 116 display tests. The banner
+  correction was made after those runs and changed only comments; the full
+  checks ran on the corrected tree.
 
 ## Back brief
 
