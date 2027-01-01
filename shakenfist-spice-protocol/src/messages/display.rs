@@ -11,7 +11,8 @@
 //!
 //! The draw bodies other than DRAW_COPY's and DRAW_BLEND's (`SpiceFill`,
 //! `SpiceOpaque` and the rest) are still `io::Result` readers over a slice;
-//! moving them onto [`BoundedReader`](crate::reader::BoundedReader) is shakenfist/ryll#136.
+//! moving them onto
+//! [`BoundedReader`](crate::reader::BoundedReader) is shakenfist/ryll#136.
 
 mod client;
 mod draw_copy;
@@ -29,6 +30,8 @@ pub use image::*;
 pub use stream::*;
 pub use surface::*;
 
+/// Write spice.proto's `u32` size prefix then the bytes. Kept here because
+/// `image.rs` (BinaryData) and `stream.rs` (StreamData, StreamDataSized) both use it.
 fn write_sized_bytes(out: &mut Vec<u8>, data: &[u8]) {
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());
     out.extend_from_slice(data);

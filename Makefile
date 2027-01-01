@@ -480,8 +480,9 @@ test-crates: fetch target-dir
 # month while app.rs was split up. --document-private-items is
 # load-bearing, since the links that broke were on private fields,
 # which rustdoc otherwise never collects. Only this lint is denied,
-# and for the three crates named: the full warning set trips on
-# pre-existing unclosed-HTML-tag comments, and widening to
+# and for the three crates named: ryll and the renderer trip the full
+# warning set on pre-existing unclosed-HTML-tag comments, the protocol
+# crate on redundant explicit links, and widening to
 # --workspace wants four `[32]`-shaped array links fixed in
 # shakenfist-spice-usbredir first. A crate whose links nothing checks
 # accumulates broken ones, as the renderer did before #831. The
