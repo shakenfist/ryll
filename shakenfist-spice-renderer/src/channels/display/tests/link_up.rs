@@ -1,13 +1,10 @@
 //! Tests of what the display channel sends when the link comes up.
+//!
+//! The bytes the display channel sends are pinned from what ryll sent
+//! before its client messages moved onto the protocol crate's writers,
+//! so that the move cannot change them.
 
 use super::*;
-
-// -------------------------------------------------------------------------
-// The bytes the display channel sends
-//
-// Pinned from what ryll sent before its client messages moved onto the
-// protocol crate's writers, so that the move cannot change them.
-// -------------------------------------------------------------------------
 
 // The scheme asked for at link-up comes from configuration: AUTO_GLZ by
 // default, and exactly LZ4 when asked, since spice-server only sends LZ4

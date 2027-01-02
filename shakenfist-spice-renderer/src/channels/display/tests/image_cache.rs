@@ -1,4 +1,4 @@
-//! Tests of the image cache.
+//! Tests of the image cache and of alpha blends.
 
 use super::*;
 

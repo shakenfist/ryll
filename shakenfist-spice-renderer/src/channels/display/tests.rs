@@ -15,10 +15,9 @@ mod glz;
 mod image_cache;
 mod images;
 mod link_up;
+mod stream_compositing;
 mod stream_report;
 mod streams;
 mod support;
 mod telemetry;
 use support::*;
-
-mod stream_compositing;
