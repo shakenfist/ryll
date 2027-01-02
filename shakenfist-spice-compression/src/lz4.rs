@@ -547,7 +547,7 @@ mod tests {
         // LZ4 is lossless, so the decode must match exactly.
         for capture in CAPTURES {
             let name = capture.name;
-            let expected = lz4_flex::decompress_size_prepended(capture.expected).unwrap();
+            let expected = lz4_flex::block::decompress_size_prepended(capture.expected).unwrap();
             let img = decompress_spice_lz4(capture.body, capture.width, capture.height)
                 .unwrap_or_else(|| panic!("{name} did not decode"));
             assert_eq!(

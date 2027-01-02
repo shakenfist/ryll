@@ -99,7 +99,13 @@ tracing = "0.1"
 # LZ4 lives in shakenfist-spice-compression below. Not optional: the
 # compression crate's `lz4` feature, always on here, pulls it in
 # anyway, so gating it would save nothing.
-lz4_flex = "0.14"
+# Floor 1.0: v1 is `forbid(unsafe_code)` (0.x had an unsafe decode
+# path behind a feature), and `block::decompress(input, n)` allocates
+# exactly `n` bytes, which is what makes the 64 MiB cap in usbredir.rs
+# and webdav.rs a real bound and the split-buffer comment in
+# shakenfist-spice-compression/src/lz4.rs true. Re-check both on
+# any major bump.
+lz4_flex = "1.0"
 
 # Extracted SPICE codecs. Path+version dual-spec: cargo uses the
 # path when building locally and the published crate when resolving

@@ -881,7 +881,7 @@ impl WebdavChannel {
 
         match compression_type {
             1 => {
-                let decompressed = lz4_flex::decompress(compressed, uncompressed_size)
+                let decompressed = lz4_flex::block::decompress(compressed, uncompressed_size)
                     .map_err(|e| anyhow::anyhow!("webdav: LZ4 decompress failed: {}", e))?;
                 if decompressed.len() != uncompressed_size {
                     warn_once!(
@@ -1824,7 +1824,7 @@ mod tests {
     /// allocation of that size. Nothing exercised either half: not
     /// the LZ4 path a real guest's daemon uses, and not the cap.
     ///
-    /// The frame is compressed with plain `lz4_flex::compress`,
+    /// The frame is compressed with plain `lz4_flex::block::compress`,
     /// because that is what `handle_vmc_compressed_data` decompresses
     /// -- `decompress(&payload[5..], size)` wants the bare block,
     /// with the uncompressed size carried in the header rather than
@@ -1841,7 +1841,7 @@ mod tests {
         // a refusal leaves the channel able to serve what follows.
         let mut oversized = vec![1u8];
         oversized.extend_from_slice(&(64 * 1024 * 1024u32 + 1).to_le_bytes());
-        oversized.extend_from_slice(&lz4_flex::compress(b"ignored"));
+        oversized.extend_from_slice(&lz4_flex::block::compress(b"ignored"));
         channel
             .handle_message(spicevmc_server::COMPRESSED_DATA, &oversized)
             .await
@@ -1861,7 +1861,7 @@ mod tests {
         );
         let mut compressed = vec![1u8];
         compressed.extend_from_slice(&(frame.len() as u32).to_le_bytes());
-        compressed.extend_from_slice(&lz4_flex::compress(&frame));
+        compressed.extend_from_slice(&lz4_flex::block::compress(&frame));
         channel
             .handle_message(spicevmc_server::COMPRESSED_DATA, &compressed)
             .await
