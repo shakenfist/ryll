@@ -117,7 +117,8 @@ in `REVIEWS.md` now, so the split costs no existing review of them.
 
 1. **Pure moves first, restructuring second.** Phases 1 to 3 change
    only `use`, `mod`, visibility, module docs and the paths of doc
-   links, plus the relocation of three misplaced tests. Phase 1 also
+   links, plus the rehousing of three misplaced tests, two of which
+   repeat tests that already exist and are deleted. Phase 1 also
    turns on doc-link checking for the protocol crate. Phases 4 and 5 change function
    boundaries. A reviewer should always know which kind they hold.
 2. **Keep each `display.rs` as the parent module**, with children in
@@ -171,10 +172,12 @@ stays in the parent, as do the test helpers more than one child needs.
 | `display/telemetry.rs` | `record_decode`, snapshot publishing, duration statistics | 250 |
 | `display/send.rs` | link-up messages, H.264 offer, ACK, raw send | 150 |
 
-The renderer's tests go to `display/tests/`, along the same lines:
+The renderer's tests go to `display/tests/`, along similar lines:
 `support.rs` (channel fixture and payload builders), `draw_decode.rs`,
-`draw_ops.rs`, `images.rs`, `streams.rs`, `stream_report.rs` and
-`link_up.rs`, beside the existing `stream_compositing.rs`.
+`draw_ops.rs`, `images.rs`, `image_cache.rs`, `glz.rs`, `streams.rs`,
+`stream_report.rs`, `telemetry.rs`, `dispatch.rs` and `link_up.rs`,
+beside the existing `stream_compositing.rs`. The image tests are about
+1,480 lines, so they need three files.
 
 ## Open questions
 
@@ -198,8 +201,8 @@ The renderer's tests go to `display/tests/`, along the same lines:
 
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
-| 1. Protocol messages | [PLAN-display-split-phase-01-protocol.md](PLAN-display-split-phase-01-protocol.md) | Not started | |
-| 2. Renderer tests out | PLAN-display-split-phase-02-tests.md | Not started | |
+| 1. Protocol messages | [PLAN-display-split-phase-01-protocol.md](PLAN-display-split-phase-01-protocol.md) | Complete | 2a92bd29 (#1011) |
+| 2. Renderer tests out | [PLAN-display-split-phase-02-tests.md](PLAN-display-split-phase-02-tests.md) | Not started | |
 | 3. Renderer modules | PLAN-display-split-phase-03-modules.md | Not started | |
 | 4. Stream handlers | PLAN-display-split-phase-04-streams.md | Not started | |
 | 5. Long functions | PLAN-display-split-phase-05-long-functions.md | Not started | |
@@ -218,15 +221,15 @@ Plan at medium effort.
 ### Phase 2: Renderer tests out
 
 Pure move of `mod tests` into `display/tests/`, which takes about
-3,000 lines out of the file before any production code moves. The
+3,300 lines out of the file before any production code moves. The
 fixture and payload builders go to `support.rs` first, because the
 groups share them. `cfg(feature)` gates on tests move with them.
 
 The three `jpeg_decoder_rs_*` tests exercise
 `shakenfist_spice_compression::JpegDecoderRsDecoder` and nothing in
-this crate, so they move to `shakenfist-spice-compression/src/jpeg.rs`,
-in their own commit. Check that crate's dev-dependencies can encode
-the test JPEG. Plan at medium effort.
+this crate. `shakenfist-spice-compression/src/jpeg.rs` already covers
+two of them, so those are deleted and the truncated-input one moves
+there, in a commit of its own. Plan at medium effort.
 
 ### Phase 3: Renderer modules
 
@@ -236,6 +239,11 @@ Pure move of everything that is already a function or method:
 `streams.rs`. `handle_message` is untouched. Update the pointers to
 the old path in `snapshots.rs`, `traffic.rs`, `ARCHITECTURE.md` and
 `docs/reading-guide.md`. Plan at medium effort.
+
+Phase 2's test files share names with several of these modules. In a
+test, `images` then means `tests::images`, and a function that leaves
+`display.rs` is no longer found by `use super::*`, so the tests need
+explicit imports of what they call.
 
 ### Phase 4: Stream handlers
 
@@ -266,7 +274,9 @@ pass unchanged. Plan at high effort.
 
 Run `PUSH-AUDIT.md` over the recorded merges, taken together. Beyond
 the runbook, confirm that no test was lost by comparing the sorted
-test names before phase 1 and after phase 5.
+test names before phase 1 and after phase 5. Phase 2 deletes two
+duplicates on purpose: `jpeg_decoder_rs_valid_jpeg_returns_rgba` and
+`jpeg_decoder_rs_empty_input_returns_none`.
 
 ### Reviewing a move
 
@@ -717,7 +727,8 @@ because the following statements will be true:
   structure, message parsing via `byteorder`, async tasks
   via tokio, event communication via mpsc channels.
 * There are unit tests for new logic, and the existing tests
-  still pass (`make test`), with none lost in a move.
+  still pass (`make test`), with none lost in a move beyond the two
+  duplicates phase 2 names.
 * No file produced by the split exceeds about 850 lines, or the
   phase that produced it says why.
 * Both `display.rs` entries have gone from
