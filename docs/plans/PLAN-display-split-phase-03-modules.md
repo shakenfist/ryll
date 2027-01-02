@@ -221,24 +221,33 @@ the slim feature sets and checks doc links.
 
 ## Definition of done
 
-- [ ] The script exits 0, and only docs, `use`, `mod` and `impl` lines
+- [x] The script exits 0, and only docs, `use`, `mod` and `impl` lines
       are left over.
-- [ ] The test name lists are identical.
-- [ ] `handle_message` is byte-identical to `8a607543`.
-- [ ] No file under `display/` is over 850 lines, and `display.rs` is
+- [x] The test name lists are identical.
+- [x] `handle_message` is byte-identical to `8a607543`.
+- [x] No file under `display/` is over 850 lines, and `display.rs` is
       under 1,500.
-- [ ] The items in decision 6 are private, and `session.rs` and
+- [x] The items in decision 6 are private, and `session.rs` and
       `stream_compositing.rs` are unchanged.
-- [ ] `channels/display.rs` is gone from `tools/source-size-baseline`,
+- [x] `channels/display.rs` is gone from `tools/source-size-baseline`,
       and no other entry changed.
-- [ ] `ARCHITECTURE.md` and `docs/reading-guide.md` name the children,
+- [x] `ARCHITECTURE.md` and `docs/reading-guide.md` name the children,
       and neither calls `display.rs` the largest handler.
-- [ ] Pre-commit, `make lint`, `make test` and `make package-check`
+- [x] Pre-commit, `make lint`, `make test` and `make package-check`
       pass.
 
 ## Execution notes
 
-None yet.
+* 2027-01-02 (AEDT): `display.rs` still matched `8a607543`. The operator
+  confirmed decision 7, so the test tidying is in this pull request, and
+  said it may be opened once every check below passes.
+* One sub-agent carried 3b to 3d. Each of its seven commits passed
+  `make lint`, the renderer's 823 tests and the script on its own.
+* The reading guide also said that `display.rs` owns the GLZ dictionary.
+  `session.rs` creates it for every display channel to share, so step 3e
+  corrected that too.
+* Checked on 2027-01-02 on top of `8a607543`: `make test` passed 2,312
+  tests, and the two lists of 2,314 test names are identical.
 
 ## Back brief
 
