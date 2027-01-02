@@ -692,10 +692,6 @@
       "author": "mikal"
     },
     {
-      "path": "shakenfist-spice-compression/src/jpeg.rs",
-      "author": "mikal"
-    },
-    {
       "path": "shakenfist-spice-protocol/src/messages/common.rs",
       "author": "mikal"
     },
@@ -1029,14 +1025,6 @@
     },
     {
       "path": "shakenfist-spice-renderer/src/channels/display/tests/stream_compositing.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/display/tests",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-renderer/src/channels/display",
       "author": "mikal"
     },
     {

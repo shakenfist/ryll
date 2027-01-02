@@ -557,10 +557,6 @@
       "sha": "030e359e30a396ba3b06e3b8c7bb77f3739ae60f",
       "date": "2026-12-31"
     },
-    "shakenfist-spice-compression/src/jpeg.rs": {
-      "sha": "33b78a2078a84f3eb616f7934f61ffe1de41d5b0",
-      "date": "2026-12-10"
-    },
     "shakenfist-spice-compression/src/limits.rs": {
       "sha": "511bad0854b2df5f385083b391724790adccc406",
       "date": "2026-11-04"
