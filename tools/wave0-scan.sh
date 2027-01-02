@@ -57,7 +57,7 @@ command -v pre-commit >/dev/null || die "pre-commit is not installed"
 # false finding here is worse than a usage error.
 command -v python3 >/dev/null || die "python3 is not installed"
 python3 -I -c 'import yaml' 2>/dev/null || die "PyYAML is not installed (Debian: python3-yaml)"
-printf 'x\n' | grep -qP 'x' 2>/dev/null || die "grep does not support -P; GNU grep is needed"
+grep -qP 'x' <<<'x' 2>/dev/null || die "grep does not support -P; GNU grep is needed"
 xargs -r true </dev/null 2>/dev/null || die "xargs does not support -r; GNU xargs is needed"
 
 BASE_REF="${WAVE0_BASE:-origin/develop}"
