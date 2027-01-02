@@ -604,10 +604,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/prune-reviews.yml",
-      "author": "mikal"
-    },
-    {
       "path": "ryll/src/app/stats.rs",
       "author": "mikal"
     },
@@ -644,10 +640,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/supply-chain.yml",
-      "author": "mikal"
-    },
-    {
       "path": ".github/workflows/proxmox-functional.yml",
       "author": "mikal"
     },
@@ -668,10 +660,6 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/manual-build.yml",
-      "author": "mikal"
-    },
-    {
       "path": ".github/workflows/pr-re-review.yml",
       "author": "mikal"
     },
@@ -681,10 +669,6 @@
     },
     {
       "path": "shakenfist-spice-compression/tests/glz_shared_source.rs",
-      "author": "mikal"
-    },
-    {
-      "path": "shakenfist-spice-compression/src/video.rs",
       "author": "mikal"
     },
     {
@@ -1420,15 +1404,7 @@
       "author": "mikal"
     },
     {
-      "path": ".pre-commit-config.yaml",
-      "author": "mikal"
-    },
-    {
       "path": "tools/test-wave0-scan.sh",
-      "author": "mikal"
-    },
-    {
-      "path": "tools/wave0-scan.sh",
       "author": "mikal"
     },
     {
@@ -1460,19 +1436,11 @@
       "author": "mikal"
     },
     {
-      "path": ".github/workflows/release.yml",
-      "author": "mikal"
-    },
-    {
       "path": ".github/fork-exposure.json",
       "author": "mikal"
     },
     {
       "path": "tools/comment-block-exclude",
-      "author": "mikal"
-    },
-    {
-      "path": "PUSH-AUDIT.md",
       "author": "mikal"
     },
     {
@@ -1505,10 +1473,6 @@
     },
     {
       "path": "docs/reading-guide.md",
-      "author": "mikal"
-    },
-    {
-      "path": ".github/workflows/ci.yml",
       "author": "mikal"
     },
     {
