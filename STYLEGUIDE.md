@@ -26,6 +26,10 @@ protocol reference sources. Key references:
 Every channel handler follows the same skeleton. Keep them consistent --
 when you add a new channel, copy the structure from an existing one.
 
+The skeleton describes the code's shape, not its file layout. A handler large enough to split into a
+`<channel>/` directory keeps the same skeleton across its child modules; the display channel is the precedent
+(`display/send.rs` holds its `send_with_log` / `send` pair).
+
 ### Struct field ordering
 
 ```rust

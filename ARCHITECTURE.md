@@ -286,7 +286,19 @@ shakenfist-spice-renderer/src/
 │   ├── watchdog.rs      # K1 hang watchdog
 │   ├── test_support.rs  # Shared scaffolding for channel-handler tests
 │   ├── volume.rs        # Volume state shared with audio playback
-│   ├── display.rs       # Display, GLZ dictionary, draw-op decode
+│   ├── display.rs       # Display channel: state, run loop and message
+│   │                    #   dispatch, stream messages included
+│   ├── display/         # display.rs's child modules
+│   │   ├── draw_ops.rs  #   Draw opcode handlers
+│   │   ├── draw_decode.rs
+│   │   │                #   Draw message parsing and classification
+│   │   ├── images.rs    #   Source image decode and emit
+│   │   ├── streams.rs   #   Per-stream state and stream retirement
+│   │   ├── stream_report.rs
+│   │   │                #   STREAM_REPORT timing and sending
+│   │   ├── send.rs      #   Link-up messages, ACKs, raw send
+│   │   ├── telemetry.rs #   Decode history, DisplaySnapshot
+│   │   └── tests/       #   The channel's tests, one file per subject
 │   ├── jpeg_alpha.rs    # JPEG_ALPHA images: a JPEG and its alpha
 │   ├── stream_compose.rs # A decoded video-stream frame cropped,
 │   │                    #   flipped, scaled and clipped into what

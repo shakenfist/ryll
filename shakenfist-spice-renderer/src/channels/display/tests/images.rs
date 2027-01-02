@@ -1,15 +1,11 @@
 //! Tests of DRAW_COPY image decode and placement.
+//!
+//! These drive `handle_message` with DRAW_COPY payloads from the
+//! protocol crate's builder, so the whole of `decode_image_and_emit`
+//! runs: the decode arm, the cache, the source-rect crop and the
+//! clip-rect split.
 
 use super::*;
-
-// -------------------------------------------------------------------------
-// DRAW_COPY image decode and placement
-//
-// These drive `handle_message` with DRAW_COPY payloads from the
-// protocol crate's builder, so the whole of `decode_image_and_emit`
-// runs: the decode arm, the cache, the source-rect crop and the
-// clip-rect split.
-// -------------------------------------------------------------------------
 
 /// A draw of all of `image` at the top left of a surface: its base,
 /// the image's pointer, its source rect and `after`, then the image

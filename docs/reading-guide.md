@@ -174,15 +174,23 @@ in. It knows SPICE and nothing about any frontend.
   Ctrl+C) meets the substrate.
 * `src/channels/` -- one handler per SPICE channel, all the same
   shape (`STYLEGUIDE.md`, "Channel handler structure").
-  `main_channel.rs` for negotiation and ping/pong, `display.rs` for
-  surfaces and draw-op decode, `cursor.rs`, `inputs.rs` (the
-  `LogicalKey` enum and the scancode tables), `playback.rs` for
-  audio, `usbredir.rs` and `webdav.rs` over SpiceVMC. **Look at**
-  `display.rs` first and longest: it is the largest handler, it owns
-  the GLZ dictionary and the image cache, and `stream_compose.rs`
-  beside it is where a decoded video frame is cropped, flipped,
-  scaled and clipped into what may be painted. Then read
-  `properties.rs`, which is a generated-input property gate over
+  `main_channel.rs` for negotiation and ping/pong (the largest
+  handler), `display.rs` for surfaces, draw ops and video streams,
+  `cursor.rs`, `inputs.rs` (the `LogicalKey` enum and the scancode
+  tables), `playback.rs` for audio, `usbredir.rs` and `webdav.rs`
+  over SpiceVMC. **Look at** `display.rs` first and longest: it has
+  the channel's state, including its own image cache and a handle on
+  the GLZ dictionary which `session.rs` creates for all display
+  channels to share, plus the run loop and the message dispatch,
+  stream messages included. Then follow a draw through `display/`:
+  `draw_ops.rs` (the opcode handlers), `draw_decode.rs` (parsing and
+  classifying the messages) and `images.rs` (decoding the source
+  image and emitting pixels). For video, read `streams.rs` and
+  `stream_report.rs` in `display/`, then `stream_compose.rs` beside
+  `display.rs`, which is where a decoded frame is cropped, flipped,
+  scaled and clipped into what may be painted. `send.rs` (link-up messages and
+  ACKs) and `telemetry.rs` (the snapshot) complete `display/`. Then
+  read `properties.rs`, which is a generated-input property gate over
   every channel's dispatch -- three properties per channel, plus
   evidence that they are not vacuous -- and `agent_queue.rs`, whose
   comment explains a real disconnect bug: once the first chunk of an

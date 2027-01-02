@@ -125,7 +125,8 @@ in `REVIEWS.md` now, so the split costs no existing review of them.
    `display/`. A child sees its ancestors' private items, so
    `DisplayChannel`'s fields stay private, and
    `channels/display/tests/stream_compositing.rs` stays where it is.
-   Moved methods need `pub(super)`, as do the fields of `StreamState`.
+   Moved methods called from another file need `pub(super)`, as do the
+   fields of `StreamState` and `AlphaBlend`.
 3. **No caller changes.** `messages/mod.rs` re-exports `display::*`,
    so `messages/display.rs` re-exports its children and every
    `messages::X` path survives. In the renderer,
@@ -140,8 +141,9 @@ should leave `tools/source-size-baseline` with none arriving.
 ### Target layout
 
 Line counts are estimates for review, not a specification. The
-protocol table was measured against #995 by phase 1's survey; the
-renderer table is from before it.
+protocol table was measured against #995 by phase 1's survey, and the
+renderer table by phase 3's. Its figures for `display.rs`, `streams.rs`
+and `stream_report.rs` are what phase 4 should leave.
 
 `shakenfist-spice-protocol/src/messages/display/`, with each type's
 tests moving beside it:
@@ -164,13 +166,13 @@ stays in the parent, as do the test helpers more than one child needs.
 | File | Contents | Code |
 |---|---|---:|
 | `display.rs` | `DisplayChannel`, `new`, the run loop, the opcode dispatch, `HarnessDispatch` | 770 |
-| `display/draw_decode.rs` | the pure `decode_draw_*` / `decode_copy_bits` functions and their outcome types | 310 |
-| `display/draw_ops.rs` | `handle_draw_*`, `handle_copy_bits`, resolving an image offset | 455 |
-| `display/images.rs` | `decode_image_and_emit`, `build_image_event`, GLZ inflation | 825 |
+| `display/draw_decode.rs` | the pure `decode_draw_*` / `decode_copy_bits` functions and their outcome types | 290 |
+| `display/draw_ops.rs` | `handle_draw_*`, `handle_copy_bits`, resolving an image offset | 515 |
+| `display/images.rs` | `decode_image_and_emit`, `build_image_event`, GLZ inflation | 835 |
 | `display/streams.rs` | `StreamState`, create, data, clip, destroy, retirement | 690 |
 | `display/stream_report.rs` | report thresholds, clamping, `STREAM_ACTIVATE_REPORT`, `send_stream_report` | 300 |
-| `display/telemetry.rs` | `record_decode`, snapshot publishing, duration statistics | 250 |
-| `display/send.rs` | link-up messages, H.264 offer, ACK, raw send | 150 |
+| `display/telemetry.rs` | `record_decode`, snapshot publishing, duration statistics, the ACK interval ring | 255 |
+| `display/send.rs` | link-up messages, H.264 offer, ACK, raw send | 190 |
 
 The renderer's tests go to `display/tests/`, along similar lines:
 `support.rs` (channel fixture and payload builders), `draw_decode.rs`,
@@ -193,8 +195,8 @@ beside the existing `stream_compositing.rs`. The image tests are about
 2. **Answered by the operator (2026-12-31): the long functions are
    split too**, not only moved.
 3. **Does `images.rs` need a further split?** It is the file closest
-   to the target. #995 adds a `jpeg_alpha.rs` beside `display.rs` and
-   more code to this path. Phase 5 re-measures and either moves the
+   to the target, at about 835 lines once phase 3 creates it. Phase 5
+   re-measures and either moves the
    pixmap decode to its own file or says why not.
 
 ## Execution
@@ -202,8 +204,8 @@ beside the existing `stream_compositing.rs`. The image tests are about
 | Phase | Plan | Status | Merged |
 |-------|------|--------|--------|
 | 1. Protocol messages | [PLAN-display-split-phase-01-protocol.md](PLAN-display-split-phase-01-protocol.md) | Complete | 2a92bd29 (#1011) |
-| 2. Renderer tests out | [PLAN-display-split-phase-02-tests.md](PLAN-display-split-phase-02-tests.md) | Not started | |
-| 3. Renderer modules | PLAN-display-split-phase-03-modules.md | Not started | |
+| 2. Renderer tests out | [PLAN-display-split-phase-02-tests.md](PLAN-display-split-phase-02-tests.md) | Complete | 8a607543 (#1016) |
+| 3. Renderer modules | [PLAN-display-split-phase-03-modules.md](PLAN-display-split-phase-03-modules.md) | In review | |
 | 4. Stream handlers | PLAN-display-split-phase-04-streams.md | Not started | |
 | 5. Long functions | PLAN-display-split-phase-05-long-functions.md | Not started | |
 | 6. Push audit | This file, below | Not started | |
@@ -236,14 +238,15 @@ there, in a commit of its own. Plan at medium effort.
 Pure move of everything that is already a function or method:
 `draw_decode.rs`, `draw_ops.rs`, `images.rs`, `telemetry.rs`,
 `send.rs`, `stream_report.rs`, and `StreamState` with its helpers to
-`streams.rs`. `handle_message` is untouched. Update the pointers to
-the old path in `snapshots.rs`, `traffic.rs`, `ARCHITECTURE.md` and
-`docs/reading-guide.md`. Plan at medium effort.
+`streams.rs`. `handle_message` is untouched, so `display.rs` stays at
+about 1,360 lines until phase 4, which is under the ratchet's threshold
+and lets its baseline entry go. Update the descriptions in
+`ARCHITECTURE.md` and `docs/reading-guide.md`. Plan at medium effort.
 
 Phase 2's test files share names with several of these modules. In a
-test, `images` then means `tests::images`, and a function that leaves
-`display.rs` is no longer found by `use super::*`, so the tests need
-explicit imports of what they call.
+test file, `super::images` then means `tests::images`, and a function
+that leaves `display.rs` is no longer found by `use super::*`, so
+`tests.rs` imports what the tests call, once for all of them.
 
 ### Phase 4: Stream handlers
 
@@ -252,7 +255,9 @@ per opcode, leaving one-line arms. This is a move plus a dedent, not a
 pure move. Nothing follows the match in `handle_message` but `Ok(())`,
 so an early `return Ok(())` inside an arm means the same in a method;
 re-check that before starting. The `#[expect]` reason is rewritten, or
-goes if the function drops below the lint threshold.
+goes if the function drops below the lint threshold. Update the pointer
+to the `STREAM_DATA` arm in `snapshots.rs`, and move the `tests.rs`
+imports that `display.rs` stops providing.
 Plan at high effort.
 
 ### Phase 5: Long functions

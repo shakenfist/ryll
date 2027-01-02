@@ -1,4 +1,5 @@
-//! Tests of what `handle_message` answers itself: surfaces, palette invalidation, short messages.
+//! Tests of what `handle_message` answers itself: surfaces, palette
+//! invalidation, short messages.
 
 use super::*;
 
