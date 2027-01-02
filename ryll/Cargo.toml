@@ -136,6 +136,7 @@ reqwest = { version = "0.13", features = ["blocking"] }
 
 # LZ4 compression/decompression for general data (webdav, usbredir).
 # SPICE image LZ4 lives in shakenfist-spice-compression below.
+# Why 1.0 is the floor: see the lz4_flex note in shakenfist-spice-renderer/Cargo.toml.
 lz4_flex = "1.0"
 
 # Extracted SPICE codecs. Path+version dual-spec: cargo uses the
