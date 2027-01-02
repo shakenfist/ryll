@@ -1,5 +1,6 @@
 //! The display channel's tests, one file per subject.
 
+use super::images::{glz_stream_limit, inflate_glz_stream, InflateGlzError};
 use super::send::preferred_video_codecs;
 use super::stream_report::{
     STREAM_REPORT_DROP_SEQ_LEN_LIMIT, STREAM_REPORT_MAX_TIMEOUT_MS, STREAM_REPORT_MIN_TIMEOUT_MS,
@@ -10,11 +11,15 @@ use super::streams::H264_NO_PICTURE_WARN_FRAMES;
 use super::telemetry::{push_ack_interval, recent_decode_duration_stats, RECENT_ACK_INTERVALS_CAP};
 use super::*;
 use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
-use shakenfist_spice_protocol::constants::{clip_type, image_compression, ropd};
-use shakenfist_spice_protocol::messages::{
-    BitmapPalette, BitmapPayload, Clip, DrawCopyBuilder, ImagePayload, JpegAlphaHeader,
-    SpiceBlackness, SpiceImage, StreamDataHeader, StreamDataSized,
+use shakenfist_spice_protocol::constants::{
+    bitmap_flags, bitmap_fmt, clip_type, image_compression, ropd,
 };
+use shakenfist_spice_protocol::messages::{
+    BinaryData, BitmapHeader, BitmapPalette, BitmapPayload, Clip, DrawCopyBuilder, ImagePayload,
+    JpegAlphaHeader, SpiceBlackness, SpiceImage, StreamDataHeader, StreamDataSized,
+};
+use shakenfist_spice_protocol::parse::read_u32_le;
+use shakenfist_spice_protocol::{ImageType, IMAGE_FLAGS_CACHE_ME, IMAGE_FLAGS_CACHE_REPLACE_ME};
 
 mod dispatch;
 mod draw_decode;
