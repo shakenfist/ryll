@@ -205,7 +205,7 @@ beside the existing `stream_compositing.rs`. The image tests are about
 |-------|------|--------|--------|
 | 1. Protocol messages | [PLAN-display-split-phase-01-protocol.md](PLAN-display-split-phase-01-protocol.md) | Complete | 2a92bd29 (#1011) |
 | 2. Renderer tests out | [PLAN-display-split-phase-02-tests.md](PLAN-display-split-phase-02-tests.md) | Complete | 8a607543 (#1016) |
-| 3. Renderer modules | [PLAN-display-split-phase-03-modules.md](PLAN-display-split-phase-03-modules.md) | Not started | |
+| 3. Renderer modules | [PLAN-display-split-phase-03-modules.md](PLAN-display-split-phase-03-modules.md) | In review | |
 | 4. Stream handlers | PLAN-display-split-phase-04-streams.md | Not started | |
 | 5. Long functions | PLAN-display-split-phase-05-long-functions.md | Not started | |
 | 6. Push audit | This file, below | Not started | |

@@ -44,8 +44,10 @@ pub(super) struct StreamState {
     /// replaced by each `STREAM_CLIP`. A clip of type `NONE` allows
     /// the whole dest rect.
     pub(super) clip: Clip,
-    /// The [`Unpainted::bit`](crate::channels::stream_compose::Unpainted::bit)s of the reasons this stream has been
-    /// warned about for a frame it decoded but did not paint.
+    /// The
+    /// [`Unpainted::bit`](crate::channels::stream_compose::Unpainted::bit)s
+    /// of the reasons this stream has been warned about for a frame
+    /// it decoded but did not paint.
     pub(super) warned_unpainted: u8,
     // Report state — populated by STREAM_ACTIVATE_REPORT; reset
     // to defaults at STREAM_CREATE. See spice.proto's

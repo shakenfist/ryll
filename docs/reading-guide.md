@@ -185,10 +185,10 @@ in. It knows SPICE and nothing about any frontend.
   stream messages included. Then follow a draw through `display/`:
   `draw_ops.rs` (the opcode handlers), `draw_decode.rs` (parsing and
   classifying the messages) and `images.rs` (decoding the source
-  image and emitting pixels). For video, read `streams.rs`,
-  `stream_report.rs` and `stream_compose.rs` beside `display.rs`,
-  which is where a decoded frame is cropped, flipped, scaled and
-  clipped into what may be painted. `send.rs` (link-up messages and
+  image and emitting pixels). For video, read `streams.rs` and
+  `stream_report.rs` in `display/`, then `stream_compose.rs` beside
+  `display.rs`, which is where a decoded frame is cropped, flipped,
+  scaled and clipped into what may be painted. `send.rs` (link-up messages and
   ACKs) and `telemetry.rs` (the snapshot) complete `display/`. Then
   read `properties.rs`, which is a generated-input property gate over
   every channel's dispatch -- three properties per channel, plus
