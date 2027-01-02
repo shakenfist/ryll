@@ -1,6 +1,10 @@
 //! The display channel's tests, one file per subject.
 
 use super::send::preferred_video_codecs;
+use super::stream_report::{
+    STREAM_REPORT_DROP_SEQ_LEN_LIMIT, STREAM_REPORT_MAX_TIMEOUT_MS, STREAM_REPORT_MIN_TIMEOUT_MS,
+    STREAM_REPORT_MIN_WINDOW_SIZE,
+};
 use super::telemetry::{push_ack_interval, recent_decode_duration_stats, RECENT_ACK_INTERVALS_CAP};
 use super::*;
 use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
