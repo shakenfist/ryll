@@ -1,5 +1,6 @@
 //! The display channel's tests, one file per subject.
 
+use super::telemetry::{recent_decode_duration_stats, RECENT_ACK_INTERVALS_CAP};
 use super::*;
 use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
 use shakenfist_spice_protocol::constants::{clip_type, image_compression};
