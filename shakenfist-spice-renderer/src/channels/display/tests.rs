@@ -1,5 +1,10 @@
 //! The display channel's tests, one file per subject.
 
+use super::draw_decode::{
+    decode_copy_bits, decode_draw_alpha_blend, decode_draw_blend, decode_draw_fill,
+    decode_draw_opaque, decode_draw_solid_fill, decode_draw_transparent, AlphaBlend, BlendOutcome,
+    CopyBitsOutcome, FillOutcome, OpaqueOutcome, SolidFillOutcome, TransparentOutcome,
+};
 use super::images::{glz_stream_limit, inflate_glz_stream, InflateGlzError};
 use super::send::preferred_video_codecs;
 use super::stream_report::{
@@ -15,8 +20,8 @@ use shakenfist_spice_protocol::constants::{
     bitmap_flags, bitmap_fmt, clip_type, image_compression, ropd,
 };
 use shakenfist_spice_protocol::messages::{
-    BinaryData, BitmapHeader, BitmapPalette, BitmapPayload, Clip, DrawCopyBuilder, ImagePayload,
-    JpegAlphaHeader, SpiceBlackness, SpiceImage, StreamDataHeader, StreamDataSized,
+    BinaryData, BitmapHeader, BitmapPalette, BitmapPayload, Clip, DrawCopyBuilder, ImageDescriptor,
+    ImagePayload, JpegAlphaHeader, SpiceBlackness, SpiceImage, StreamDataHeader, StreamDataSized,
 };
 use shakenfist_spice_protocol::parse::read_u32_le;
 use shakenfist_spice_protocol::{ImageType, IMAGE_FLAGS_CACHE_ME, IMAGE_FLAGS_CACHE_REPLACE_ME};
