@@ -10,10 +10,10 @@ use super::streams::H264_NO_PICTURE_WARN_FRAMES;
 use super::telemetry::{push_ack_interval, recent_decode_duration_stats, RECENT_ACK_INTERVALS_CAP};
 use super::*;
 use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
-use shakenfist_spice_protocol::constants::{clip_type, image_compression};
+use shakenfist_spice_protocol::constants::{clip_type, image_compression, ropd};
 use shakenfist_spice_protocol::messages::{
-    BitmapPalette, BitmapPayload, Clip, DrawCopyBuilder, ImagePayload, JpegAlphaHeader, SpiceImage,
-    StreamDataHeader, StreamDataSized,
+    BitmapPalette, BitmapPayload, Clip, DrawCopyBuilder, ImagePayload, JpegAlphaHeader,
+    SpiceBlackness, SpiceImage, StreamDataHeader, StreamDataSized,
 };
 
 mod dispatch;
