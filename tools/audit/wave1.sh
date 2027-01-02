@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
-# wave1.sh — pre-push audit, mechanical wave.
-#
-# The builds, lints and tests of PUSH-AUDIT.md's wave 1, behind one approval.
-# Only fully mechanical style checks belong here. Anything needing judgment is
-# a wave 2 sub-agent's.
+# wave1.sh — the mechanical wave of the pre-push audit, behind one approval.
+# Only fully mechanical checks belong here: judgment is a wave 2 sub-agent's.
 #
 # Usage: tools/audit/wave1.sh
+# AUDIT_RANGE says which commits to audit: PUSH-AUDIT.md describes it.
 #
-# AUDIT_RANGE says which commits to audit. PUSH-AUDIT.md describes it, and
-# lists the exit codes.
+# Exit status, as PUSH-AUDIT.md's table has it:
+#   0  every check passed          4  a raw println! or eprintln! was found
+#   1  pre-commit failed           5  could not cd to the repository root
+#   2  rustfmt or clippy failed    6  the audit range is bad, unreadable or empty
+#   3  cargo test failed           7  a style check could not find what it scans,
+#                                     or its scan failed: the audit is wrong
 
 set -u
 
@@ -24,6 +26,12 @@ bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 unreadable() {
     red "FAIL: could not read the audited range" >&2
     exit 6
+}
+
+# The range read fine; the scan of it did not. That is the audit being wrong.
+scan_failed() {
+    red "FAIL: the log_message scan itself failed; see the error above" >&2
+    exit 7
 }
 
 if (($#)); then
@@ -115,7 +123,7 @@ for file in "${CHANNEL_FILES[@]}"; do
     mkdir -p "$WORK/head/$(dirname "$file")"
     audit_range_show "$file" > "$WORK/head/$file" || unreadable
 done
-UNGUARDED=$(cd "$WORK/head" && unguarded_log_messages "$CHANNELS_DIR")
+UNGUARDED=$(cd "$WORK/head" && unguarded_log_messages "$CHANNELS_DIR") || scan_failed
 if [[ -n "$UNGUARDED" ]]; then
     echo "ADVISORY: possibly-unguarded logging::log_message:"
     echo "$UNGUARDED"

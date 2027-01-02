@@ -261,6 +261,18 @@ out="$(unguarded_log_messages "$WORK/channels")"
 assert_contains "an unguarded log_message is flagged" "bare.rs" "$out"
 assert_not_contains "a guarded log_message is not flagged" "wrapped.rs" "$out"
 
+# The scan's own status: clean and empty are success, an unscannable
+# directory is not.
+unguarded_log_messages "$WORK/channels" > /dev/null
+assert_equals "a scan that finds hits succeeds" "0" "$?"
+mkdir "$WORK/empty"
+out="$(unguarded_log_messages "$WORK/empty")"
+assert_equals "an empty directory is clean, not a failure" "0" "$?"
+assert_equals "and prints nothing" "" "$out"
+rc=0
+unguarded_log_messages "$WORK/nosuchdir" > /dev/null 2>&1 || rc=$?
+assert_equals "a directory that is not there fails" "1" "$((rc != 0 ? 1 : 0))"
+
 # The convention this keys on is log_config.verbose.  When it changes
 # again, the assertion above fails rather than the check going quiet.
 
