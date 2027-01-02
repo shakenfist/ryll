@@ -154,9 +154,9 @@ fn validated_dimensions(backend: &str, width: usize, height: usize) -> Option<(u
     Some((width as u32, height as u32, len))
 }
 
-/// Gate a payload on the JPEG SOI marker (`FF D8`) before any
-/// decoder touches it. Also subsumes the empty-input check every
-/// backend used to open with.
+/// Gate a payload on the JPEG start-of-image (SOI) marker, the
+/// bytes `FF D8`, before any decoder touches it. Also subsumes
+/// the empty-input check every backend used to open with.
 ///
 /// This matters most on macOS. `CGImageSourceCreateWithData`
 /// with no options dictionary *sniffs* the container format, so
