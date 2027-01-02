@@ -5,6 +5,8 @@ use super::stream_report::{
     STREAM_REPORT_DROP_SEQ_LEN_LIMIT, STREAM_REPORT_MAX_TIMEOUT_MS, STREAM_REPORT_MIN_TIMEOUT_MS,
     STREAM_REPORT_MIN_WINDOW_SIZE,
 };
+#[cfg(feature = "h264-decode")]
+use super::streams::H264_NO_PICTURE_WARN_FRAMES;
 use super::telemetry::{push_ack_interval, recent_decode_duration_stats, RECENT_ACK_INTERVALS_CAP};
 use super::*;
 use crate::channels::test_support::{loopback, NullTraffic, TestChannelPeers};
