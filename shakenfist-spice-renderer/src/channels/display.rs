@@ -1,4 +1,10 @@
-/// Display channel handler - surfaces, image rendering
+//! The display channel: the `DisplayChannel` struct, its run loop, the
+//! `handle_message` dispatch (the stream message handlers included) and
+//! the two rectangle helpers its child modules share.
+//!
+//! The children, in `display/`, are `telemetry`, `send`, `stream_report`,
+//! `streams`, `draw_decode`, `images` and `draw_ops`.
+
 use anyhow::{Context, Result};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
