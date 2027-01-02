@@ -1,4 +1,9 @@
 //! The display channel's tests, one file per subject.
+//!
+//! Most names are imported from their child module below. `stream_report_should_send`,
+//! `clamp_stream_report_params`, `MAX_CONCURRENT_STREAMS`, `StreamState` and `MAX_RECENT_DECODES` instead
+//! arrive through `use super::*`, because `display.rs` imports them itself; phase 4 drops those imports and
+//! these tests must then import them by name.
 
 use super::draw_decode::{
     decode_copy_bits, decode_draw_alpha_blend, decode_draw_blend, decode_draw_fill,

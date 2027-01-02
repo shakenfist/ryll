@@ -297,7 +297,8 @@ shakenfist-spice-renderer/src/
 │   │   ├── stream_report.rs
 │   │   │                #   STREAM_REPORT timing and sending
 │   │   ├── send.rs      #   Link-up messages, ACKs, raw send
-│   │   └── telemetry.rs #   Decode history, DisplaySnapshot
+│   │   ├── telemetry.rs #   Decode history, DisplaySnapshot
+│   │   └── tests/       #   The channel's tests, one file per subject
 │   ├── jpeg_alpha.rs    # JPEG_ALPHA images: a JPEG and its alpha
 │   ├── stream_compose.rs # A decoded video-stream frame cropped,
 │   │                    #   flipped, scaled and clipped into what
